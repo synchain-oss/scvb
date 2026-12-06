@@ -3,7 +3,7 @@ name: PR Agent (DeepSeek V4.1 Flash)
 # pr-agent（describe / review），DeepSeek V4.1 Flash 经 OpenCode Go，按量计费。
 # 只在 PR → dev 上跑（base 过滤在中央 workflow 里做），PR 每次 push 都重跑。
 # 模型、上限、超时、锁定的 pr-agent 镜像都在 Synchain-oss/ci-workflows 的 pr-agent.yml 里统一维护；
-# 这里只放本仓专属的 ignore 列表。
+# 这里只放本仓专属的 ignore 列表，外加 persistent_comments: false。
 #
 # 这里故意不写 `branches:`：feature/v1 的分支保护把 `pr-agent / pr-agent` 列为必需检查，
 # 触发器按 base 过滤会让 PR → feature/v1 永远等不到这个检查（pending）；
@@ -24,6 +24,9 @@ jobs:
     uses: Synchain-oss/ci-workflows/.github/workflows/pr-agent.yml@5d411aa54da0f04eb7fd0ded19e804b79c1d7dde # v1.3.4
     with:
       provider: opencode-go
+      # 同一个 PR 上还有 pr-agent-claude 那一路。持久模式会改「最新一条带 pr-agent 标记的评论」，不管是哪一路写的，
+      # 所以主评审这一路也要每次推送发新评论，否则会把 Claude 那一路的评论盖掉。
+      persistent_comments: false
       ignore_globs: '["scripts/curve-parity-golden.json","docs/design/*","docs/images/*","screenshots*/*","third_party/miniz/*","third_party/notices/*","web/js/juce/*","web/fonts/*.woff2","tests/golden/state/*.bin","LICENSES/*","*.png","*.jpg","*.woff2"]'
     secrets:
       api_key: ${{ secrets.OPENCODE_GO_API_KEY_FOR_REVIEW }}
