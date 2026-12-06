@@ -1,0 +1,43 @@
+# 交叉验证用的第二个 pr-agent:Claude Haiku 5.5(effort xhigh),与 pr-agent.yml 的 DeepSeek 那一路互相印证。
+# 走 Claude API 的组织级 secret CLAUDE_API_KEY_FOR_PR_REVIEW,按量计费。所有 base 的 PR 都跑,PR 每次推送都重跑;
+# 晋升 PR(dev → staging、staging → prod)、draft、fork 与 bot 的 PR 由被调用方跳过。只发评论:不是必需检查,
+# 不进合并判据。检查名是 `pr-agent-claude / pr-agent`,与 feature/v1 的必需检查 `pr-agent / pr-agent` 不是同一个,
+# 也不要把它加进必需检查。
+# describe: false:只做评审,不往 PR 正文里追加生成的段落。review_labels: false:不打 Review effort /
+# Possible security concern 标签,标签交给 DeepSeek 那一路。secondary_on_bases 是 DeepSeek 那个 pr-agent 作主评审的
+# base(dev):两者共用一个评论身份。persistent_comments: false:持久模式会改「最新一条带 pr-agent 标记的评论」,
+# 不管是哪个 pr-agent 写的,每次推送也会原地改评论;这里每次推送发新评论,两路互不覆盖。
+# 与 pr-agent.yml 一样不写 `branches:`,base 过滤交给被调用方的 job 级 `if`。
+# 引用钉 40 位 SHA、行尾注明 tag;升级中央版本时与另外三个调用方(claude-review / deepseek-review / pr-agent)
+# 一起改 SHA,并复核共享 workflow 仍把「不可信数据」声明放在 extra_instructions 里(CLAUDE.md §0 第 5 条)。
+name: PR Agent (Claude Haiku 5.5)
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-agent-claude:
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    uses: Synchain-oss/ci-workflows/.github/workflows/pr-agent.yml@5d411aa54da0f04eb7fd0ded19e804b79c1d7dde # v1.3.4
+    with:
+      provider: anthropic
+      reasoning_effort: xhigh
+      base_branches: '["*"]'
+      secondary_on_bases: '["dev"]'
+      describe: false
+      review_labels: false
+      persistent_comments: false
+      # 与 pr-agent.yml 保持一致。
+      ignore_globs: '["scripts/curve-parity-golden.json","docs/design/*","docs/images/*","screenshots*/*","third_party/miniz/*","third_party/notices/*","web/js/juce/*","web/fonts/*.woff2","tests/golden/state/*.bin","LICENSES/*","*.png","*.jpg","*.woff2"]'
+    secrets:
+      api_key: ${{ secrets.CLAUDE_API_KEY_FOR_PR_REVIEW }}
