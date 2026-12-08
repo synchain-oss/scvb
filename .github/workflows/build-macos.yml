@@ -8,6 +8,14 @@ name: Build macOS (reusable)
 #     即「release 档」:构建与全部验证门照跑,最后按 tag 的版本号正式打一次包,传成 artifact
 #     SCVB-macos-arm64-release-<tag>,由 release.yml 的 `release-macos` 取走传到 Windows 建好的草稿 Release 上。
 #   所以一次 tag push 里本文件恰好跑一次(build-mac 那一路)。
+# [mac 快档 / 全档] 输入 `host-tests`(布尔,默认 true)只决定步骤 8 的 ctest **执行**哪几条;别的步骤(含 [Z1] 的
+# pageZoom 探针与 11i 原生缩放接线门)两档跑的一样,只是步骤 0 / 1 / 8 的日志与 summary 写明这次是哪一档:
+#   全档(true)  ctest 十二条全跑,含 host 四片与 scvb_host_sched_tests(这五条合计约 32.5 分钟,见步骤 8);
+#   快档(false) 那五条照样核「恰好登记一次」与用例数下限,登记的命令行也原样加 `--list-tests` 空跑一遍
+#               (只列不跑),只是不执行;其余七条照跑。
+#   只有 build-vst3.yml 的 macos-build 在 pull_request 上、且 PR 没带 `ci:mac-full` 标签时传 false;push→dev、
+#   dispatch、带 `ci:mac-full` 的 PR,以及 release.yml 的 build-mac(不传 = 默认 true)都是全档。
+#   release 档在步骤 0 另核 host-tests 必须是 true:发版的 mac 包不许跳过 host 五条。
 # 写者链(严格串行):M01 → M06a → M06b → M04(只在 ctest 那一步的 want 清单里加 scvb_seqlock_stress)→ M08 → M12a(只动 ctest 那一步:want 清单加 scvb_ipc_tests / scvb_monitor_tests + 用例数下限)→ M10 → M16 → M12b(只动 ctest 那一步:want 清单加 scvb_host_tests / scvb_host_sched_tests + 用例数下限)→ Z1(加 pageZoom 探针与它的判决两步、11i 原生缩放接线门,并给 11g 加 id)。
 # 只用 run: 步骤 + build-vst3.yml 已 pin 的 GitHub 官方 action(同一个 40 位 SHA);
 # org 白名单之外的 action 会让整个 run startup_failure。
@@ -61,6 +69,13 @@ on:
         type: string
         required: false
         default: ""
+      # [mac 快档] 默认 true = 全档:release.yml 的 build-mac 与任何没传它的调用方不用改就是全档。
+      # 只有 build-vst3.yml 的 macos-build 在不带 `ci:mac-full` 的 PR 上传 false(见本文件头注)。
+      host-tests:
+        description: "true = 全档(ctest 十二条全跑,含 host 四片与 scvb_host_sched_tests);false = 快档(那五条只核登记、命令行空跑 --list-tests 与用例数下限,不跑)。默认 true"
+        type: boolean
+        required: false
+        default: true
     # [M16] 交给 release.yml 的 release-macos。非 release 档三个都是空串。
     outputs:
       release-artifact:
@@ -85,7 +100,15 @@ jobs:
     # [M12b] ctest 步加了 host 四片 + sched(这台 runner 上合计约 26 分钟,见步骤 8),整个 job 实测 39 分钟
     # (run 38171726439:构建 10 分钟、ctest 27 分钟),45 只剩约 15% 余量,构建稍慢就会把正常的跑判成超时。
     # 改 75:约 1.9 倍余量,仍只拦挂死。
+    # [mac 快档] 上面那组数字已过时,75 两档共用。全档近期实测整个 job 45–50 分钟,其中 ctest 约 33.5 分钟、
+    # host 五条约 32.5 分钟(run 42415939751 / 42420127621 / 42346126506;最长的 shard4 一片 690–698 s),
+    # 75 只剩约 1.5–1.7 倍余量;快档不跑那五条,整个 job 估计约 12.5–17.5 分钟(上面三次各减去 host 五条)。
+    # 快档不另设更短的上界:单条挂死由各条的 TIMEOUT 属性拦,两档同一个数也少一个要对拍的常量。
     timeout-minutes: 75
+    env:
+      # [mac 快档] 布尔输入进 env 渲染成字符串 "true" / "false";步骤 0 核它只能是这两个值之一(fail-closed),
+      # 步骤 1 与步骤 8 按它写 summary、选执行面。
+      HOST_TESTS: ${{ inputs.host-tests }}
     outputs:
       release-artifact: ${{ steps.release_package.outputs.artifact }}
       release-zip: ${{ steps.release_package.outputs.zip-name }}
@@ -107,6 +130,7 @@ jobs:
       #    [M16] release 档(push v* tag,由 release.yml 的 build-mac 调起)不在上面三档里:bundle 不单独上传,
       #    上传的是步骤 13 按 tag 版本号打的正式包(artifact 名 SCVB-macos-arm64-release-<tag>,与 Windows 的
       #    SCVB-VST3-win64-release-<tag> 平行)。三个 release 输入在这里先核一遍,对不上就在 8 分钟构建之前红。
+      #    [mac 快档] host-tests 也在这里先核:只能是 true / false;release 档必须是 true(全档)。
       - name: Resolve pinned versions & artifact name
         shell: bash
         env:
@@ -159,6 +183,20 @@ jobs:
             fi
             echo "RELEASE_ARTIFACT_NAME=SCVB-macos-arm64-release-$RELEASE_TAG" >> "$GITHUB_ENV"
             echo "release mode: tag $RELEASE_TAG, version $RELEASE_VERSION, kind $RELEASE_KIND; release package artifact SCVB-macos-arm64-release-$RELEASE_TAG (step 13)"
+          fi
+          # [mac 快档] 判据写成「只认 true / false」而不是「不等于 false 就全跑」:值渲染错了要当场红,
+          # 不能静默落到哪一档。release 档跳过 host 五条就等于发一个 host 套件没在 mac 上跑过的包。
+          case "$HOST_TESTS" in
+            true | false) ;;
+            *) echo "::error::host-tests input renders as '$HOST_TESTS', expected true or false"; exit 1 ;;
+          esac
+          if [ -n "$RELEASE_TAG" ] && [ "$HOST_TESTS" != "true" ]; then
+            echo "::error::release mode must run the full mac CI tier (host-tests=true), got host-tests=$HOST_TESTS"; exit 1
+          fi
+          if [ "$HOST_TESTS" = "true" ]; then
+            echo "mac CI tier: full (host-tests=true): ctest runs every listed entry, host shards and scvb_host_sched_tests included"
+          else
+            echo "mac CI tier: fast (host-tests=false): host shards and scvb_host_sched_tests are checked but not run (step 8)"
           fi
           artifact=""; retention=""
           case "$EVENT_NAME" in
@@ -213,6 +251,12 @@ jobs:
             echo "| pwsh | $pwsh_ver |"
             echo "| JUCE | $JUCE_TAG |"
             echo "| pluginval | $PLUGINVAL_TAG |"
+            # [mac 快档] 第一眼就要看得出这次是哪一档、快档怎么换全档(步骤 8 的 summary 再逐条列)。
+            if [ "$HOST_TESTS" = "true" ]; then
+              echo "| mac CI tier | full: ctest runs every listed entry, host shards 1-4 and scvb_host_sched_tests included |"
+            else
+              echo "| mac CI tier | **fast**: host shards 1-4 and scvb_host_sched_tests are checked (registered once, cases listed) but **not run**; add PR label \`ci:mac-full\` for the full tier |"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       # 1b) [Z1] 真 WebKit 探针:mac 上缩放走 WKWebView.pageZoom,「rect 和事件坐标在同一个坐标系」这件事只有系统
@@ -437,7 +481,8 @@ jobs:
           fi
           echo "- scvb_tests: \`$archs\`, minos $minos" >> "$GITHUB_STEP_SUMMARY"
 
-      # 8) ctest。[M06b] 全量构建之后,mac 上登记的条目都有二进制;这里**按名字列出**要跑的十二条,
+      # 8) ctest。[M06b] 全量构建之后,mac 上登记的条目都有二进制;这里**按名字列出**十二条(全档十二条全跑,
+      #    快档只跑其中七条,见本段末尾 [mac 快档]),
       #    而不是不带 -R 跑全部:列名让「mac 上跑哪几套」是写下来的事实,不由 CMake 守卫隐式决定。
       #    每一条先核「恰好登记一次」:被删、改名、或被守卫挡掉,这里当场红 —— `--no-tests=error`
       #    只管「一条都没选中」,选中十二条里的十一条它照样绿。
@@ -454,20 +499,37 @@ jobs:
       #      scvb_monitor_tests 11(两平台同一份)
       #    [B 线 M12b] 加 scvb_host_tests 这个二进制的五条:免 DAW 宿主 harness(真 Input / Output Processor 同进程
       #    托管、经真实段名通信、手跑消息循环)在 mac 上分四片 `scvb_host_tests_shard1of4` … `shard4of4`(Catch2
-      #    `--shard-count 4`;不分片的一条在这台 runner 上要约 1260 s,超出 900 s 上界,理由与实测见 tests/CMakeLists.txt
+      #    `--shard-count 4`;不分片的一条在这台 runner 上分片前估计约 1260 s(2026-11 四片合计实测约 1650–1675 s),
+      #    超出 900 s 上界,理由与实测见 tests/CMakeLists.txt
       #    host 块),外加 `scvb_host_sched_tests`(按 `[sched]` 选出的宿主调度模拟器,含 `[!shouldfail]` 格)。
       #    Windows 上仍是一条 `scvb_host_tests`。同一个二进制也持 exclusive_guard.h 的 flock,与上面几套串行。
       #    下限按二进制数、不按分片数,同样 = Windows 上同一份源的用例数(host 源里没有平台条件格):
       #      scvb_host_tests          246(`--list-tests` 列出的非隐藏格 = 四片之和)
       #      scvb_host_sched_tests     49(`--list-tests "[sched]"`:`[.][sched]` 是隐藏格,只在显式过滤时列出)
       #    `--timeout 300` 与 build-vst3.yml / gates.ps1 gate 6 同值,只给没有 TIMEOUT 属性的测试兜底。
-      - name: Unit tests (ctest - scvb_tests, seqlock_stress, params, plugin_common, input_bridge, ipc, monitor, host, host_sched)
+      #    [mac 快档] 十二条分成 want_fast(七条,约 70 s)与 want_host(host 四片 + sched,约 32.5 分钟,占 ctest 的 96%)。
+      #    十二条的「恰好登记一次」与四个用例数下限**两档都做**(登记查询与 `--list-tests` 合计只要几秒,不建段、
+      #    不取锁),所以 host 的登记或二进制坏了,快档 PR 上照样当场红;快档只是不**执行** want_host。
+      #    全档 = `host-tests` 为 true(push→dev、dispatch、tag 的 release 档、带 `ci:mac-full` 标签的 PR);
+      #    快档 = 不带该标签的 PR。两档都在日志里出一条 ::notice::(title 分别是 `mac CI full tier` /
+      #    `mac CI fast tier`)并写一行 step summary;快档那条另列没跑哪几条、怎么换全档。
+      #    Windows 的 build-and-validate 不受这个输入影响:它的 ctest 不带 -R,每个 native PR 上照跑不分片的
+      #    scvb_host_tests 与 scvb_host_sched_tests,快档省掉的只是 mac 这一份。
+      #    [mac 快档] 只核名字与用例数不够:登记的**命令行**坏了(`--shard-count` 拼错、`[sched]` 过滤串写错),
+      #    名字照样恰好登记一次,用例数下限用的又是这里自己拼的命令行、不经登记的那一行 —— 以前靠真跑兜住,
+      #    快档不跑就漏了。所以 want_host 五条另从 `ctest --show-only=json-v1` 取出**登记的命令行**,原样加
+      #    `--list-tests` 跑一遍(只列不跑,不建段、不取锁,五条合计几秒):Catch2 解析不了参数时非零退出、
+      #    过滤串一格都选不中时列出 0 格,两种都当场红。两档都做:全档里它与真跑重复,好处是这段判据自己坏了
+      #    在每次 run 上都看得见。它看不出分片切得对不对(只要求列出的格数大于 0,`--shard-index` 重号照样过),
+      #    那要全档真跑。
+      - name: Unit tests (ctest - ${{ inputs.host-tests && 'full tier, all listed entries incl. host shards 1-4 and host_sched' || 'fast tier, host shards 1-4 and host_sched checked but not run' }})
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
-          want=(scvb_tests scvb_seqlock_stress scvb_params_tests scvb_plugin_common_tests scvb_input_bridge_tests scvb_ipc_tests scvb_monitor_tests
-                scvb_host_tests_shard1of4 scvb_host_tests_shard2of4 scvb_host_tests_shard3of4 scvb_host_tests_shard4of4 scvb_host_sched_tests)
+          want_fast=(scvb_tests scvb_seqlock_stress scvb_params_tests scvb_plugin_common_tests scvb_input_bridge_tests scvb_ipc_tests scvb_monitor_tests)
+          want_host=(scvb_host_tests_shard1of4 scvb_host_tests_shard2of4 scvb_host_tests_shard3of4 scvb_host_tests_shard4of4 scvb_host_sched_tests)
+          want=("${want_fast[@]}" "${want_host[@]}")
           for t in "${want[@]}"; do
             n=$(ctest --test-dir build -N -R "^${t}\$" | grep -cE "Test +#[0-9]+: ${t}\$" || true)
             if [ "$n" != "1" ]; then echo "::error::ctest entry $t is not registered exactly once (found $n); see tests/CMakeLists.txt"; exit 1; fi
@@ -498,7 +560,54 @@ jobs:
           min_cases scvb_monitor_tests 11
           min_cases scvb_host_tests 246
           min_cases scvb_host_tests 49 '[sched]'
-          re="^($(IFS='|'; echo "${want[*]}"))\$"
+          ctest --test-dir build --show-only=json-v1 > "$RUNNER_TEMP/ctest-tests.json"
+          python3 - "$RUNNER_TEMP/ctest-tests.json" "${want_host[@]}" <<'PY'
+          import json, os, re, subprocess, sys
+          tests = json.load(open(sys.argv[1])).get("tests", [])
+          summary = open(os.environ["GITHUB_STEP_SUMMARY"], "a")
+          bad = 0
+          for name in sys.argv[2:]:
+              found = [t for t in tests if t.get("name") == name]
+              if len(found) != 1 or not found[0].get("command"):
+                  print("::error::ctest entry %s: expected exactly 1 registered command in ctest --show-only=json-v1, found %d" % (name, len(found)))
+                  bad += 1
+                  continue
+              cmd = found[0]["command"]
+              shown = " ".join([os.path.basename(cmd[0])] + cmd[1:])
+              try:
+                  p = subprocess.run(cmd + ["--list-tests"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                  rc, out = p.returncode, p.stdout.decode("utf-8", "replace")
+              except OSError as e:
+                  rc, out = -1, str(e)
+              counts = re.findall(r"^([0-9]+) (?:matching )?test cases?$", out, re.M)
+              cases = int(counts[-1]) if counts else 0
+              if rc != 0 or cases == 0:
+                  print("\n".join(out.splitlines()[-5:]))
+                  print("::error::registered command of %s fails a --list-tests dry run (exit %d, %d test cases): %s" % (name, rc, cases, shown))
+                  bad += 1
+                  continue
+              print("%s: registered command '%s' lists %d test cases (--list-tests dry run)" % (name, shown, cases))
+              summary.write("- `%s`: registered command `%s` lists %d test cases (dry run)\n" % (name, shown, cases))
+          sys.exit(1 if bad else 0)
+          PY
+          case "$HOST_TESTS" in
+            true)
+              run=("${want[@]}")
+              echo "::notice title=mac CI full tier::ctest runs all ${#want[@]} listed entries, host shards 1-4 and scvb_host_sched_tests included (host-tests=true: push to dev, workflow_dispatch, release tags and PRs labelled ci:mac-full)."
+              echo "- mac CI tier: **full** - ctest runs all ${#want[@]} listed entries" >> "$GITHUB_STEP_SUMMARY" ;;
+            false)
+              run=("${want_fast[@]}")
+              # dev PR 上打标签有个坑(build-vst3.yml 的 concurrency 注释):标签 run 会在这个 commit 上多留一条
+              # skipped `build-and-validate`(dev 的 required check),可能盖住 Windows 的红。提示里照实说。
+              hint=""
+              if [ "${GITHUB_BASE_REF:-}" = "dev" ]; then
+                hint="On a PR to dev every label run, ci:mac-full included, also adds a skipped build-and-validate (a required check on dev) to this commit, which can hide a red Windows result; if Windows is red, dispatch build-vst3 instead of labelling."
+              fi
+              echo "::notice title=mac CI fast tier::ctest runs ${#run[@]} of ${#want[@]} entries. Not run (registration, case counts and a --list-tests dry run of each registered command checked above): ${want_host[*]}. They run on push to dev, workflow_dispatch, release tags and PRs labelled ci:mac-full; add that label to this PR to start a full mac run. $hint"
+              echo "- mac CI tier: **fast** - ctest runs ${#run[@]} of ${#want[@]} listed entries; **not run**: \`${want_host[*]}\` (registration, case counts and a \`--list-tests\` dry run of each registered command checked above). Add PR label \`ci:mac-full\` (or dispatch build-vst3) for the full tier. $hint" >> "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "::error::HOST_TESTS is '$HOST_TESTS', expected true or false"; exit 1 ;;
+          esac
+          re="^($(IFS='|'; echo "${run[*]}"))\$"
           ctest --test-dir build --output-on-failure --no-tests=error --timeout 300 -R "$re"
 
       # 8b) [M06b] 两组新判据「真的在 arm64 上跑了」的显式证据。上一步各条全绿已经包含它们,但「整套绿」

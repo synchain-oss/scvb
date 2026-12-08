@@ -60,7 +60,7 @@ semver 语义(音频插件特化):
 | `verify-tag` | 先跑判据自测,再比对 tag 与 `CMakeLists.txt` 的 `project(SCVB VERSION X.Y.Z)`(`scripts/check-release-tag.ps1`,规则见上方「Tag 规则」);再跑 `package.ps1 -Preflight`(许可证全文覆盖、`THIRD-PARTY-NOTICES.md` 点名的声明文件都在、INSTALL.txt 的规则提取) | 立刻红,不进构建(Windows 与 mac 都不跑) |
 | `build` | **调用 `build-vst3.yml`**(同一份配方):构建(/W4 零 warning)→ ctest → 三个 bundle 的 pluginval(CI 无桌面,`--skip-gui-tests`)→ 按 tag 名上传 `.vst3` artifact。那份配方里的两个 mac caller(`macos-build` / `macos-oop`)在 tag 上一律 skipped | 红,不打包 |
 | `release` | 取回 artifact → `scripts/package.ps1` 打 zip / `.sha256` / `package-summary.md` 并解包断言 → `gh release create --draft` 建**草稿** Release(rc、beta 与演练 tag 自动勾 pre-release),标题「… (Windows x64)」;summary 同时写进 job summary | 红,不建 Release |
-| `build-mac` | needs `verify-tag`;**调用 `build-macos.yml` 的 release 档**(与 PR / dispatch 同一份 mac 配方:构建、零警告、ctest、auval、pluginval、打包冒烟),全部绿之后用 `scripts/package-macos.sh` 按 tag 的版本号打 `SCVB-v<版本>-macos-arm64.zip` / `.sha256` / `package-summary-macos.md`,传成 artifact `SCVB-macos-arm64-release-<tag>` | 红,不影响 Windows 草稿 |
+| `build-mac` | needs `verify-tag`;**调用 `build-macos.yml` 的 release 档**(与 PR / dispatch 同一份 mac 配方:构建、零警告、ctest、auval、pluginval、打包冒烟;ctest 固定是**全档**,十二条全跑 —— 不传 `host-tests` 取默认 `true`,release 档传 `false` 在第一步就红。PR 上默认的快档只少执行 host 四片与 `scvb_host_sched_tests`),全部绿之后用 `scripts/package-macos.sh` 按 tag 的版本号打 `SCVB-v<版本>-macos-arm64.zip` / `.sha256` / `package-summary-macos.md`,传成 artifact `SCVB-macos-arm64-release-<tag>` | 红,不影响 Windows 草稿 |
 | `release-macos` | needs `verify-tag`、`build-mac`、`release`:取回 mac 三件,`shasum -a 256 -c` 并与 `build-mac` 报的 sha256 对拍 → 只往 Windows 已建好的**草稿**上传(`--clobber`),读回逐字节比对 → 标题从「… (Windows x64)」补成「… (Windows x64 · macOS arm64 beta)」 | 红,草稿里只有 Windows 三件、标题保持「(Windows x64)」 |
 
 - 权限:workflow 级只读;只有 `release` 与 `release-macos` 两个 job 拿 `contents: write`(`release-macos` 不 checkout、不执行仓库里的脚本)。所有 action 都 pin 到 40 位 SHA。
@@ -99,7 +99,7 @@ mac 这一路(`build-mac` / `release-macos`,表格见上)和 Windows 平行、�
   ```
 
   `sha256sum -c` 对两个文件一起核,任何一行不是 `OK` 就停在草稿。重跑过的 tag(见上「同一个 tag 重跑」)尤其要核 `sourceCommit`,因为草稿上可能留着上一次的 mac 三件。
-- **mac 演练 tag**:改过 `build-macos.yml` / `macos-oop.yml` 的调用面 / `release.yml` / `scripts/package-macos.sh` 之后,按发版清单第 0 步推一次演练 tag(`v0.0.0-test` 或 `v0.0.0-test.N`)。演练 tag 的 kind 是 `test`,mac 打包会带 `--allow-missing-license-texts`;草稿带 `[pipeline test - delete me]` 前缀。期望:`verify-tag` / `build` / `release` / `build-mac` / `release-macos` 全绿,`build` 里的 `macos-build` / `macos-oop` 两个 caller 因 tag 守卫显示 skipped(一次 tag push 里 `build-macos.yml` 只由 `build-mac` 跑一次),草稿恰好 6 件、标题已补成合并标题,上面的核对命令全过。
+- **mac 演练 tag**:改过 `build-macos.yml` / `macos-oop.yml` 的调用面 / `release.yml` / `scripts/package-macos.sh` 之后,按发版清单第 0 步推一次演练 tag(`v0.0.0-test` 或 `v0.0.0-test.N`)。演练 tag 的 kind 是 `test`,mac 打包会带 `--allow-missing-license-texts`;草稿带 `[pipeline test - delete me]` 前缀。期望:`verify-tag` / `build` / `release` / `build-mac` / `release-macos` 全绿,`build-mac` 的 job summary 里 `mac CI tier` 一行是 full、ctest 十二条全跑,`build` 里的 `macos-build` / `macos-oop` 两个 caller 因 tag 守卫显示 skipped(一次 tag push 里 `build-macos.yml` 只由 `build-mac` 跑一次),草稿恰好 6 件、标题已补成合并标题,上面的核对命令全过。
   - 演练 tag 的创建与删除都受 ruleset `protect-release-tags-v` 管(它管 `refs/tags/v*` 的创建与删除),需要仓库管理员的 bypass 才能推与删。
   - **清理顺序**(先草稿后 tag,与第 0 步一致):
 
