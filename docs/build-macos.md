@@ -75,27 +75,27 @@ grep -E ':[0-9]+:[0-9]+: warning:' build.log | grep -vE '^([^:]*/)?(_deps|JUCE|v
 
 ### 4.1 ctest 条目
 
-CI 用 `-R` **按名字精确列出**要跑的十二条,并先断言每条恰好注册一次(`ctest --test-dir build -N -R '^<名字>$'` 必须命中 1 条),不靠 ctest 的隐式全选,「mac 上跑哪几套」因此是写下来的事实:
+CI 用 `-R` **按名字精确列出**十二条,并先断言每条恰好注册一次(`ctest --test-dir build -N -R '^<名字>$'` 必须命中 1 条),不靠 ctest 的隐式全选,「mac 上跑哪几套」因此是写下来的事实。CI 分两档(见第 9 节):**全档**十二条全跑;PR 上默认的**快档**只执行前七条,host 四片与 `scvb_host_sched_tests` 照样核注册与用例数下限,登记的命令行也原样加 `--list-tests` 空跑一遍(参数解析失败、过滤串一格都选不中会当场红;分片切得对不对,比如 `--shard-index` 重号,要全档真跑才看得出),只是不执行。本地跑全部十二条:
 
 ```bash
 ctest --test-dir build --output-on-failure --no-tests=error --timeout 300 \
   -R '^(scvb_tests|scvb_seqlock_stress|scvb_params_tests|scvb_plugin_common_tests|scvb_input_bridge_tests|scvb_ipc_tests|scvb_monitor_tests|scvb_host_tests_shard1of4|scvb_host_tests_shard2of4|scvb_host_tests_shard3of4|scvb_host_tests_shard4of4|scvb_host_sched_tests)$'
 ```
 
-只想跑一套时把 `-R` 换成那一条的名字,例如 `-R '^scvb_tests$'`。几点要注意:
+只跑 CI 快档那七条时把 `-R` 换成 `'^(scvb_tests|scvb_seqlock_stress|scvb_params_tests|scvb_plugin_common_tests|scvb_input_bridge_tests|scvb_ipc_tests|scvb_monitor_tests)$'`;只想跑一套时换成那一条的名字,例如 `-R '^scvb_tests$'`。几点要注意:
 
 - **不要加 `-j`。** `scvb_ipc_tests`、`scvb_monitor_tests`、host 各片与 `scvb_tests` 用真实的共享内存段名建段并拉对端进程,靠 `tests/support/exclusive_guard.h` 的 `flock` 互斥,串行跑是设计。
 - **跑测试时退出 DAW,且别同时开着另一份在跑的 SCVB。** 段名前缀 `SynchainSCVB.v1.` 全机唯一,测试和真实插件会抢同名段,抢到时的红不是回归。
 - `--timeout 300` 只给没有 `TIMEOUT` 属性的条目兜底;每个 `add_test` 另有自己的上界,CI 用 `pwsh -NoProfile -File scripts/check-ctest-timeouts.ps1 -BuildDir build` 检查(先跑 `-SelfTest`);装了 `pwsh` 的 Mac 上同样能跑。
-- 条目数量的下限在 workflow 里另有一道(`scvb_ipc_tests` ≥ 40、`scvb_monitor_tests` ≥ 11、`scvb_host_tests` ≥ 246、`[sched]` ≥ 49 个用例),防某个用例被平台条件挡掉后「整套绿」掩盖它不在场。手动核:`"$(find build -type f -name scvb_host_tests -perm -u+x -not -path '*/_deps/*' -print -quit)" --list-tests | tail -n 2`。
+- 条目数量的下限在 workflow 里另有一道(`scvb_ipc_tests` ≥ 40、`scvb_monitor_tests` ≥ 11、`scvb_host_tests` ≥ 246、`[sched]` ≥ 49 个用例),防某个用例被平台条件挡掉后「整套绿」掩盖它不在场。这道下限只列不跑,两档都核,快档也一样。手动核:`"$(find build -type f -name scvb_host_tests -perm -u+x -not -path '*/_deps/*' -print -quit)" --list-tests | tail -n 2`。
 
 ### 4.2 host 在 mac 上分四片
 
 Windows 上免 DAW 宿主 harness 是一条 `scvb_host_tests`;mac 上同一个二进制按 Catch2 的 `--shard-count 4 --shard-index <i>` 分成 `scvb_host_tests_shard1of4` … `shard4of4` 四条,另有 `scvb_host_sched_tests`(按 `[sched]` 选出的宿主调度模拟器)。原因(取自 `tests/CMakeLists.txt` 里 host 块的注释,macos-15 arm64 CI 实测):
 
-- 不分片的一条在 CI runner 上约 1260 s,超过那条 900 s 的上界,到点被杀、后面的用例没跑(跑完的全绿)。慢的是**等待**不是算力:同一进程里 25 Hz 的 `juce::Timer` 实得间隔 p50 92 ms / p90 179 ms,`runDispatchLoopUntil(1)` 实得 p50 10 ms,而 host 用例大多是「泵消息直到某个 Timer 驱动的条件成立」。App Nap 豁免等手段没有改善,粒度来自 runner 环境。
+- 不分片的一条在 CI runner 上超过那条 900 s 的上界,到点被杀、后面的用例没跑(跑完的全绿)。分片前按跑完的格外推,整套估计约 1260 s;2026-11 的四片合计实测约 1650–1675 s,比估计还长。慢的是**等待**不是算力:同一进程里 25 Hz 的 `juce::Timer` 实得间隔 p50 92 ms / p90 179 ms,`runDispatchLoopUntil(1)` 实得 p50 10 ms,而 host 用例大多是「泵消息直到某个 Timer 驱动的条件成立」。App Nap 豁免等手段没有改善,粒度来自 runner 环境。
 - 不把 900 s 抬高,是为了保住「挂死早拦」;改成分片,每片仍用 900 s。分片**不省总时长**(四片仍然串行),它保证每条都在上界之下,以及一片挂死时另几片的结论还在。
-- 四片的切点按用例数、不按耗时,所以不等长(一次实测 145 / 249 / 544 / 459 s;CI 里整个 ctest 一步约 26–27 分钟)。自己的机器上的耗时没有量过,取决于机器;分片的对应关系固定,不随机器变。
+- 四片的切点按用例数、不按耗时,所以不等长。分片刚落地时一次实测 145 / 249 / 544 / 459 s;2026-11 的三次 CI(run 42415939751 / 42420127621 / 42346126506)是 190–198 / 370–386 / 396–399 / 690–698 s,`scvb_host_sched_tests` 约 279 s,最长的第 4 片对 900 s 上界只剩约 1.3 倍余量。全档整个 ctest 一步约 33.5 分钟,其中这五条约 32.5 分钟,所以 PR 上默认的快档不执行它们(第 9 节)。自己的机器上的耗时没有量过,取决于机器;分片的对应关系固定,不随机器变。
 - 一片被超时杀掉会在 POSIX 上留下无主的共享内存段(SIGKILL 来不及 `shm_unlink`),所以 CI 里有残段基线门;本地遇到时按第 6 节清掉。
 
 ### 4.3 墙钟场景与 M12b-fix 的口径
@@ -236,8 +236,19 @@ cmake --build build-pagezoom --parallel
 
 | job | 在哪 | 什么时候跑 |
 | --- | --- | --- |
-| `macos-build`(→ `build-macos.yml` 的 `build-and-validate-macos`) | `build-vst3.yml` 的 caller | PR(碰了 native 路径)、push→`dev`、dispatch;**tag 上一律跳过** |
-| `macos-oop`(→ `macos-oop.yml` 的 `scvb-auhost`) | `build-vst3.yml` 的 caller,`needs` `macos-build` | 同上;`macos-26` 只在 dispatch |
-| `build-mac`(→ `build-macos.yml` 的 release 档) | `release.yml` | 推 `v*` tag |
+| `macos-build`(→ `build-macos.yml` 的 `build-and-validate-macos`) | `build-vst3.yml` 的 caller | PR 碰了 native 路径:**快档**;PR 带着 `ci:mac-full`:**全档**(不看路径);打上 `ci:mac-full` 的那次标签事件:全档;push→`dev`、dispatch:全档;**tag 上一律跳过** |
+| `macos-oop`(→ `macos-oop.yml` 的 `scvb-auhost`) | `build-vst3.yml` 的 caller,`needs` `macos-build` | `macos-build` 跑了(成功或失败)就跑,两档一样;`macos-26` 只在 dispatch |
+| `build-mac`(→ `build-macos.yml` 的 release 档) | `release.yml` | 推 `v*` tag;全档 |
 
-两个 mac job 都不是 required check,mac 红不挡 Windows 出包。`build-and-validate-macos` 的超时是 75 分钟(整个 job 实测约 39 分钟,其中 ctest 约 27 分钟)。发版相关的 mac 部分见 [RELEASE.md](RELEASE.md) 的「macOS 包」一节。
+两档只差 ctest 执行哪几条(`build-macos.yml` 的输入 `host-tests`,默认 `true` = 全档):**全档**十二条全跑;**快档**不执行 host 四片与 `scvb_host_sched_tests`,但照样核它们恰好注册一次与用例数下限,并把登记的命令行原样加 `--list-tests` 空跑一遍,其余各步(pageZoom 探针、构建、零警告、其余七条 ctest、auval、pluginval、原生缩放接线门、残段门、打包冒烟、上传、`macos-oop`)一样不少。哪一档写在 job summary 的工具链表(`mac CI tier` 一行)、ctest 那一步的步骤名和日志的 `::notice::` 里(两档各出一条,title 是 `mac CI full tier` / `mac CI fast tier`)。
+
+PR 上要全档就打 `ci:mac-full` 标签:打上即起一次 mac 全档,不看路径、不起 Windows,base 是 `dev` 还是 `feature/**` 都认(到 `staging` / `prod` 的晋升 PR 不触发 `build-vst3`,那里要 mac 全档用 dispatch),之后每次推送都是全档;摘掉不起任何 job,别的标签永远不起 mac。打上和摘掉它的 run 单独占一个 concurrency 组(组名多一段 `-mac-full`),与 PR 的 run 并行、互不取消、互不顶替:PR 正有 run 在跑时打上它,mac 全档立刻起,不用等那个 run 跑完,也不会被别的标签事件顶掉;推完提交马上打上或摘掉,也不会顶掉推提交那个还在排队的 run。还有几处要留意:
+
+- **标签 run 起了就不会被自动取消。** 之后推提交只取消 PR 自己那一组的 run,摘掉标签也不取消它(只顶掉 `-mac-full` 组里还在排队、没起跑的那个);它跑完起跑时的那个 commit。旧 commit 的结果不要了,就用 `gh run cancel <run id>` 手动取消。
+- **别靠反复打标签「刷新」。** 标签事件不取消在跑的 run,重打一次就多跑一遍全档:前一个标签 run 还在跑时,后一个在自己的组里排队;再打一次,更新的那个顶掉排着的那个(顶上来的同样是全档)。
+- **建 PR 时就带上它也不丢全档,但 mac 可能多跑一份。** `gh pr create --label` 的 opened 与 labeled 不在一组,谁也不取消谁:标签 run 一定是全档;opened 的 run 也照自己的规则跑 mac,它的 payload 多半还没有这个标签(gh 建完 PR 才另调接口加标签),native PR 就多跑一份快档,payload 已带上则多跑一份全档。想省这一份就 PR 开好之后再打。打完看 job summary 的 `mac CI tier` 一行是不是 full。
+- **dev PR 上任何标签事件都有副作用。** 标签 run 里 Windows 的 `build-and-validate` 被跳过,同一个 head SHA 上就多出一条 skipped 的 `build-and-validate`。打上、摘掉 `ci:mac-full` 的 run 不等 PR 组里在跑的 run 跑完,这条可能在 Windows 还没跑完时就出现;别的标签的 run 排在 PR 组里,要等在跑的那个结束。它是 `dev` 的 required check,GitHub 把 skipped 当作通过,可能盖住 Windows 的红(按 GitHub 的规则推断,本仓尚未实测到)。合并 dev PR 前看最近一次跑过的 Windows 结论;Windows 红着时要 mac 全档,用 dispatch 而不是打标签。
+
+完整的事件规则见 `build-vst3.yml` 里 mac caller 与 concurrency 的注释。
+
+两个 mac job 都不是 required check,mac 红不挡 Windows 出包。`build-and-validate-macos` 的超时是 75 分钟,两档共用(全档整个 job 实测 45–50 分钟,其中 ctest 约 33.5 分钟;快档估计约 12.5–17.5 分钟)。发版相关的 mac 部分见 [RELEASE.md](RELEASE.md) 的「macOS 包」一节。
