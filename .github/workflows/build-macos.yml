@@ -524,9 +524,11 @@ jobs:
       #    那要全档真跑。
       - name: Unit tests (ctest - ${{ inputs.host-tests && 'full tier, all listed entries incl. host shards 1-4 and host_sched' || 'fast tier, host shards 1-4 and host_sched checked but not run' }})
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        # 快档这一步只有登记查询、--list-tests 与七条快 ctest,实测几分钟;给它 15 分钟上界,免得某个二进制
-        # 静态初始化卡住时一直耗到 job 的 75 分钟(PR #453 评审)。全档沿用 job 上界,行为不变。
-        timeout-minutes: ${{ inputs.host-tests && 75 || 15 }}
+        # 快档这一步只有登记查询、--list-tests 与七条快 ctest,实测约 70 秒;给它 20 分钟上界,免得某个二进制
+        # 静态初始化卡住时一直耗到 job 的 75 分钟(PR #453 评审)。20 分钟按七条各自的 ctest 上界之和定:
+        # monitor 600 s + ipc 300 s(--timeout 兜底)+ 其余五条各 30 s = 1050 s ≈ 17.5 分钟,两条同时挂也能等 ctest 自己
+        # 打出 ***Timeout 与失败汇总,再留几分钟给登记查询与空跑。全档沿用 job 上界,行为不变。
+        timeout-minutes: ${{ inputs.host-tests && 75 || 20 }}
         shell: bash
         run: |
           set -euo pipefail
