@@ -524,6 +524,9 @@ jobs:
       #    那要全档真跑。
       - name: Unit tests (ctest - ${{ inputs.host-tests && 'full tier, all listed entries incl. host shards 1-4 and host_sched' || 'fast tier, host shards 1-4 and host_sched checked but not run' }})
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # 快档这一步只有登记查询、--list-tests 与七条快 ctest,实测几分钟;给它 15 分钟上界,免得某个二进制
+        # 静态初始化卡住时一直耗到 job 的 75 分钟(PR #453 评审)。全档沿用 job 上界,行为不变。
+        timeout-minutes: ${{ inputs.host-tests && 75 || 15 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -575,8 +578,11 @@ jobs:
               cmd = found[0]["command"]
               shown = " ".join([os.path.basename(cmd[0])] + cmd[1:])
               try:
-                  p = subprocess.run(cmd + ["--list-tests"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                  # 有上界:二进制的静态初始化万一卡住,这一步不该一直耗到 job 的 75 分钟上界(PR #453 评审)
+                  p = subprocess.run(cmd + ["--list-tests"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
                   rc, out = p.returncode, p.stdout.decode("utf-8", "replace")
+              except subprocess.TimeoutExpired as e:
+                  rc, out = -1, (e.stdout or b"").decode("utf-8", "replace") + "\n--list-tests dry run timed out after 120 s"
               except OSError as e:
                   rc, out = -1, str(e)
               counts = re.findall(r"^([0-9]+) (?:matching )?test cases?$", out, re.M)
