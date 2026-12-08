@@ -103,7 +103,8 @@ jobs:
     # [mac 快档] 上面那组数字已过时,75 两档共用。全档近期实测整个 job 45–50 分钟,其中 ctest 约 33.5 分钟、
     # host 五条约 32.5 分钟(run 42415939751 / 42420127621 / 42346126506;最长的 shard4 一片 690–698 s),
     # 75 只剩约 1.5–1.7 倍余量;快档不跑那五条,整个 job 估计约 12.5–17.5 分钟(上面三次各减去 host 五条)。
-    # 快档不另设更短的上界:单条挂死由各条的 TIMEOUT 属性拦,两档同一个数也少一个要对拍的常量。
+    # job 级上界不分档:单条挂死由各条的 TIMEOUT 属性拦,两档同一个数也少一个要对拍的常量。快档只给 ctest
+    # 那一步另设步骤级上界(见那一步的注释)。
     timeout-minutes: 75
     env:
       # [mac 快档] 布尔输入进 env 渲染成字符串 "true" / "false";步骤 0 核它只能是这两个值之一(fail-closed),
@@ -524,11 +525,13 @@ jobs:
       #    那要全档真跑。
       - name: Unit tests (ctest - ${{ inputs.host-tests && 'full tier, all listed entries incl. host shards 1-4 and host_sched' || 'fast tier, host shards 1-4 and host_sched checked but not run' }})
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        # 快档这一步只有登记查询、--list-tests 与七条快 ctest,实测约 70 秒;给它 20 分钟上界,免得某个二进制
-        # 静态初始化卡住时一直耗到 job 的 75 分钟(PR #453 评审)。20 分钟按七条各自的 ctest 上界之和定:
-        # monitor 600 s + ipc 300 s(--timeout 兜底)+ 其余五条各 30 s = 1050 s ≈ 17.5 分钟,两条同时挂也能等 ctest 自己
-        # 打出 ***Timeout 与失败汇总,再留几分钟给登记查询与空跑。全档沿用 job 上界,行为不变。
-        timeout-minutes: ${{ inputs.host-tests && 75 || 20 }}
+        # 快档这一步只有登记查询、--list-tests 与七条快 ctest,实测约 70 秒。步骤级上界 40 分钟只为兜住没有内层
+        # 上界的那部分(前面的 min_cases 列用例):某个二进制静态初始化卡住时,不该一直耗到 job 的 75 分钟(PR #453
+        # 评审)。40 分钟大于各内层上界之和,所以任何一条内层超时都能先打出自己的报错(ctest 的 ***Timeout 与失败
+        # 汇总、空跑的 timed out),不会被整步杀掉:空跑五条各 120 s = 600 s;七条 ctest 的 TIMEOUT 属性
+        # monitor 600 + ipc 900(tests/ipc/CMakeLists.txt)+ 其余五条各 30 = 1650 s;合计 2250 s ≈ 37.5 分钟。
+        # 改动这些 TIMEOUT 时同步这里。全档沿用 job 上界,行为不变。
+        timeout-minutes: ${{ inputs.host-tests && 75 || 40 }}
         shell: bash
         run: |
           set -euo pipefail
