@@ -19,6 +19,7 @@ cmap 和度量表。
 用法:
     python scripts/check-font-coverage.py            # 缺字即非零退出(gates 3h)
     python scripts/check-font-coverage.py --verbose  # 另打印每款字体的逐字亏空明细
+    python -I scripts/check-font-coverage.py --self-test  # 只验证门禁能否拦住坏样例
 """
 import io, os, sys
 
@@ -160,8 +161,8 @@ def fmt(chars):
     return " ".join("%s(U+%04X)" % (c, ord(c)) for c in sorted(chars))
 
 
-def run_self_test(latin, have):
-    """Deletion-style fixtures prove each local-family predicate can turn red."""
+def run_self_test():
+    """逐项改坏样例,验证格式、度量和单款覆盖断言都能判红。"""
     failures = []
     fonts_dir = os.path.join(ROOT, "web", "fonts")
 
@@ -214,6 +215,12 @@ def run_self_test(latin, have):
         if "ScvbSans.woff2 MVAR retains vertical metrics ['hasc']" not in font_invariant_problems(mvar_font, sans):
             failures.append("MVAR vertical metric did not fail")
 
+    # 用独立的最小字符集模拟缺字,避免分发物的真实缺字改变样例的预期报错。
+    latin = {"A"}.union(*(rule["absent"] for rule in PER_FAMILY.values()))
+    have = {
+        name: {ord(c) for c in (latin | rule["extra"]) - rule["absent"]}
+        for name, rule in PER_FAMILY.items()
+    }
     broken = {name: set(chars) for name, chars in have.items()}
     broken["ScvbSans.woff2"].discard(ord("A"))
     if "ScvbSans.woff2 subset lacks A(U+0041)" not in check_family_coverage(latin, broken):
@@ -236,6 +243,15 @@ def main():
     for a in args:
         if a not in ("--verbose", "--self-test"):
             sys.exit("!! 无法识别的参数 %s\n用法: python scripts/check-font-coverage.py [--verbose] [--self-test]" % a)
+
+    if self_test:
+        failures = run_self_test()
+        if failures:
+            for problem in failures:
+                print("[FAIL] 字体覆盖与度量自检失败: " + problem)
+            return 1
+        print("[PASS] 字体覆盖与度量自检通过")
+        return 0
 
     fonts_dir = os.path.join(ROOT, "web", "fonts")
     missing_files = [f for f in ALL_FONTS if not os.path.isfile(os.path.join(fonts_dir, f))]
@@ -267,14 +283,6 @@ def main():
     family_problems = check_family_coverage(latin, have)
     for fname, font in fonts.items():
         family_problems.extend(font_invariant_problems(font, fname))
-
-    if self_test:
-        self_test_failures = run_self_test(latin, have)
-        if self_test_failures:
-            for problem in self_test_failures:
-                print("[FAIL] self-test: " + problem)
-            return 1
-        print("[PASS] coverage and metric self-test")
 
     union = set().union(*have.values())
     tofu = {c for c in required if ord(c) not in union}

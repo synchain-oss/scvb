@@ -66,8 +66,8 @@ FRENCH = "ÀÂÄÇÈÉÊËÎÏÔŒÙÛÜàâäçèéêëîïôœùûü"
 # UI 符号:间隔点/破折号/省略号/正负/度/警示三角(告警 banner、角度、dB 读数)
 SYMBOLS = "·—…±°⚠"
 LATIN_BASE = ASCII_PRINTABLE + FRENCH + SYMBOLS
-# These spaces are required by French numeric typography, but are not UI copy.
-# Keep them out of the shared Latin set: Noto Sans SC is deliberately not rebuilt.
+# 法语数字排版要用这两种不换行空格,界面文案里未必有。
+# 只给两款本地拉丁子集补字,避免改动 Noto Sans SC 共用的拉丁字符集。
 FORCED_WHITESPACE = "\u00a0\u202f"
 
 
@@ -384,14 +384,15 @@ def subset_local(ttf_bytes, text):
 
 # ---- OFL-1.1 §3 改名 --------------------------------------------------------
 # 需要改名或清除上游族名残留的本地子集在这张表登记。
-# 输出文件名 -> (分发家族名, 分发 PostScript 名, 上游保留字体名 RFN)
+# 输出文件名 -> (分发家族名, PostScript 名, 保留字体名 RFN, 子族名, 上游族名, 可变字体实例中的上游全称)
+# 复核按族名匹配,不带版本号。重写实例名则须连同版本号一起替换,保留字重等后缀。
 #
 # Space Grotesk 不在表内:版权行无 "with Reserved Font Name",名字不受 §3 限制。
 # Noto Sans SC 也不在表内:它的 RFN 是 "Source"(nameID 0 逐字写着),而分发名
 # 'Noto Sans SC' 本就不含该词 —— 无需改名,但仍由 check-font-names.py 守住不回归。
 RENAME = {
-    "ScvbSans.woff2": ("SCVB Sans", "ScvbSans-Regular", "Source"),
-    "ScvbMono.woff2": ("SCVB Mono", "ScvbMono-Medium", None),
+    "ScvbSans.woff2": ("SCVB Sans", "ScvbSans-Regular", "Source", "Regular", "Source Sans", "Source Sans 3"),
+    "ScvbMono.woff2": ("SCVB Mono", "ScvbMono-Medium", None, "Medium", "DM Mono", None),
 }
 
 # ---- 输出文件名的真源 -------------------------------------------------------
@@ -404,8 +405,8 @@ RENAME = {
 # Sans 正文与标签默认 400，Mono 使用 Medium(500)。@font-face 声明的 font-weight 区间比这宽,
 # 是给字体栈回退留口子——配 body 的 font-synthesis:none,缺字重时宁可回退不合成伪粗。
 #
-# 输出名不使用上游名：Source Sans 3 的 RFN 是 "Source"；子集化 = Modified
-# Version，按 OFL-1.1 §3 不得使用 RFN。DM Mono 无 RFN，但也须清除上游族名。
+# 子集化属于修改,按 OFL-1.1 §3 不得使用 Source Sans 3 的保留名 "Source"。
+# DM Mono 无 RFN,但也须清除上游族名。
 LATIN_OUTPUTS = [
     ("SpaceGrotesk.woff2", "Space Grotesk:wght@600"),
     ("ScvbSans.woff2", "Source Sans 3"),
@@ -453,8 +454,8 @@ def _squash(value):
     return "".join(value.split()).casefold()
 
 
-def rename_font(font, family, ps_name, reserved):
-    """就地重写子集 woff2 的 `name` 表,去掉上游保留字体名(OFL-1.1 §3)。
+def rename_font(font, family, ps_name, reserved, subfamily, upstream, instance_family):
+    """在内存中重写传入的 TTFont 的 `name` 表并复核改名结果,由调用方保存字体。
 
     §3 限制的是「呈现给用户的主字体名」,故**必须改 name 表** —— 只改文件名与 CSS
     family 不够:装到系统里、或被 DevTools/PDF 导出读出来的仍是上游名。
@@ -470,8 +471,7 @@ def rename_font(font, family, ps_name, reserved):
     # name 记录按 (platformID, platEncID, langID) 分槽,逐槽改,Mac/Windows 记录都覆盖到
     for slot in sorted({(r.platformID, r.platEncID, r.langID) for r in name.names}):
 
-        # Feature-name-only language slots must not acquire synthetic licensing
-        # records or family names.  Only edit complete family-name slots.
+        # 只改同时有家族名和 PostScript 名的槽位,避免给仅含特性名称的语言补造族名或许可记录。
         if name.getName(1, *slot) is None or name.getName(6, *slot) is None:
             continue
 
@@ -479,9 +479,6 @@ def rename_font(font, family, ps_name, reserved):
             rec = name.getName(nid, *_slot)
             return rec.toUnicode() if rec is not None else default
 
-        subfamily = current(2, "Regular")
-        if family == "SCVB Mono":
-            subfamily = "Medium"
         values = {
             1: family,
             3: _unique_id(current(3), ps_name),
@@ -496,19 +493,20 @@ def rename_font(font, family, ps_name, reserved):
         if name.getName(13, *slot) is None:
             name.setName(OFL_LICENSE_DESC, 13, *slot)
 
-    # Adobe's variable-font instance names (IDs 25/256+) are retained by fvar;
-    # rewrite their strings instead of deleting records referenced by axes/STAT.
-    if family == "SCVB Sans":
+    # 可变字体还保留了前缀与实例名(nameID 25、256 以上)。只换文字,保留 fvar、STAT 引用的记录。
+    if instance_family:
+        upstream_ps = instance_family.replace(" ", "")
+        family_ps = ps_name.split("-", 1)[0]
         for record in name.names:
             if record.nameID not in NAME_IDS_ATTRIBUTION:
-                value = record.toUnicode().replace("SourceSans3", "ScvbSans").replace("Source Sans 3", "SCVB Sans")
+                value = record.toUnicode().replace(upstream_ps, family_ps).replace(instance_family, family)
                 if value != record.toUnicode():
                     record.string = value.encode("utf-16-be") if record.isUnicode() else value.encode("mac_roman", errors="replace")
 
     # fail-closed 复核:署名以外的**每一条** name 记录都不得残留 RFN —— 不只查
     # NAME_IDS_FAMILY 那六条,漏改的槽位(如 nameID 5 的版本串)同样会呈现给用户。
-    # 大小写双侧 casefold:上游名若使用不同大小写，同样要命中。
-    needles = [reserved] if reserved else (["DM Mono", "DMMono"] if family == "SCVB Mono" else [])
+    # 忽略大小写和空白,使 DM Mono 和 DMMono 都能命中。无 RFN 也要复核上游族名。
+    needles = [upstream] + ([reserved] if reserved else [])
     stray = sorted(
         {
             r.toUnicode()
@@ -529,7 +527,7 @@ def rename_font(font, family, ps_name, reserved):
 
 
 def make_latin_subset(source_dir, out, only, latin):
-    """Build pinned Source Sans 3 and DM Mono subsets from verified local/upstream bytes."""
+    """校验本地或下载的上游文件,按锁定版本生成 Source Sans 3 和 DM Mono 子集。"""
     from fontTools import subset
     from fontTools.ttLib import TTFont
     from fontTools.varLib.instancer import instantiateVariableFont
@@ -580,12 +578,11 @@ def make_latin_subset(source_dir, out, only, latin):
         opts.name_languages = ["*"]
         opts.notdef_outline = True
         sub = subset.Subsetter(options=opts); sub.populate(text=text); sub.subset(font)
-        # Keep the legacy line-box envelope used by the existing interface.
+        # 沿用原界面的行框度量,避免换字体后行高变化。
         font["hhea"].ascent, font["hhea"].descent, font["hhea"].lineGap = 1025, -275, 0
         os2 = font["OS/2"]
         os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = 1025, -275, 0
-        # Subsetter recalculates head bounds. Use head's final subset bbox as the
-        # conservative clipping envelope for OS/2 usWin metrics.
+        # 子集化会重算 head 中的字形边界。OS/2 的 usWin 上下界至少要包住它,以免裁字。
         y_max, y_min = font["head"].yMax, -font["head"].yMin
         os2.usWinAscent, os2.usWinDescent = max(1025, y_max), max(275, y_min)
         os2.fsSelection |= 1 << 7
@@ -650,9 +647,9 @@ def main():
     out = os.path.abspath(args[0] if args else os.path.join(WEB, "fonts"))
     outputs = {name for name, _family in LATIN_OUTPUTS} | {CJK_OUTPUT}
     only_names = outputs if only is None else set(only.split(","))
-    unknown = sorted(name or "<empty>" for name in only_names - outputs)
+    unknown = sorted(name or "<空文件名>" for name in only_names - outputs)
     if not only_names or unknown:
-        sys.exit("!! --only 含未登记输出:%s" % ", ".join(unknown or ["<empty>"]))
+        sys.exit("!! --only 含未登记输出:%s" % ", ".join(unknown or ["<空文件名>"]))
 
     latin, cjk, detail = build_charsets()
     print("扫描来源:")
@@ -673,11 +670,7 @@ def main():
         path = os.path.join(out, fname)
         with open(path, "wb") as f:
             f.write(data)
-        if fname in RENAME:
-            rename_font(path, *RENAME[fname])
-            print("OK %-20s %7d bytes  (CSS2 text= + OFL §3 改名)" % (fname, os.path.getsize(path)))
-        else:
-            print("OK %-20s %7d bytes  (CSS2 text=)" % (fname, len(data)))
+        print("OK %-20s %7d bytes  (CSS2 text=)" % (fname, len(data)))
 
     if only_names & set(RENAME):
         make_latin_subset(source_dir, out, only_names & set(RENAME), latin)
