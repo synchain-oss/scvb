@@ -159,6 +159,16 @@ input::placeholder {
     letter-spacing: var(--mono-ls);
 }
 
+/* 词句里的数值(#455):整句词条走 sans,填进去的数值连同紧跟的拉丁单位包一层 .sc-v,
+   拉丁界面里换回等宽数字(SCVB Mono 只有 500 一档,这里直说)。中文界面不设规则,
+   .sc-v 继承父级 —— 中文版式与改前逐字相同。 */
+html:not(:lang(zh)) .sc-v {
+    font-family: var(--ff-mono);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums lining-nums;
+    letter-spacing: 0;
+}
+
 /* mono eyebrow 小标:大写 + 宽字距,用于卡片/分区标题上方的一行小字。 */
 .sc-eyebrow {
     font-family: var(--ff-mono);
@@ -167,6 +177,33 @@ input::placeholder {
     text-transform: uppercase;
     color: var(--txt-3);
     white-space: nowrap;
+}
+
+/* 拉丁界面(en/fr)的小标(#454):sans、600、0.025em、不再全大写 —— 词条本身的大小写照用。
+   中文界面走上面的原规则,一字不改(html 的 lang 只会是 zh/en/fr,见 i18n.js 的 applyI18n)。
+   小标里夹着的数值(如 Output 流程条的步号 01/02/03)包 .sc-v,仍走等宽。 */
+html:not(:lang(zh)) .sc-eyebrow,
+html:not(:lang(zh)) .sc-eyebrow--wide {
+    font-family: var(--ff-sans);
+    font-weight: 600;
+    letter-spacing: var(--latin-label-ls);
+    text-transform: none;
+}
+
+/* 品牌副标(「SYNCHAIN · …」:Output / Monitor 的 .brand__subtitle、Input 的 .ipt-brand__subtitle):
+   拉丁界面只换成 sans,大写与原字距照旧 —— 它是品牌锁定样式,不跟小标新规则走。
+   这一处是否保留待维护者确认;要改回等宽,只把下面第一条规则的 var(--ff-sans) 换成
+   var(--ff-mono),其余不用动。Input 那条同时挂着 .sc-eyebrow,上面的拉丁小标规则会把它改成
+   600 / 0.025em / 不大写,第二条规则把字重、字距、大写拉回小标原值。 */
+html:not(:lang(zh)) .brand__subtitle,
+html:not(:lang(zh)) .ipt-brand__subtitle.sc-eyebrow {
+    font-family: var(--ff-sans);
+}
+
+html:not(:lang(zh)) .ipt-brand__subtitle.sc-eyebrow {
+    font-weight: inherit;
+    letter-spacing: var(--eyebrow-ls);
+    text-transform: uppercase;
 }
 
 .sc-eyebrow--wide {
@@ -337,6 +374,12 @@ input::placeholder {
     color: var(--txt-dark-1);
 }
 
+/* 拉丁界面的标题与主按钮(弹窗标题、.sc-btn--cta、分段钮)用 sans 600(#454);
+   Space Grotesk 只留给品牌名。中文界面仍走 Grotesk 原规则。 */
+html:not(:lang(zh)) .sc-modal__title {
+    font-family: var(--ff-sans);
+}
+
 .sc-modal__body {
     font-size: var(--fs-125);
     line-height: 1.6;
@@ -359,6 +402,18 @@ input::placeholder {
     background: rgba(var(--sem-gray), 0.16);
     border: 1px solid rgba(var(--sem-gray), 0.42);
     color: var(--sem-gray-ink);
+}
+
+/* 拉丁界面:胶囊里装的是状态词,换 sans,字距收成短标签档(#454);同一枚胶囊里的计数
+   (.sc-num,如 Output 页眉的 15/15)是数值,保持等宽与原字距。 */
+html:not(:lang(zh)) .sc-pill {
+    font-family: var(--ff-sans);
+    letter-spacing: var(--latin-label-ls);
+}
+
+html:not(:lang(zh)) .sc-pill .sc-num {
+    font-family: var(--ff-mono);
+    letter-spacing: var(--mono-ls-pill);
 }
 
 .sc-pill--lg {
@@ -491,6 +546,11 @@ input::placeholder {
     transition:
         background var(--dur-1) var(--ease),
         color var(--dur-1) var(--ease);
+}
+
+/* 拉丁界面的分段钮是词语(#454),理由见 .sc-modal__title 旁 */
+html:not(:lang(zh)) .sc-seg__item {
+    font-family: var(--ff-sans);
 }
 
 .sc-seg__item[aria-selected="true"] {
@@ -701,6 +761,13 @@ input::placeholder {
     color: rgba(var(--wh), 0.45);
 }
 
+/* 拉丁界面:档位旁的说明是整句(「Current」「Exceeds current screen」),走 sans、去掉等宽字距
+   (#454);档位本身的 125% 是数值,随 .sc-scale__opt 留在等宽。 */
+html:not(:lang(zh)) .sc-scale__note {
+    font-family: var(--ff-sans);
+    letter-spacing: normal;
+}
+
 .sc-scale__opt[data-over="1"] .sc-scale__note {
     color: rgba(var(--sem-amber), 0.75);
 }
@@ -786,6 +853,11 @@ input[type="range"] {
     font-weight: 600;
     color: var(--acc-ink);
     box-shadow: 0 4px 12px var(--acc-cta-shadow);
+}
+
+/* 拉丁界面的主按钮(#454),理由见 .sc-modal__title 旁 */
+html:not(:lang(zh)) .sc-btn--cta {
+    font-family: var(--ff-sans);
 }
 
 .sc-btn--cta-lg {

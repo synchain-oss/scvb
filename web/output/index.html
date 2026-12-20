@@ -577,6 +577,14 @@
                 color: var(--txt-1);
                 white-space: nowrap;
             }
+            /* 拉丁界面(en/fr)的组 badge / 演示数据 chip / 空版本角标是词语徽标:sans + 短标签字距
+               (#454)。组字母随 badge 一起走 sans(字母代号不当数值)。中文界面走原规则。 */
+            html:not(:lang(zh)) .hdr-group-badge,
+            html:not(:lang(zh)) .hdr-demo-chip,
+            html:not(:lang(zh)) .ver-chip__empty {
+                font-family: var(--ff-sans);
+                letter-spacing: var(--latin-label-ls);
+            }
             /* 演示数据 chip(设计稿 L237-239) */
             .hdr-demo-chip {
                 flex: none;
@@ -618,6 +626,12 @@
                 font-size: var(--fs-85);
                 letter-spacing: var(--ls-brand-sub);
                 color: var(--txt-3);
+            }
+            /* 拉丁界面:「Version」是小标同类(字号同 .sc-eyebrow),照拉丁小标写法(#454) */
+            html:not(:lang(zh)) .header__version-label {
+                font-family: var(--ff-sans);
+                font-weight: 600;
+                letter-spacing: var(--latin-label-ls);
             }
             .header__version[data-mode="normal"] .ver-rename,
             .header__version[data-mode="rename"] .header__version-chips {
@@ -956,6 +970,10 @@
                 border: 1px solid var(--w-42);
                 box-shadow: var(--an-shadow-run);
                 transition: background var(--dur-1) var(--ease);
+            }
+            /* 拉丁界面的主按钮文字是词语:sans 600(#454);Space Grotesk 只留给品牌名 */
+            html:not(:lang(zh)) .an-btn {
+                font-family: var(--ff-sans);
             }
             /* 按钮四态全部挂在流程带的 data-analyze 上(单一状态源:Wave 2 只改一个属性,
                按钮底色/字/菊花/预览行/覆盖率行一起走,不会出现「底色变了字没变」的半态)。 */
@@ -1924,6 +1942,11 @@
                 font-style: italic;
                 color: var(--txt-est);
             }
+            /* 拉丁界面:「Bars 3.3 → 5.3」里的 Bars / Mesures 是词,整行走 sans;小节号区间
+               由 tab-master.js 包 .sc-v,仍走等宽(#455)。中文界面走原规则 */
+            html:not(:lang(zh)) .range-manual__conv {
+                font-family: var(--ff-sans);
+            }
             /* [J147] 斜体/半透明是**估算态**的样式(05 §2.1 ②);两个端点都精确时按常规读数显示。 */
             .range-manual__conv[data-est="0"] {
                 font-style: normal;
@@ -2119,6 +2142,12 @@
             .curve-xaxis > span:nth-child(odd) {
                 color: var(--txt-dark-3);
             }
+            /* 拉丁界面:格子打头的整词 Left / Center / Right(Gauche / Centre / Droite)走 sans,
+               后面的「L −100」单字母 + 数字是刻度记号,留在等宽(#454;app.js renderSplitAxes
+               只在「两个以上字母 + 空格」打头时切出这一层,中文与分布图底轴不切) */
+            html:not(:lang(zh)) .split-axis__word {
+                font-family: var(--ff-sans);
+            }
             /* 空态提示上抬一行高:曲线为空时 G≡0 正好是一条水平中线,居中放置的提示文字
                会**压在这条线上**,两者都读不清(用户裁定 v5 P2-11)。抬 18px = 提示底边
                离中线约半行,线仍完整可见。 */
@@ -2172,6 +2201,12 @@
                 cursor: pointer;
                 white-space: nowrap;
             }
+            /* 拉丁界面:形状与方位钮是词语(Bell / Shelf / Cut、Out / Left / Right)走 sans(#454);
+               斜率钮(data-curve-slope)只写数字 6/12/18/24,留在等宽 */
+            html:not(:lang(zh)) .curve-toolbar__opt[data-curve-shape],
+            html:not(:lang(zh)) .curve-toolbar__opt[data-curve-side] {
+                font-family: var(--ff-sans);
+            }
             .curve-toolbar__opt[data-active="1"] {
                 background: rgba(var(--wh), 0.16);
                 color: var(--txt-dark-1);
@@ -2213,6 +2248,11 @@
                 letter-spacing: 0.14em;
                 color: rgba(230, 225, 240, 0.5);
                 padding: 0 3px;
+            }
+            /* 拉丁界面:「Slope / Pente」是词(#454) */
+            html:not(:lang(zh)) .curve-toolbar__slope-label {
+                font-family: var(--ff-sans);
+                letter-spacing: normal;
             }
             .curve-toolbar__info {
                 padding: 0 3px;
@@ -2367,6 +2407,15 @@
                 font-size: var(--fs-75);
                 letter-spacing: 0;
                 white-space: normal;
+            }
+            /* 拉丁界面:列头是词语(Track / PAN / LEAD / VOLUME …)走 sans,字距收成短标签档(#454);
+               data-tight 两列保持零字距(26px 列宽是按零字距排的)。列头词条的大小写不改
+               (PAN 与 Pan 两列靠大小写区分)。 */
+            html:not(:lang(zh)) .tracks-head__col {
+                font-family: var(--ff-sans);
+            }
+            html:not(:lang(zh)) .tracks-head__col:not([data-tight="1"]) {
+                letter-spacing: var(--latin-label-ls);
             }
             .tracks-row {
                 position: relative;
@@ -2586,6 +2635,14 @@
             .tracks-row__pair[data-set="1"] {
                 background: var(--w-20);
                 color: var(--txt-1);
+            }
+            /* 拉丁界面:未配对时 chip 里写的是词(None / Aucune),走 sans(#454);
+               已配对时只有配对字母,留在等宽 */
+            html:not(:lang(zh))
+                .tracks-row__pair:not([data-set="1"])
+                .tracks-row__pair-text {
+                font-family: var(--ff-sans);
+                letter-spacing: normal;
             }
             .tracks-row__pair-dot {
                 display: none;
@@ -2878,6 +2935,16 @@
                 color: var(--txt-4);
                 white-space: nowrap;
             }
+            /* 拉丁界面:图例行的两枚徽标与脚注是词语,走 sans(#454)。脚注 tracks.footNote
+               「15 tracks」里的 15 是词条写死的字面量,这一版不拆占位符,整句随容器走 sans。 */
+            html:not(:lang(zh)) .tracks-legend__badge {
+                font-family: var(--ff-sans);
+                letter-spacing: var(--latin-label-ls);
+            }
+            html:not(:lang(zh)) .tracks-legend__note {
+                font-family: var(--ff-sans);
+                letter-spacing: normal;
+            }
 
             /* ---- Tab3 波形(05 §2.3/§2.3a;T33 正式实现)----
                视觉真源两处(图谱 §0):泳道排布 = 实景帧(805-873),泳道内部画法 =
@@ -2948,6 +3015,10 @@
                 font-size: var(--fs-135);
                 color: var(--txt-1);
             }
+            /* 拉丁界面的标题走 sans 600(#454) */
+            html:not(:lang(zh)) .suggest-title {
+                font-family: var(--ff-sans);
+            }
             /* 「它是建议,不是执行」——这一句是 07 T41 的强调栏要求,常驻不可关。
                用琥珀提示色而不是普通说明灰:它要拦住「导出即生效」的误解。 */
             .suggest-disclaimer {
@@ -2961,6 +3032,13 @@
                 font-size: var(--fs-100);
                 color: var(--txt-2);
                 letter-spacing: var(--mono-ls-pill);
+            }
+            /* 拉丁界面:「{v} · 15 tracks · 553 rows」是一句话,整行走 sans、去掉等宽字距
+               (盖过标记上的 .sc-mono);轨数与行数由 tab-suggestions.js 包 .sc-v(#455)。
+               中文界面走原规则 */
+            html:not(:lang(zh)) .suggest-scope {
+                font-family: var(--ff-sans);
+                letter-spacing: normal;
             }
             .suggest-status {
                 flex: none;
@@ -3064,6 +3142,12 @@
                 color: var(--txt-3);
                 letter-spacing: var(--mono-ls-pill);
             }
+            /* 拉丁界面:表头写的是词(Trk / Track name / Start (s) …),数值列的表头也不跟着
+               .suggest-cell--num 走等宽;去掉等宽字距(#454)。数据格不受影响 */
+            html:not(:lang(zh)) .suggest-cell--head {
+                font-family: var(--ff-sans);
+                letter-spacing: normal;
+            }
             .suggest-legend,
             .suggest-empty {
                 flex: none;
@@ -3144,6 +3228,12 @@
                 letter-spacing: var(--mono-ls);
                 color: var(--txt-3);
                 white-space: nowrap;
+            }
+            /* 拉丁界面:滑杆名是词(THRESHOLD / HOLD / MIN SEG …),走 sans + 短标签字距(#454);
+               词条的大小写不改。右侧的数值 .wave-slider__val 留在等宽 */
+            html:not(:lang(zh)) .wave-slider__name {
+                font-family: var(--ff-sans);
+                letter-spacing: var(--latin-label-ls);
             }
             .wave-slider__val {
                 font-family: var(--ff-mono);
@@ -3249,6 +3339,13 @@
                     rgba(255, 255, 255, 0.2),
                     transparent 70%
                 );
+            }
+            /* 拉丁界面补字体栈(#454):.wave-btn 与 .wave-selchip__clear 都没写 font-family,
+               <button> 不继承,原先落到 UA 默认字体。中文界面维持现状 —— 补上会让按钮里的
+               汉字从系统字体换成 Noto,违反「中文界面汉字不变」 */
+            html:not(:lang(zh)) .wave-btn,
+            html:not(:lang(zh)) .wave-selchip__clear {
+                font-family: var(--ff-sans);
             }
             .wave-btn[data-disabled="1"] {
                 /* rgba(82,82,92,.4) = --txt-2 的分量 + .4(rgb 形式无 token,就地) */
@@ -3554,6 +3651,12 @@
                 white-space: nowrap;
                 cursor: pointer;
             }
+            /* 拉丁界面:布防徽标(wave.recaptureArmed)是词,走 sans + 短标签字距,与 Tab1、
+               Tab2 两处同一词条一致;选区与轨数由 tab-wave.js 包 .sc-v(#455) */
+            html:not(:lang(zh)) .wave-recap__badge {
+                font-family: var(--ff-sans);
+                letter-spacing: var(--latin-label-ls);
+            }
             .wave-recap__note {
                 font-size: var(--fs-95);
                 color: var(--sem-amber-ink);
@@ -3667,6 +3770,10 @@
                 font-size: var(--fs-115);
                 color: var(--acc-ink);
                 cursor: pointer;
+            }
+            /* 拉丁界面的主按钮走 sans 600(#454) */
+            html:not(:lang(zh)) .wave-empty__cta {
+                font-family: var(--ff-sans);
             }
             /* 泳道行(840-861):选中 = 淡薰衣草底 + 左缘 3px;idle 整行降透明(A-13 裁定,
                口径同 Tab2 rowDim(idle)=.5) */
@@ -3968,6 +4075,11 @@
                 font-size: var(--fs-90);
                 color: var(--txt-3);
             }
+            /* 拉丁界面:「Track 01 · seg 1: pan …」里的词走 sans,轨号、段号与前后值由
+               tab-wave.js 包 .sc-v(#455)。中文界面走原规则 */
+            html:not(:lang(zh)) .wave-diff li {
+                font-family: var(--ff-sans);
+            }
             /* [SL-274] 折叠头:默认态只有这一行,明细在它下面。 */
             .wave-diff__summary {
                 cursor: pointer;
@@ -4064,6 +4176,11 @@
             .wave-scalecol__hdr span:first-child {
                 padding-right: 3px;
                 color: rgba(var(--acc), 0.75);
+            }
+            /* 拉丁界面:左半列头「PAN」是词,走 sans(#454);右半「dB」是单位,留在等宽 */
+            html:not(:lang(zh)) .wave-scalecol__hdr span:first-child {
+                font-family: var(--ff-sans);
+                letter-spacing: var(--latin-label-ls);
             }
             .wave-scalecol__hdr span:last-child {
                 padding-right: 4px;
@@ -4475,6 +4592,17 @@
             .inspector-times [data-t] {
                 color: var(--txt-4);
             }
+            /* 拉丁界面:时间/响度行左侧的标签是词(Start / End / Length / K-weighted segment
+               integral),走 sans(#454);右侧的值留在等宽 */
+            html:not(:lang(zh)) .inspector-times [data-t] {
+                font-family: var(--ff-sans);
+            }
+            /* 拉丁界面:开放末端段的「结束」值槽写的是词(To end / Jusqu'à la fin),这时那一格
+               也走 sans;tab-wave.js 按 openEnded 打 data-open-end(#454) */
+            html:not(:lang(zh))
+                [data-gb="inspector-time-end"][data-open-end="1"] {
+                font-family: var(--ff-sans);
+            }
             .inspector-field {
                 display: flex;
                 align-items: center;
@@ -4487,6 +4615,11 @@
                 font-size: var(--fs-85);
                 letter-spacing: 0.18em; /* 第三档字距,无 token 就地(§17④) */
                 color: var(--txt-3);
+            }
+            /* 拉丁界面:PAN / VOL 是词(#454) */
+            html:not(:lang(zh)) .inspector-field__label {
+                font-family: var(--ff-sans);
+                letter-spacing: var(--latin-label-ls);
             }
             /* 微型旋钮 = .sc-knob 手动态缩小版(894-895):只覆盖盘径与指针高 */
             .inspector-field .sc-knob {
@@ -4699,6 +4832,12 @@
                 font-size: var(--fs-115);
                 color: var(--txt-1);
             }
+            /* 拉丁界面:「session {guid}」里的 session 是词,整行走 sans、去掉等宽字距(盖过标记上
+               的 .sc-mono);guid 由 tab-settings.js 包 .sc-v(#455)。整张卡现恒 hidden */
+            html:not(:lang(zh)) [data-gb="settings-storage-guid"] {
+                font-family: var(--ff-sans);
+                letter-spacing: normal;
+            }
             /* ---- 诊断区(折叠;设计稿 L995-1008) ---- */
             .settings-diagnostics__head {
                 display: flex;
@@ -4747,6 +4886,12 @@
                 color: var(--txt-4);
                 letter-spacing: var(--mono-ls-tag);
             }
+            /* 拉丁界面:诊断表的表头行(CH / HB / MIS / GEN / SEQ)是词的缩写,按表头走 sans(#454);
+               下面的数据行留在等宽 */
+            html:not(:lang(zh)) .settings-diagnostics__cols {
+                font-family: var(--ff-sans);
+                letter-spacing: var(--latin-label-ls);
+            }
             .settings-diagnostics__ch {
                 width: 26px;
             }
@@ -4787,6 +4932,12 @@
                 font-family: var(--ff-mono);
                 font-size: var(--fs-105);
                 letter-spacing: var(--mono-ls-pill);
+            }
+            /* 拉丁界面:WRITE AUTOMATION … 是词,走 sans + 短标签字距(词条大小写不改);
+               {x}–{y} 时间码由 app.js 包 .sc-v(#455)。中文界面走原规则 */
+            html:not(:lang(zh)) .footer-hint--mono {
+                font-family: var(--ff-sans);
+                letter-spacing: var(--latin-label-ls);
             }
             footer [data-gb="footer-print-status"],
             footer [data-gb="footer-print-done"] {
@@ -6009,7 +6160,8 @@
                                 data-tour="cap"
                             >
                                 <span class="sc-eyebrow"
-                                    >01 <span data-t="capture">采集</span></span
+                                    ><span class="sc-v">01</span>
+                                    <span data-t="capture">采集</span></span
                                 >
                                 <div class="master-flow__row">
                                     <div
@@ -6078,7 +6230,8 @@
                                 data-tour="an"
                             >
                                 <span class="sc-eyebrow"
-                                    >02 <span data-t="analyze">分析</span></span
+                                    ><span class="sc-v">02</span>
+                                    <span data-t="analyze">分析</span></span
                                 >
                                 <!-- 影响预览行两态(设计稿 L1927-1928) -->
                                 <span
@@ -6150,7 +6303,8 @@
                                 data-tour="out"
                             >
                                 <span class="sc-eyebrow"
-                                    >03 <span data-t="output">输出</span></span
+                                    ><span class="sc-v">03</span>
+                                    <span data-t="output">输出</span></span
                                 >
                                 <div class="master-flow__row">
                                     <div
@@ -6402,8 +6556,8 @@
                                 data-tour="msbalance"
                             >
                                 <div class="card-head">
-                                    <!-- 统筹 Wave 2 增补①:eyebrow 照设计稿走 mono 大写「MS BALANCE」,
-                                         三语同值不译(词条 master.msEyebrow) -->
+                                    <!-- 统筹 Wave 2 增补①:eyebrow 照设计稿不译(词条 master.msEyebrow);
+                                         中文界面 mono 大写「MS BALANCE」,en/fr 写正常大小写「MS Balance」(#454) -->
                                     <span
                                         class="sc-eyebrow"
                                         data-t="master.msEyebrow"
@@ -6478,8 +6632,8 @@
                                 data-tour="leadselect"
                                 data-selected="0"
                             >
-                                <!-- 统筹 Wave 2 增补①:eyebrow 照设计稿走 mono 大写「LEAD SELECT」,
-                                     三语同值不译(词条 master.leadEyebrow) -->
+                                <!-- 统筹 Wave 2 增补①:eyebrow 照设计稿不译(词条 master.leadEyebrow);
+                                     中文界面 mono 大写「LEAD SELECT」,en/fr 写正常大小写「Lead Select」(#454) -->
                                 <span
                                     class="sc-eyebrow"
                                     data-t="master.leadEyebrow"
@@ -9338,11 +9492,13 @@
                         <!-- 正文词条 scale.confirmBody 带 {s}(剩余秒数)占位符,**分三格填**:
                              applyI18n 写的是整串 textContent,直接挂 data-t 会把中间的倒计时
                              span 一起抹掉;故由 app.js renderScaleConfirm() 按 {s} 切成
-                             前缀 / 数字 / 后缀三段写入(切语言与每一拍倒计时都重写)。 -->
+                             前缀 / 数字 / 后缀三段写入(切语言与每一拍倒计时都重写)。
+                             倒计时 span 另挂 .sc-v(#455):en/fr 的单位「 s」也挪进这一格,
+                             拉丁界面数字连单位走等宽;中文界面仍按 .sc-mono 原样。 -->
                         <p class="sc-modal__body" data-gb="scale-confirm-body">
                             <span data-gb="scale-confirm-body-pre"></span
                             ><span
-                                class="sc-mono"
+                                class="sc-mono sc-v"
                                 data-gb="scale-confirm-countdown"
                                 >10</span
                             ><span data-gb="scale-confirm-body-post"></span>

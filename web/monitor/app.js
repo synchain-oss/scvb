@@ -24,7 +24,13 @@
 // 裸开浏览器(无 __JUCE__、无注入的 mock)必须零 console.error。
 // =============================================================================
 
-import { applyI18n, format, LANGS } from "../shared/i18n.js";
+import {
+    applyI18n,
+    fillValues,
+    format,
+    LANGS,
+    valueUnitPrefix,
+} from "../shared/i18n.js";
 import { legendChOf, legendItemsHtml } from "../shared/distribution-chart.js";
 import { createDistMotion } from "../shared/dist-motion.js";
 import {
@@ -163,11 +169,13 @@ async function call(name, ...args) {
 let lang = "zh";
 let dictNow = {};
 
-/** 词条 + 占位符 → textContent(applyI18n 写整串,填充必须排在它之后)。 */
-function fill(node, key, vals) {
+/** 词条 + 占位符 → textContent(applyI18n 写整串,填充必须排在它之后)。
+ *  传了 valueKeys 时改走 fillValues:那几个占位符的值包 .sc-v(#455),词条仍整句写入。 */
+function fill(node, key, vals, valueKeys) {
     if (!node) return;
     if (!Object.prototype.hasOwnProperty.call(dictNow, key)) return;
-    node.textContent = format(dictNow[key], vals || {});
+    if (valueKeys) fillValues(node, dictNow[key], vals || {}, valueKeys);
+    else node.textContent = format(dictNow[key], vals || {});
 }
 
 /**
@@ -424,14 +432,22 @@ function buildScaleOptions() {
  */
 function renderScaleConfirm() {
     const raw = dictNow["scale.confirmBody"];
+    // 紧跟 {s} 的拉丁单位(en/fr 的「 s」)挪进倒计时 span,与数字一起走 .sc-v;
+    // 中文的「秒」不挪(中文界面 .sc-v 不改样式)。三页同一写法
+    let unit = "";
     if (typeof raw === "string" && scaleUi.pre && scaleUi.post) {
-        const [pre, post] = raw.split("{s}");
+        const [pre, post = ""] = raw.split("{s}");
+        unit = valueUnitPrefix(post);
         scaleUi.pre.textContent = pre;
-        scaleUi.post.textContent = post === undefined ? "" : post;
+        scaleUi.post.textContent = post.slice(unit.length);
     }
-    // 没有倒计时在跑时不动那个数字(确认框此刻是 hidden 的)
-    if (scaleUi.countdown && scaleLeft > 0) {
-        scaleUi.countdown.textContent = String(scaleLeft);
+    // 没有倒计时在跑时不换那个数字(确认框此刻是 hidden 的),只跟着语言换单位
+    if (scaleUi.countdown) {
+        const n =
+            scaleLeft > 0
+                ? String(scaleLeft)
+                : scaleUi.countdown.textContent.replace(/\D+$/, "");
+        scaleUi.countdown.textContent = n ? n + unit : "";
     }
 }
 
@@ -591,10 +607,15 @@ function render() {
     const abiBanner = $("monitor-banner-abi");
     if (abiBanner) abiBanner.hidden = !refused;
     if (refused) {
-        fill($("monitor-banner-abi-text"), "monitor.abiMismatch", {
-            a: VIZ_ABI,
-            b: a.reason === "geometry" ? "?" : VIZ_ABI + 1,
-        });
+        fill(
+            $("monitor-banner-abi-text"),
+            "monitor.abiMismatch",
+            {
+                a: VIZ_ABI,
+                b: a.reason === "geometry" ? "?" : VIZ_ABI + 1,
+            },
+            ["a", "b"],
+        );
     }
     // 「在线但陈旧」:Output 还在跑、只是不再发帧(T45 修僵尸数据时引入的那一档,
     // 由 native 侧松开映射再探一次判定 —— UI 侧靠「多久没收到事件」猜不出来)。

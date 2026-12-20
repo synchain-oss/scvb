@@ -7,6 +7,8 @@
 import { analyzeRefusalNote } from "../shared/analyze-note.js";
 // [rc-misc e] 组号字母表的唯一真源(页头 badge 同用),诊断文本首行要报组号。
 import { GROUP_IDS } from "./tab-master.js";
+// 词句里的数值包 .sc-v(#455:拉丁界面走等宽数字,中文界面不改样式)
+import { fillValues, valueSegments } from "../shared/i18n.js";
 // =============================================================================
 // SCVB Output · Tab4「设置」—— 状态机与桥接线(T35 交付物)。
 // -----------------------------------------------------------------------------
@@ -100,9 +102,27 @@ export function formatMegabytes(bytes) {
 
 /** 版本号 mono 串(契约 §1.1 snapshot.version:{plugin,abi}),形如「v<plugin> · abi <abi>」;页脚只显示「v<plugin>」。 */
 export function versionString(snapshot) {
+    return versionSegments(snapshot)
+        .map((s) => s.s)
+        .join("");
+}
+
+/** 版本值的模板与取值:「{v} · abi {a}」,v = "v<plugin>"。 */
+const VERSION_TPL = "{v} · abi {a}";
+function versionVals(snapshot) {
     const v = snapshot && snapshot.version;
-    if (!v || typeof v.plugin !== "string") return "";
-    return "v" + v.plugin + " · abi " + v.abi;
+    if (!v || typeof v.plugin !== "string") return null;
+    return { v: "v" + v.plugin, a: v.abi };
+}
+
+/**
+ * 设置页版本值的段列表(#455):版本号与 abi 号是值,包 .sc-v(拉丁界面走等宽数字);
+ * 「 · abi 」是词,跟着 .settings-version__value 走 sans。拼起来就是 versionString()。
+ * 无快照 → 空列表。
+ */
+export function versionSegments(snapshot) {
+    const vals = versionVals(snapshot);
+    return vals ? valueSegments(VERSION_TPL, vals, ["v", "a"]) : [];
 }
 
 /** 中文手册在 `prod` 分支上的固定地址([J149])。 */
@@ -477,13 +497,6 @@ export function createTabSettings(opts) {
 
     function show(node, on) {
         if (node && node.hidden === !!on) node.hidden = !on;
-    }
-
-    function fmt(raw, vals) {
-        if (typeof raw !== "string") return "";
-        return raw.replace(/\{(\w+)\}/g, (m, k) =>
-            Object.prototype.hasOwnProperty.call(vals, k) ? String(vals[k]) : m,
-        );
     }
 
     function hasOwn(obj, k) {
@@ -1340,8 +1353,13 @@ export function createTabSettings(opts) {
     }
 
     function renderVersion(st) {
-        if (el.versionValue)
-            text(el.versionValue, versionString(st && st.snapshot));
+        if (!el.versionValue) return;
+        // 文字与 versionString() 逐字相同;版本号与 abi 号包 .sc-v(versionSegments 同源)
+        const vals = versionVals(st && st.snapshot);
+        fillValues(el.versionValue, vals ? VERSION_TPL : "", vals || {}, [
+            "v",
+            "a",
+        ]);
     }
 
     /**
@@ -1362,16 +1380,25 @@ export function createTabSettings(opts) {
                 ? "set.storage.external"
                 : "set.storage.embedded";
             if (hasOwn(t, key)) {
-                text(
+                // 「{mb} MB / Mo」连单位包 .sc-v(#455);external 变体没有占位符,照常写
+                fillValues(
                     el.storageValue,
-                    fmt(t[key], { mb: formatMegabytes(s.bytes) }),
+                    t[key],
+                    { mb: formatMegabytes(s.bytes) },
+                    ["mb"],
                 );
             }
         }
         if (el.storageGuid) {
             const guid = (st && st.snapshot && st.snapshot.session_guid) || "";
             const key = "set.storage.sessionGuid";
-            text(el.storageGuid, hasOwn(t, key) ? fmt(t[key], { guid }) : guid);
+            // guid 是标识串,按值包 .sc-v;「session」是词(#455)
+            fillValues(
+                el.storageGuid,
+                hasOwn(t, key) ? t[key] : "{guid}",
+                { guid },
+                ["guid"],
+            );
         }
     }
 

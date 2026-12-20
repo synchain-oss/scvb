@@ -943,6 +943,12 @@
                 font-size: var(--fs-170);
                 color: var(--txt-2);
             }
+            /* 拉丁界面(en/fr)的标题是词语:sans 600,Space Grotesk 只留给品牌名(字体分工见
+               base.css 的 .sc-modal__title 旁;本页不写 issue 号 —— 「零裸 hex」门禁会把它
+               当成色值)。中文界面走原规则 */
+            html:not(:lang(zh)) .mon-empty__title {
+                font-family: var(--ff-sans);
+            }
             .mon-empty__body {
                 max-width: 44ch;
                 font-size: var(--fs-125);
@@ -1395,7 +1401,7 @@
                         <div class="sc-modal__body">
                             <span data-gb="monitor-scale-confirm-pre"></span>
                             <span
-                                class="sc-num"
+                                class="sc-num sc-v"
                                 data-gb="monitor-scale-confirm-countdown"
                                 >10</span
                             >

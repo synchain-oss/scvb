@@ -419,6 +419,12 @@
                 color: var(--txt-1);
                 white-space: nowrap;
             }
+            /* 拉丁界面(en/fr):「Group A」是词语徽标,走 sans + 短标签字距(#454);组字母随徽标
+               一起走 sans(字母代号不当数值)。中文界面走原规则 */
+            html:not(:lang(zh)) .ipt-group-badge {
+                font-family: var(--ff-sans);
+                letter-spacing: var(--latin-label-ls);
+            }
 
             /* ---- 警告条区(§3:group.noOutput 引导 + abiMismatch 红横幅) */
             .ipt-banner-zone {
@@ -563,6 +569,14 @@
             .ipt-chcard__label:empty {
                 display: none;
             }
+            /* 拉丁界面(#454):第 0 张卡的「Unassigned / Non assigné」(带 data-t 的那一枚;其余卡
+               只写 01–15)与卡上的轨名(用户起的名字,整段当词语;app.js 给它挂了通用的
+               .sc-mono)都走 sans、去掉等宽字距。通道号 01–15 留在等宽 */
+            html:not(:lang(zh)) .ipt-chcard__num[data-t],
+            html:not(:lang(zh)) .ipt-chcard__label {
+                font-family: var(--ff-sans);
+                letter-spacing: normal;
+            }
             /* 占用文字标(A8 缺件:右上角灰点 + 「占用」文字标) */
             .ipt-chcard__occupied {
                 position: absolute;
@@ -575,6 +589,11 @@
                 font-size: var(--fs-75);
                 letter-spacing: var(--mono-ls-tag);
                 color: var(--sem-gray-ink);
+            }
+            /* 拉丁界面:OCCUPIED 角标是词(#454) */
+            html:not(:lang(zh)) .ipt-chcard__occupied {
+                font-family: var(--ff-sans);
+                letter-spacing: var(--latin-label-ls);
             }
             .ipt-chcard__occupied .sc-dot {
                 width: 4px;
@@ -590,6 +609,12 @@
             .ipt-source .sc-badge {
                 font-size: var(--fs-90);
                 letter-spacing: var(--mono-ls);
+            }
+            /* 拉丁界面:这枚徽标在 MONO 与 ST 之间切换,MONO 是词 —— 整枚走 sans(#454),
+               不按内容分两种字体 */
+            html:not(:lang(zh)) .ipt-source .sc-badge {
+                font-family: var(--ff-sans);
+                letter-spacing: var(--latin-label-ls);
             }
 
             .ipt-manual {
@@ -670,6 +695,12 @@
             .ipt-status__num {
                 font-size: var(--fs-75);
                 line-height: 1;
+            }
+            /* 拉丁界面:远程摘要的五枚状态标写的是词(MONO / ST / Lead Lock / Pair / FRZ),走 sans
+               + 短标签字距(#454);配对号 .ipt-status__num 自带 .sc-mono,仍走等宽 */
+            html:not(:lang(zh)) .ipt-status {
+                font-family: var(--ff-sans);
+                letter-spacing: var(--latin-label-ls);
             }
 
             .ipt-capture[hidden] {
@@ -1221,7 +1252,7 @@
                     >
                         <span data-gb="input.scale.confirm.bodyPre"></span>
                         <span
-                            class="sc-num"
+                            class="sc-num sc-v"
                             data-gb="input.scale.confirm.countdown"
                             >10</span
                         >

@@ -1542,12 +1542,20 @@ if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
   Set-Gate '3h 字体子集覆盖' $false
 }
 else {
-  $fontOut = (& python scripts\check-font-coverage.py 2>&1)
-  $fontOk = ($LASTEXITCODE -eq 0)
-  # 绿时也透出 [INFO](按设计走字体栈回退、以及上游家族本身没有的字形),
-  # 免得那张白名单悄悄变长而无人过问;红时打全量,缺字逐个带码位。
-  if (-not $fontOk) { $fontOut | ForEach-Object { Write-Host ("  " + $_) } }
-  else { $fontOut | Select-String -Pattern '\[INFO\]|—' | ForEach-Object { Write-Host ("  " + $_) } }
+  $fontSelf = (& python -I scripts\check-font-coverage.py --self-test 2>&1)
+  $fontOk = $false
+  if ($LASTEXITCODE -ne 0) {
+    $fontSelf | ForEach-Object { Write-Host ("  " + $_) -ForegroundColor Red }
+    Write-Host '  字体覆盖门禁自检失败' -ForegroundColor Red
+  }
+  else {
+    $fontOut = (& python scripts\check-font-coverage.py 2>&1)
+    $fontOk = ($LASTEXITCODE -eq 0)
+    # 绿时也透出 [INFO](按设计走字体栈回退、以及上游家族本身没有的字形),
+    # 免得那张白名单悄悄变长而无人过问;红时打全量,缺字逐个带码位。
+    if (-not $fontOk) { $fontOut | ForEach-Object { Write-Host ("  " + $_) } }
+    else { $fontOut | Select-String -Pattern '\[INFO\]|—' | ForEach-Object { Write-Host ("  " + $_) } }
+  }
   Set-Gate '3h 字体子集覆盖' $fontOk
 }
 
@@ -1556,8 +1564,8 @@ Write-Host '=== Gate 3k: 字体保留名(woff2 name 表 <-> OFL-1.1 §3 RFN 断�
 # ==================================================================
 # [SL-267] 与 3h 同吃 web/fonts/*.woff2,但问的是**另一个问题**:3h 问「字够不够」,
 # 3k 问「名字能不能用」。OFL-1.1 §3 禁止 Modified Version 使用上游保留字体名(RFN),
-# 而子集化就是修改;IBM Plex 两款的 RFN 是 "Plex" 一词本身,仓库带着这个违规转了 public。
-# 判据落在字体 `name` 表而非文件名:文件改叫 ScvbSans.woff2 而 name 表里仍写 "IBM Plex Sans"
+# 而子集化就是修改;Source Sans 3 的 RFN 是 "Source",必须从呈现名中移除;DM Mono 无 RFN,但同样不得残留上游族名。
+# 判据落在字体 `name` 表而非文件名:文件改叫 ScvbSans.woff2 而 name 表里仍写 "Source Sans 3"
 # 的话,装进系统字体册 / DevTools 字体面板 / PDF 导出读到的依然是上游名 —— 违规照旧,
 # 而 diff 看着已经改完了。woff2 是 brotli 压缩的,grep 二进制不命中不等于名字已清除。
 # 违规面还有第三处:进包的 CSS/JS 里的 `@font-face` family 与字体栈字面量 —— 只守 woff2 的话,

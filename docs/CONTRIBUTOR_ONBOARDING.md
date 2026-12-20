@@ -20,7 +20,7 @@
 | clang-format | **必须正好 18.1.8** | LLVM 18.1.8 安装包,或 `pip install clang-format==18.1.8` |
 | pluginval | `.pluginval-version` 里那个 tag | https://github.com/Tracktion/pluginval/releases |
 | Node.js | ≥ 20(跑 prettier / `check-i18n.mjs` / web smoke) | `winget install OpenJS.NodeJS.LTS` |
-| Python 3 | 仅在需要重新生成子集字体时 | https://www.python.org/downloads/ |
+| Python 3 | 字体子集重建用 `fonttools==4.60.1` 和 `Brotli==1.2.0`(离线重建用 `--only ScvbSans.woff2,ScvbMono.woff2 --source-dir <上游目录>`) | https://www.python.org/downloads/ |
 
 WebView2 **SDK**(NuGet 包)不用手装 —— CMake 配置时会按 `CMakeLists.txt` 里的 `WEBVIEW2_VERSION` 自动拉到构建目录。
 

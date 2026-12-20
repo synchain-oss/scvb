@@ -129,7 +129,7 @@ The first time you open an Output you get, in order: the language card, then the
 
 ## Engine range (Range)
 
-The RANGE card on the Overview tab decides which stretch of the timeline capture and the output engine work on. Three modes: **Follow** (default — capture follows wherever you play), **Loop** (follows the DAW loop region) and **Manual** (you set the start and end).
+The Range card on the Overview tab decides which stretch of the timeline capture and the output engine work on. Three modes: **Follow** (default — capture follows wherever you play), **Loop** (follows the DAW loop region) and **Manual** (you set the start and end).
 
 The mode you pick and the Manual start and end are **not saved with the project**: save in Loop or Manual mode, and when you reopen the project the range is back on **Follow** (the whole timeline); pick the mode again when you need it.
 
