@@ -236,6 +236,10 @@ export function distBarsHtml(rows, highlightCh, globalWidthPct) {
  * 轨号**始终在场** —— 二色觉下非相邻两轨可能同色(tokens.css 第 21 组的实测口径),
  * 色点不是唯一线索。轨名是用户数据,一律 `esc()` 后再拼。
  *
+ * 轨号是数值,包 `.sc-v`(#455:拉丁界面走等宽数字,中文界面继承父级不变)。轨号与轨名
+ * 外面再套一层 `.chart-legend__txt`:行是 inline-flex,轨号单独成 span 后若不套这一层,
+ * 「 轨名」会变成另一个匿名 flex 项 —— 行首空格被吃掉、两段之间多出一个 gap,版式就变了。
+ *
  * @param {{ch:number, label?:string, stereo?:boolean}[]} rows 图例行(调用方已排序)
  * @param {{badge?:string, highlightCh?:number}} [opts] `badge` = ST 角标文案(词条侧给)
  * @returns {string}
@@ -249,7 +253,7 @@ export function legendItemsHtml(rows, opts) {
             (r) =>
                 `<span class="chart-legend__item" role="listitem" data-legend-ch="${r.ch}" data-hi="${hi === r.ch ? 1 : 0}">` +
                 `<span class="chart-legend__dot" style="--tc:var(${trackColorVar(r.ch)})" aria-hidden="true"></span>` +
-                `${tt2(r.ch)}${r.label ? " " + esc(r.label) : ""}` +
+                `<span class="chart-legend__txt"><span class="sc-v">${tt2(r.ch)}</span>${r.label ? " " + esc(r.label) : ""}</span>` +
                 (r.stereo
                     ? `<span class="chart-legend__st">${esc(badge)}</span>`
                     : "") +

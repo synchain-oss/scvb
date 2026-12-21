@@ -32,6 +32,8 @@ export const SPOT_FEATHER = 12;
  * tour overlay 的基础样式规则(蒙版 / 说明框 / 步骤指示 / 按钮行 / 箭头)。
  * 调用方 `ensureStyle()` 里 `[...TOUR_BASE_CSS, ...页内专有规则].join("\n")`。
  * 选择器一律以 `.tour-` 开头且互不重复 —— 与页内追加规则拼接时顺序无关。
+ * 例外是末尾两条拉丁界面(en/fr)覆盖(#454):前缀 `html:not(:lang(zh))`,目标仍只是
+ * `.tour-` 元素;优先级高于单类规则,同样与拼接顺序无关。中文界面只走前面的原规则。
  */
 export const TOUR_BASE_CSS = Object.freeze([
     ".tour-overlay { position: absolute; inset: 0; z-index: 1000; pointer-events: auto; }",
@@ -60,6 +62,10 @@ export const TOUR_BASE_CSS = Object.freeze([
     ".tour-callout__actions { display: flex; justify-content: flex-end; gap: var(--sp-8); flex: none; }",
     ".tour-callout__arrow { position: absolute; width: 12px; height: 12px;",
     "  background: var(--dark-solid); transform: rotate(45deg); pointer-events: none; }",
+    // 拉丁界面:标题是词语,走 sans 600(Space Grotesk 只留给品牌名);底部提示是整句,
+    // 走 sans 并去掉等宽字距。步号 1/6(.tour-callout__step)是数值,留在等宽。
+    "html:not(:lang(zh)) .tour-callout__title { font-family: var(--ff-sans); }",
+    "html:not(:lang(zh)) .tour-callout__hint { font-family: var(--ff-sans); letter-spacing: normal; }",
 ]);
 
 /** 蒙版底色:读 `--void` token 并压到 0.72 透明度(读不到就用 token 默认值兜底)。 */

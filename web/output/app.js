@@ -23,7 +23,12 @@
 // =============================================================================
 
 import { createBridge } from "../shared/bridge.js";
-import { applyI18n, LANGS } from "../shared/i18n.js";
+import {
+    applyI18n,
+    fillValues,
+    LANGS,
+    valueUnitPrefix,
+} from "../shared/i18n.js";
 import { DESIGN } from "../shared/design-box.js";
 import {
     createTabMaster,
@@ -271,18 +276,21 @@ async function call(name, ...args) {
     }
 }
 
-/** 词条 + 占位符 → textContent(applyI18n 写整串,填充必须排在它之后)。 */
-function fill(node, key, vals) {
+/** 词条 + 占位符 → textContent(applyI18n 写整串,填充必须排在它之后)。
+ *  传了 valueKeys 时改走 fillValues:那几个占位符的值包 .sc-v(#455,拉丁界面走等宽数字),
+ *  词条仍整句写入。 */
+function fill(node, key, vals, valueKeys) {
     if (!node) return;
     if (!Object.prototype.hasOwnProperty.call(dictNow, key)) return;
-    node.textContent = format(dictNow[key], vals || {});
+    if (valueKeys) fillValues(node, dictNow[key], vals || {}, valueKeys);
+    else node.textContent = format(dictNow[key], vals || {});
 }
 
 /** 切 data-t(同一节点在两条词条间切换,如 footer.printing ↔ .follow)后再填。 */
-function fillKeyed(node, key, vals) {
+function fillKeyed(node, key, vals, valueKeys) {
     if (!node) return;
     node.setAttribute("data-t", key);
-    fill(node, key, vals);
+    fill(node, key, vals, valueKeys);
 }
 
 // ------------------------------------------------------------- i18n
@@ -293,6 +301,12 @@ let dictNow = {};
 // 用途 = 设计稿里 justify-content:space-between 的刻度行(分布图底轴 L552-554、
 // 曲线窗 X 轴 L499-501)。applyI18n 只认 data-t / data-t-aria,写 data-t 会被整串覆盖,
 // 故另立本钩子;词条仍是字典里的单条(零新增自由文案)。
+//
+// 格子里打头的整词(曲线窗 X 轴的 Left / Center / Right、Gauche / Centre / Droite)另包一层
+// `.split-axis__word`,拉丁界面走 sans(#454);后面的「L −100」这类单字母 + 数字是刻度记号,
+// 留在等宽。只认「两个以上字母 + 空格」打头:分布图底轴的 L / C / R、中文的「左 L −100」
+// 都不切,结构与改前相同。
+const SPLIT_AXIS_WORD_RE = /^(\p{L}{2,})(\s.*)$/u;
 function renderSplitAxes(t) {
     document.querySelectorAll("[data-t-split]").forEach((el) => {
         const key = el.getAttribute("data-t-split");
@@ -300,7 +314,15 @@ function renderSplitAxes(t) {
         el.replaceChildren(
             ...text.split(" · ").map((part) => {
                 const span = document.createElement("span");
-                span.textContent = part;
+                const m = SPLIT_AXIS_WORD_RE.exec(part);
+                if (m) {
+                    const word = document.createElement("span");
+                    word.className = "split-axis__word";
+                    word.textContent = m[1];
+                    span.append(word, m[2]);
+                } else {
+                    span.textContent = part;
+                }
                 return span;
             }),
         );
@@ -926,17 +948,25 @@ function stopScaleCountdown() {
  */
 function renderScaleConfirm() {
     const raw = dictNow["scale.confirmBody"];
+    // 紧跟 {s} 的拉丁单位(en/fr 的「 s」)挪进倒计时 span,与数字一起走 .sc-v(#455);
+    // 中文的「秒」不挪(中文界面 .sc-v 不改样式)。三页同一写法
+    let unit = "";
     if (typeof raw === "string") {
-        const [pre, post] = raw.split("{s}");
+        const [pre, post = ""] = raw.split("{s}");
+        unit = valueUnitPrefix(post);
         if (scaleUi.bodyPre) scaleUi.bodyPre.textContent = pre;
         if (scaleUi.bodyPost) {
-            scaleUi.bodyPost.textContent = post === undefined ? "" : post;
+            scaleUi.bodyPost.textContent = post.slice(unit.length);
         }
     }
-    // 没有倒计时在跑时不动那个数字(确认框此刻是 hidden 的,写个 0 进去只会让
-    // 下次打开前的静态兜底值变成 0)。
-    if (scaleUi.countdown && scaleLeft > 0) {
-        scaleUi.countdown.textContent = String(scaleLeft);
+    // 没有倒计时在跑时不换那个数字(确认框此刻是 hidden 的,写个 0 进去只会让
+    // 下次打开前的静态兜底值变成 0),只跟着语言换单位。
+    if (scaleUi.countdown) {
+        const n =
+            scaleLeft > 0
+                ? String(scaleLeft)
+                : scaleUi.countdown.textContent.replace(/\D+$/, "");
+        scaleUi.countdown.textContent = n ? n + unit : "";
     }
 }
 
@@ -1634,7 +1664,7 @@ function renderBanners() {
     // ① 路由失准(数据源 scvb.conn 的 misalignCount,非 error code)
     const mis = misalignedTracks(vs.conn);
     show($("banner-misaligned"), mis > 0);
-    fill($("banner-misaligned-text"), "banner.misaligned", { m: mis });
+    fill($("banner-misaligned-text"), "banner.misaligned", { m: mis }, ["m"]);
 
     // ② 组内只读观察 → 全 UI 写控件 disabled
     const second = err.get("secondOutput");
@@ -1655,7 +1685,9 @@ function renderBanners() {
     const sr = err.get("srMismatch");
     show($("banner-srMismatch"), !!sr);
     if (sr)
-        fill($("banner-srMismatch-text"), "banner.srMismatch", { n: sr.ch });
+        fill($("banner-srMismatch-text"), "banner.srMismatch", { n: sr.ch }, [
+            "n",
+        ]);
 
     // ④ 工程 state chunk 的 abi 高于本机 → 拒载
     const newer = err.get("newerState");
@@ -1668,6 +1700,7 @@ function renderBanners() {
                 a: (newer.detail || {}).localAbi,
                 b: (newer.detail || {}).projectAbi,
             },
+            ["a", "b"],
         );
     }
 
@@ -1711,9 +1744,12 @@ function renderBanners() {
         String(staleTracks),
     );
     if (staleTracks > 0)
-        fill($("banner-staleCapture-text"), "banner.staleCapture", {
-            m: staleTracks,
-        });
+        fill(
+            $("banner-staleCapture-text"),
+            "banner.staleCapture",
+            { m: staleTracks },
+            ["m"],
+        );
 
     // ⑨ [SL-239] 采集开着 ⇒ 上面那条提示整条是哑的,而用户完全看不出来。
     //
@@ -1822,9 +1858,12 @@ function renderBanners() {
         const done = (vs.session || {}).recapDone || null;
         show($("toast-recaptured"), !!done && !vs.readOnly);
         if (done) {
-            fill($("toast-recaptured-text"), "toast.recaptured", {
-                s: fmtRecapSeconds(done.seconds),
-            });
+            fill(
+                $("toast-recaptured-text"),
+                "toast.recaptured",
+                { s: fmtRecapSeconds(done.seconds) },
+                ["s"],
+            );
         }
     }
 
@@ -2004,15 +2043,26 @@ function renderFooter() {
     // Tab1 手动范围已按它换算小节(host-tempo.js,含估算态)。**这里没跟着换**:J147 裁的只是
     // Tab1 手动范围;footer / 写入确认条改填小节(连同估算态标注,05 §2.0 Footer 行)另待裁定。
     const vName = versionName(g.version_active || 1);
-    fillKeyed($("footer-print-status"), footerPrintKey(range.mode, false), {
-        v: vName,
-        x: secondsToTimecode(range.start_s),
-        y: secondsToTimecode(range.end_s),
-    });
-    fillKeyed($("footer-print-done"), footerPrintKey(range.mode, true), {
-        x: secondsToTimecode(range.start_s),
-        y: secondsToTimecode(range.end_s),
-    });
+    // {x}–{y} 合成一段包 .sc-v(#455);{v} 是用户起的版本名,照普通文字填
+    fillKeyed(
+        $("footer-print-status"),
+        footerPrintKey(range.mode, false),
+        {
+            v: vName,
+            x: secondsToTimecode(range.start_s),
+            y: secondsToTimecode(range.end_s),
+        },
+        ["x", "y"],
+    );
+    fillKeyed(
+        $("footer-print-done"),
+        footerPrintKey(range.mode, true),
+        {
+            x: secondsToTimecode(range.start_s),
+            y: secondsToTimecode(range.end_s),
+        },
+        ["x", "y"],
+    );
 
     // 重采集布防警告③(05 §2.3 行 300 / B-04 裁定):触发 =「输出开关 ON
     // **或在布防期被打开**」—— 布防期内输出一旦 ON 过就置粘滞位,关回 OFF

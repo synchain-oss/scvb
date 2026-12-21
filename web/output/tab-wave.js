@@ -70,9 +70,11 @@ import {
     segmentsOfCh,
     volPercent,
     labelPlaceholder,
+    fillTrackLabel,
     tt,
 } from "./tab-tracks.js";
 import { connectedChannels, format, outputPhase } from "./tab-master.js";
+import { fillValues, valuesHtml } from "../shared/i18n.js";
 
 // =============================================================================
 // 一、纯函数与常量(无 DOM;node 侧断言面)
@@ -1613,6 +1615,20 @@ export function createTabWave(opts) {
         return typeof raw === "string" ? format(raw, vals || {}) : "";
     }
 
+    /** fmtKey + 写节点,valueKeys 里的占位符值包 .sc-v(#455,拉丁界面走等宽数字)。
+     *  词条整句写入;同值不重建(fillValues 自带脏检查,与 text() 同口径)。 */
+    function textKey(node, key, vals, valueKeys) {
+        if (!node) return;
+        const t = getT();
+        const raw = t && t[key];
+        fillValues(
+            node,
+            typeof raw === "string" ? raw : "",
+            vals || {},
+            valueKeys,
+        );
+    }
+
     // ------------------------------------------------------------ Wave 2 底座
     /**
      * 外壳重渲染请求(拖动 50Hz 事件流只折成每帧一次 render)。
@@ -1674,10 +1690,12 @@ export function createTabWave(opts) {
     const analyzeRefusalNote = sharedAnalyzeRefusalNote;
 
     /** 工具条行内反馈(布防拒绝 §5.5 / notAdjacent / 清除回执;5s 自撤)。 */
-    function setToolbarNote(key, vals) {
+    function setToolbarNote(key, vals, valueKeys) {
         if (local.toolbarNoteTimer) clearTimeout(local.toolbarNoteTimer);
         local.toolbarNoteTimer = 0;
-        local.toolbarNote = key ? { key, vals: vals || {} } : null;
+        local.toolbarNote = key
+            ? { key, vals: vals || {}, valueKeys: valueKeys || [] }
+            : null;
         if (key) {
             local.toolbarNoteTimer = setTimeout(() => {
                 local.toolbarNoteTimer = 0;
@@ -2251,8 +2269,10 @@ export function createTabWave(opts) {
         if (!box || box.hidden || !local.reidentifyCounts) return;
         const body = box.querySelector("[data-t]");
         if (!body) return;
-        const txt = fmtKey("wave.reidentifyConfirm", local.reidentifyCounts);
-        if (body.textContent !== txt) body.textContent = txt;
+        textKey(body, "wave.reidentifyConfirm", local.reidentifyCounts, [
+            "k",
+            "l",
+        ]);
     }
 
     async function doReidentify() {
@@ -2290,7 +2310,7 @@ export function createTabWave(opts) {
             }
             local.canvasVp.clear();
             local.staticDirty = true;
-            setToolbarNote("wave.clearedCoverage", { s: res.clearedS });
+            setToolbarNote("wave.clearedCoverage", { s: res.clearedS }, ["s"]);
             schedulePreview();
             schedulePaint();
         }
@@ -3978,7 +3998,7 @@ export function createTabWave(opts) {
             attr(n.light, "data-pulse", vis.pulse ? 1 : 0);
             setTitle(n.light, t[vis.key] || "");
             const labelText = lane.label || labelPlaceholder(lane.n, t);
-            text(n.label, labelText);
+            fillTrackLabel(n.label, lane.label, lane.n, t);
             // 158px 轨头装六件,长轨名仍可能省略 —— 全文走 title 兜住(covseg 同理)
             setTitle(n.label, labelText);
             const covSeg = fmtKey("wave.covSeg", {
@@ -4099,7 +4119,7 @@ export function createTabWave(opts) {
         show(els.hint, picked.length === 0);
         show(els.chip, picked.length > 0);
         if (picked.length) {
-            text(els.chipText, fmtKey("wave.selChip", { n: picked.length }));
+            textKey(els.chipText, "wave.selChip", { n: picked.length }, ["n"]);
             const sel = local.selection;
             text(
                 els.chipRange,
@@ -4142,9 +4162,11 @@ export function createTabWave(opts) {
 
         // ---- 行内反馈(§5.5 armReason 四值 / notAdjacent / 清除回执)
         if (local.toolbarNote) {
-            text(
+            textKey(
                 els.armNote,
-                fmtKey(local.toolbarNote.key, local.toolbarNote.vals),
+                local.toolbarNote.key,
+                local.toolbarNote.vals,
+                local.toolbarNote.valueKeys,
             );
             show(els.armNote, true);
         } else {
@@ -4153,13 +4175,15 @@ export function createTabWave(opts) {
 
         // ---- A-07 重分析影响预览行(§1.5 节流 dry-run;句式 = master.step2.desc)
         if (scope && local.preview) {
-            text(
+            textKey(
                 els.previewLine,
-                fmtKey("master.step2.desc", {
+                "master.step2.desc",
+                {
                     n: local.preview.intervals,
                     m: local.preview.tracks,
                     k: local.preview.manualKept,
-                }),
+                },
+                ["n", "m", "k"],
             );
             show(els.previewLine, true);
         } else {
@@ -4169,9 +4193,11 @@ export function createTabWave(opts) {
         // ---- A-02 diff 变更列表(首行 wave.diffKept;一次性反馈自动收起)
         if (local.diff) {
             if (els.diffKept) {
-                text(
+                textKey(
                     els.diffKept,
-                    fmtKey("wave.diffKept", { k: num(local.diff.kept, 0) }),
+                    "wave.diffKept",
+                    { k: num(local.diff.kept, 0) },
+                    ["k"],
                 );
             }
             // [SL-274] 折叠头 = 三个计数,**默认态屏幕上只有这一行**。
@@ -4189,7 +4215,8 @@ export function createTabWave(opts) {
             // 的字段,那是契约变更,不在本卡范围。
             if (els.diffSummary) {
                 const pick = diffSummaryChoice(local.diff);
-                text(els.diffSummary, fmtKey(pick.key, pick.args));
+                // 三个计数({c} 可能是「200+」,整段算值)包 .sc-v;无计数的 None 变体照常写
+                textKey(els.diffSummary, pick.key, pick.args, ["c", "a", "r"]);
             }
             renderDiffItems(local.diff);
             show(els.diff, true);
@@ -4200,10 +4227,10 @@ export function createTabWave(opts) {
         // ---- 「设为范围」一次性提示条(§7:wave.setRangeTip,✕ 关闭)
         if (local.rangeTip) {
             if (els.rangetipText) {
-                text(
-                    els.rangetipText,
-                    fmtKey("wave.setRangeTip", local.rangeTip),
-                );
+                textKey(els.rangetipText, "wave.setRangeTip", local.rangeTip, [
+                    "x",
+                    "y",
+                ]);
             }
             show(els.rangetip, true);
         } else {
@@ -4219,13 +4246,15 @@ export function createTabWave(opts) {
             let cnt = 0;
             const mask = Math.trunc(num(rec.tracksMask, 0));
             for (let b = 0; b < LANE_COUNT; b++) if (mask & (1 << b)) cnt++;
-            text(
+            textKey(
                 els.recapBadge,
-                fmtKey("wave.recaptureArmed", {
+                "wave.recaptureArmed",
+                {
                     x: fmtTimeMs(num(rec.startS, 0)),
                     y: fmtTimeMs(num(rec.endS, 0)),
                     n: cnt,
-                }),
+                },
+                ["x", "y", "n"],
             );
             // 05 行 300:「将覆盖 {k} 段已有数据」(布防面内相交段计数)
             const counts = countsInScope(
@@ -4235,9 +4264,11 @@ export function createTabWave(opts) {
                 num(rec.endS, 0),
             );
             if (counts.overlap > 0) {
-                text(
+                textKey(
                     els.recapOverlap,
-                    fmtKey("wave.recaptureOverlap", { k: counts.overlap }),
+                    "wave.recaptureOverlap",
+                    { k: counts.overlap },
+                    ["k"],
                 );
             }
             show(els.recapOverlap, counts.overlap > 0);
@@ -4383,21 +4414,27 @@ export function createTabWave(opts) {
         }
     }
 
-    /** A-02 条目区:changed 明细 + added/removed 摘要(mono 数值行)。 */
+    /** A-02 条目区:changed 明细 + added/removed 摘要(mono 数值行)。
+     *  轨号、段号与两组前后值包 .sc-v(#455;拉丁界面词走 sans、值走等宽),每段先 esc 再拼。 */
     function renderDiffItems(diff) {
         if (!els.diffItems) return;
+        const t = getT();
+        const raw = t && t["wave.diffItem"];
         let html = "";
         for (const c of diff.changed || []) {
             if (!c) continue;
-            html += `<li>${esc(
-                fmtKey("wave.diffItem", {
+            html += `<li>${valuesHtml(
+                typeof raw === "string" ? raw : "",
+                {
                     ch: tt(num(c.ch, 0)),
                     i: num(c.segIdx, 0) + 1,
                     pf: fmtSigned(c.panFrom, 1),
                     pt: fmtSigned(c.panTo, 1),
                     vf: fmtSigned(c.volDbFrom, 1),
                     vt: fmtSigned(c.volDbTo, 1),
-                }),
+                },
+                ["ch", "i", "pf", "pt", "vf", "vt"],
+                esc,
             )}</li>`;
         }
         // [SL-274] 这里**不再**补一条 added/removed 尾行。折叠头 `wave.diffSummary`
@@ -4533,6 +4570,8 @@ export function createTabWave(opts) {
             els.inspEnd,
             seg.openEnded ? fmtKey("wave.segOpenEnd") : fmtTimeMs(seg.t1S),
         );
+        // 值槽里放的是词(To end)时打个标,拉丁界面那一格走 sans(#454,CSS 在 index.html)
+        attr(els.inspEnd, "data-open-end", seg.openEnded ? 1 : 0);
         // openEnded 时长只知下界,前缀 ≥(纯符号,不进词典)
         text(
             els.inspLen,
@@ -4641,9 +4680,11 @@ export function createTabWave(opts) {
         const minSegMs = clampMinSegMs(local.segmentation.min_segment_ms);
         if (restoreWindowTooShort(seg, minSegMs)) {
             local.inspRestoreAsk = "";
-            text(
+            textKey(
                 els.inspRestoreText,
-                fmtKey("wave.restoreSegTooShort", { n: Math.round(minSegMs) }),
+                "wave.restoreSegTooShort",
+                { n: Math.round(minSegMs) },
+                ["n"],
             );
             show(els.inspRestoreBtn, false);
             show(els.inspRestoreCancel, false);

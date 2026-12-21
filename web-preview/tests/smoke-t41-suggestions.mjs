@@ -35,6 +35,8 @@
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { readFileSync, existsSync } from "node:fs";
+import { makeValueNode } from "./lib/value-node.mjs";
+import { stripJsComments } from "../../scripts/lib/strip-comments.mjs";
 
 const ROOT =
     process.argv[2] ||
@@ -44,7 +46,7 @@ const src = (p) => readFileSync(join(ROOT, p), "utf8");
 
 const TS = await import(u("web/output/tab-suggestions.js"));
 const BR = await import(u("web/shared/bridge.js"));
-const { T } = await import(u("web/shared/i18n.js"));
+const { T, applyI18n, fillValues } = await import(u("web/shared/i18n.js"));
 const driver = await import(u("web-preview/mock/state-driver.js"));
 
 let fail = 0;
@@ -802,18 +804,51 @@ log("=== ⑩ 源码不变式 ===");
     // renderChrome 每帧都跑(local.busy / status / exportAvailable 不在脏检查签名里),
     // 而 .suggest-status / .suggest-stale 是 aria-live 区 —— textContent 的 setter
     // 一律新建文本节点,写同一句话也会让读屏重播。
-    check(
-        /function setText\(node, next\)/.test(js) &&
-            /node\.textContent !== next/.test(js),
-        "文案走 setText(值没变就不写 DOM)",
+    const node = makeValueNode();
+    const key = "suggest.staleNote";
+    const raw = T.en[key];
+    const fill = (n) => fillValues(node, raw, { n }, ["n"]);
+    eq(fill(1), true, "首次填值写入 DOM");
+    eq(node.replacements, 1, "首次只替换一次");
+    eq(fill(1), false, "重复填同值返回 false");
+    eq(node.replacements, 1, "同值不触发 replaceChildren");
+    eq(fill(2), true, "计数变化时重建");
+    eq(node.replacements, 2, "计数变化只再替换一次");
+    node.getAttribute = () => key;
+    applyI18n(
+        {
+            querySelectorAll: (selector) =>
+                selector === "[data-t]" ? [node] : [],
+        },
+        "en",
     );
-    const chrome = js.slice(
-        js.indexOf("function renderChrome()"),
-        js.indexOf("function render()"),
+    eq(node.textContent, raw, "applyI18n 写回原词条");
+    eq(fill(2), true, "原词条覆盖后即使计数未变也要补填");
+    eq(node.replacements, 3, "原词条覆盖后只补填一次");
+    eq(node.textContent, raw.replace("{n}", "2"), "补填恢复最新计数");
+
+    const code = stripJsComments(js, "web/output/tab-suggestions.js");
+    check(
+        /function setValues\(node, raw, args, valueKeys\)\s*\{\s*if \(node\) fillValues\(node, raw, args \|\| \{\}, valueKeys\);\s*\}/.test(
+            code,
+        ),
+        "setValues 只委托 fillValues,不提前清空节点",
+    );
+    const chrome = code.slice(
+        code.indexOf("function renderChrome()"),
+        code.indexOf("function render()"),
+    );
+    eq(
+        Array.from(
+            chrome.matchAll(/setValues\(\s*el\.(\w+),/g),
+            (m) => m[1],
+        ).sort(),
+        ["scope", "stale", "status"],
+        "renderChrome 三处文案各走一次 setValues",
     );
     check(
-        !/\.textContent =/.test(chrome),
-        "renderChrome 里没有裸 textContent 赋值(全走 setText)",
+        !/\.textContent\s*=(?!=)/.test(chrome),
+        "renderChrome 里没有裸 textContent 赋值(全走 setValues)",
     );
     check(
         !/new Set\(/.test(chrome),

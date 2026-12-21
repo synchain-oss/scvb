@@ -1198,12 +1198,69 @@ log("=== ④ 词条(T31 Wave 2 新增 + 05 §5 禁词)===");
         "banner① 带 {m} 占位符(失准轨数)",
     );
 
-    // eyebrow 三语同值(视觉层 mono 大写元素,照设计稿不译)
-    for (const k of ["master.msEyebrow", "master.leadEyebrow"]) {
-        check(
-            T.zh[k] === T.en[k] && T.zh[k] === T.fr[k],
-            `eyebrow ${k} 三语应同值(统筹 Wave 2 增补①)`,
-        );
+    // eyebrow 照设计稿不译(统筹 Wave 2 增补①)。#454 起拉丁界面的小标不再全大写:en / fr
+    // 写正常大小写(两者同值,与 msBalance / leadSelect 及导览标题一致),zh 保持大写原样
+    // (中文界面小标不变)。原先这里断「三语同值」,现在逐语言钉死期望值 —— 任一语言
+    // 改回全大写、被译掉或 en / fr 不再同值都会红。
+    const EYEBROW_EXPECT = {
+        "master.msEyebrow": {
+            zh: "MS BALANCE",
+            en: "MS Balance",
+            fr: "MS Balance",
+        },
+        "master.leadEyebrow": {
+            zh: "LEAD SELECT",
+            en: "Lead Select",
+            fr: "Lead Select",
+        },
+    };
+    for (const [k, want] of Object.entries(EYEBROW_EXPECT)) {
+        for (const lang of ["zh", "en", "fr"]) {
+            eq(
+                T[lang][k],
+                want[lang],
+                `eyebrow ${lang}.${k}(不译;en / fr 正常大小写,#454)`,
+            );
+        }
+    }
+    // #454:en / fr 界面的小标去掉了 CSS 大写,显示的就是词条原样,所以这些小标词条本身
+    // 不得写成全大写词。缩写照原样,白名单只放这批词条里真出现的缩写(dB 本来就不是全大写)。
+    const EYEBROW_KEYS = [
+        "master.groupEyebrow",
+        "master.widthEyebrow",
+        "master.rangeEyebrow",
+        "master.distEyebrow",
+        "master.curveEyebrow",
+        "master.msEyebrow",
+        "master.leadEyebrow",
+        "master.transitionEyebrow",
+        "set.usage.eyebrow",
+        "set.automationGuide.eyebrow",
+        "set.loudnessMode.eyebrow",
+        "set.centerSlot.eyebrow",
+        "set.storage.eyebrow",
+        "set.diag.eyebrow",
+        "monitor.groupEyebrow",
+        "monitor.trajEyebrow",
+    ];
+    const EYEBROW_ABBR = new Set(["MS"]);
+    for (const k of EYEBROW_KEYS) {
+        for (const lang of ["en", "fr"]) {
+            const v = T[lang][k];
+            const capsWords = String(v)
+                .split(/[^\p{L}]+/u)
+                .filter(
+                    (w) =>
+                        w.length >= 2 &&
+                        w === w.toUpperCase() &&
+                        w !== w.toLowerCase() &&
+                        !EYEBROW_ABBR.has(w),
+                );
+            check(
+                typeof v === "string" && capsWords.length === 0,
+                `小标词条 ${lang}.${k} 不得写成全大写词(#454):${JSON.stringify(v)} 含 ${capsWords.join(" ")}`,
+            );
+        }
     }
 
     // 05 §5 禁词。判定面是**会被用户看到的字**:

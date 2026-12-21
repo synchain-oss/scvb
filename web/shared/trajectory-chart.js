@@ -403,14 +403,17 @@ export function ticksIn(vp, stageW) {
 // 二、DOM 接线
 // =============================================================================
 
-/** 画布配色的兜底(计算样式取不到时用;与 tokens.css 同值)。 */
+/** 画布配色的兜底(计算样式取不到时用;与 tokens.css 同值,mono 与 --ff-mono 逐项同栈)。 */
 const STYLE_FALLBACK = {
     grid: "rgba(255, 255, 255, 0.2)",
     axis: "rgba(255, 255, 255, 0.45)",
     base: "rgba(255, 255, 255, 0.35)",
     text: "#7a7a84",
-    mono: '"SCVB Mono", "Noto Sans SC", ui-monospace, monospace',
+    mono: '"SCVB Mono", "Noto Sans SC", ui-monospace, "Cascadia Code", "Consolas", monospace',
 };
+
+/** 时间刻度的字重与字号(CSS px)。SCVB Mono 只内嵌 DM Mono Medium,读数统一 500(#455)。 */
+const TICK_FONT = "500 9px";
 
 /** 非高亮轨在 hover 联动时的淡出档(纯展示,05 J75 B「hover 联动高亮」)。 */
 export const DIM_ALPHA = 0.16;
@@ -600,7 +603,7 @@ export function createTrajectoryChart(opts) {
         }
         ctx.strokeStyle = st.grid;
         ctx.fillStyle = st.text;
-        ctx.font = `9px ${st.mono}`;
+        ctx.font = `${TICK_FONT} ${st.mono}`;
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
         for (const t of ticksIn(vp, local.stageW)) {
@@ -1012,7 +1015,7 @@ export function createTrajectoryChart(opts) {
     measure();
     paintZoomLabel();
 
-    return {
+    const api = {
         /**
          * 数据/可见性变化后请求一次静态层重绘(幂等;不可见时不起 rAF)。
          * 兼「回到前台」的补帧口:插值循环在离场时被 `onPlayhead` 停掉了,
@@ -1121,4 +1124,24 @@ export function createTrajectoryChart(opts) {
         /** 测试面:允许 node 侧直接驱动视口(不经指针事件)。 */
         timeline,
     };
+
+    // 字体就绪后补画一次(#455):画布文字不随 font-display 换字 —— 首帧若早于 SCVB Mono
+    // 就绪,刻度会用回退字体画出来,并一直留到下一次静态重画(停着不动时可能很久)。
+    // ready 管首屏那一批;loadingdone 兜之后才加载的字体。invalidate() 自带「已拆除 / 不在
+    // 前台」的早退,所以迟到的回调不会复活实例。字体集合挂在 document 上、活得比 canvas 长,
+    // 退订口收进 teardown(见 destroy)。
+    const fontSet =
+        canvas && canvas.ownerDocument ? canvas.ownerDocument.fonts : null;
+    if (fontSet && typeof fontSet.addEventListener === "function") {
+        const onFontsLoaded = () => api.invalidate();
+        fontSet.addEventListener("loadingdone", onFontsLoaded);
+        local.teardown.push(() =>
+            fontSet.removeEventListener("loadingdone", onFontsLoaded),
+        );
+        if (fontSet.ready && typeof fontSet.ready.then === "function") {
+            fontSet.ready.then(onFontsLoaded, () => {});
+        }
+    }
+
+    return api;
 }

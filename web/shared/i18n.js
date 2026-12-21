@@ -931,7 +931,7 @@ export const T = {
         "master.empty.step5": "分析并开启输出",
         // 轻确认条的主按钮(与 common.cancel 成对;05 未给逐字,取最短肯定式)
         "common.continue": "继续",
-        // eyebrow(视觉层 mono 大写元素,照设计稿 **三语同值不译**;统筹 Wave 2 增补①:
+        // eyebrow(照设计稿不译:zh 保持大写原样,en / fr 同值、写正常大小写(#454);统筹 Wave 2 增补①:
         // 立 key 而非静态文本,免得切语言时被 applyI18n 漏掉)
         "master.msEyebrow": "MS BALANCE",
         "master.leadEyebrow": "LEAD SELECT",
@@ -1593,10 +1593,10 @@ export const T = {
         // T46 / [J75] C —— 自译,**待 U17 人工审校**。
         "monitor.brandSub": "SYNCHAIN · READ-ONLY MONITOR · VST3",
         "monitor.readOnlyPill": "READ-ONLY",
-        "monitor.groupEyebrow": "WATCHING · GROUP",
+        "monitor.groupEyebrow": "Watching · group",
         "monitor.groupAria":
             "Choose which group to watch (read-only, no claim)",
-        "monitor.trajEyebrow": "PAN TRAJECTORY",
+        "monitor.trajEyebrow": "Pan trajectory",
         "monitor.offline":
             "No Output is online in group {X} — open SCVB Output there and the charts appear automatically",
         "monitor.stalled":
@@ -1676,13 +1676,13 @@ export const T = {
             "This group has no Output yet — the channel table is empty",
 
         // ---- T35 新增(EN 自译,待人工审校)----
-        "set.usage.eyebrow": "USAGE",
+        "set.usage.eyebrow": "Usage",
         "set.usage.workflow":
             "Capture → Analyze → Output. Turn on capture and play; the plug-in records each track's loudness features. Analysis computes a pan/level plan for every phrase offline. Switch Output to WRITE AUTOMATION and the plug-in drives the parameters; enable Latch or Write mode in your DAW to record them as an automation track.",
         "set.usage.docs": "Docs",
 
         // ---- [J78] 手动接管与自动化说明块(EN 自译,待人工审校;口径见 zh 侧同组注释)----
-        "set.automationGuide.eyebrow": "MANUAL / AUTOMATION",
+        "set.automationGuide.eyebrow": "Manual / automation",
         "set.automationGuide.title":
             "Manual takeover and automation — who has the final say?",
         "set.automationGuide.line1":
@@ -1694,11 +1694,11 @@ export const T = {
         "set.automationGuide.line4":
             "Once the automation is drawn, the plug-in follows the host faithfully and the engine no longer overrides it; only another write overwrites it again.",
 
-        "set.loudnessMode.eyebrow": "SECOND LOUDNESS METRIC",
+        "set.loudnessMode.eyebrow": "Second loudness metric",
         "set.loudnessMode.opt.kw_integrated": "K-weighted integral",
         "set.loudnessMode.opt.rms": "RMS",
         "set.loudnessMode.opt.peak_dbfs": "Peak dBFS",
-        "set.centerSlot.eyebrow": "CENTER SLOT POLICY",
+        "set.centerSlot.eyebrow": "Center slot policy",
         "set.centerSlot.opt.priority_queue": "Priority queue",
         "set.centerSlot.opt.lead_exclusive": "Lead exclusive",
         "set.centerSlot.opt.even_spread": "Even spread",
@@ -1706,11 +1706,11 @@ export const T = {
         "set.guide.collapse": "Collapse",
         "set.guide.rulesMissing":
             "The full nine rules will be included in the release build",
-        "set.storage.eyebrow": "STORAGE",
+        "set.storage.eyebrow": "Storage",
         "set.storage.embedded": "Embedded in project ({mb} MB)",
         "set.storage.external": "Saved as an external file (>8 MB automatic)",
         "set.storage.sessionGuid": "session {guid}",
-        "set.diag.eyebrow": "DIAGNOSTICS",
+        "set.diag.eyebrow": "Diagnostics",
         "set.diag.copy": "Copy diagnostics",
         "set.diag.copied": "Copied",
         "set.diag.colCh": "CH",
@@ -1788,11 +1788,11 @@ export const T = {
             "If available, use Latch (recommended) or Write mode; never use Touch mode",
         "master.writeConfirm.ok": "Got it, start",
         "master.writeConfirm.undo": "Undo (back to Follow Host)",
-        "master.groupEyebrow": "GROUP",
-        "master.widthEyebrow": "WIDTH · MAX ANGLE",
-        "master.rangeEyebrow": "RANGE",
-        "master.distEyebrow": "PAN / VOLUME DISTRIBUTION",
-        "master.curveEyebrow": "ANGLE-BASED LEVEL ADJUST · ±12 dB",
+        "master.groupEyebrow": "Group",
+        "master.widthEyebrow": "Width · max angle",
+        "master.rangeEyebrow": "Range",
+        "master.distEyebrow": "Pan / volume distribution",
+        "master.curveEyebrow": "Angle-based level adjust · ±12 dB",
         "master.curveLegendMs": "MS equivalent gain",
         "master.curveAxisX":
             "Left L −100 · −50 · Center C 0 · +50 · Right R +100",
@@ -1880,10 +1880,10 @@ export const T = {
         "master.empty.step4": "Capture and play",
         "master.empty.step5": "Analyze and switch output on",
         "common.continue": "Continue",
-        // eyebrow:三语同值(视觉层 mono 大写元素,照设计稿不译)
-        "master.msEyebrow": "MS BALANCE",
-        "master.leadEyebrow": "LEAD SELECT",
-        "master.transitionEyebrow": "TRANSITION TIME",
+        // eyebrow:照设计稿不译,en 与 fr 同值;拉丁界面小标不再全大写,词条写正常大小写(#454),zh 保持原样
+        "master.msEyebrow": "MS Balance",
+        "master.leadEyebrow": "Lead Select",
+        "master.transitionEyebrow": "Transition time",
 
         // ---- T31 Wave 2 评审修订新增(EN 自译,待人工审校)----
         "toast.sidecarSwitched":
@@ -2463,10 +2463,10 @@ export const T = {
         // 眉标只留最短的那个词。
         "monitor.brandSub": "SYNCHAIN · LECTURE SEULE · VST3",
         "monitor.readOnlyPill": "LECTURE SEULE",
-        "monitor.groupEyebrow": "GROUPE",
+        "monitor.groupEyebrow": "Groupe",
         "monitor.groupAria":
             "Choisissez le groupe à observer (lecture seule, sans réservation)",
-        "monitor.trajEyebrow": "TRAJECTOIRE DU PANORAMIQUE",
+        "monitor.trajEyebrow": "Trajectoire du panoramique",
         "monitor.offline":
             "Aucun Output en ligne dans le groupe {X} — ouvrez-y SCVB Output et les graphiques apparaîtront automatiquement",
         "monitor.stalled":
@@ -2548,13 +2548,13 @@ export const T = {
             "Ce groupe n'a pas encore d'Output — la table des canaux est vide",
 
         // ---- T35 新增(FR 自译,待人工审校)----
-        "set.usage.eyebrow": "MODE D'EMPLOI",
+        "set.usage.eyebrow": "Mode d'emploi",
         "set.usage.workflow":
             "Capture → Analyser → Sortie. Activez la capture et lancez la lecture ; le plug-in enregistre les caractéristiques de loudness de chaque piste. L'analyse calcule un plan pan/volume pour chaque phrase hors ligne. Passez la sortie en ÉCRITURE AUTOMATION pour que le plug-in pilote les paramètres ; activez le mode Latch ou Write dans votre DAW pour les enregistrer comme piste d'automation.",
         "set.usage.docs": "Documentation",
 
         // ---- [J78] 手动接管与自动化说明块(FR 自译,待人工审校;口径见 zh 侧同组注释)----
-        "set.automationGuide.eyebrow": "MANUEL / AUTOMATION",
+        "set.automationGuide.eyebrow": "Manuel / automation",
         "set.automationGuide.title":
             "Reprise manuelle et automation : qui décide ?",
         "set.automationGuide.line1":
@@ -2566,11 +2566,11 @@ export const T = {
         "set.automationGuide.line4":
             "Une fois l'automation dessinée, le plug-in suit fidèlement l'hôte et le moteur ne l'écrase plus ; seul un nouveau write la réécrit.",
 
-        "set.loudnessMode.eyebrow": "SECOND INDICATEUR DE LOUDNESS",
+        "set.loudnessMode.eyebrow": "Second indicateur de loudness",
         "set.loudnessMode.opt.kw_integrated": "Intégrale pondérée K",
         "set.loudnessMode.opt.rms": "RMS",
         "set.loudnessMode.opt.peak_dbfs": "Crête dBFS",
-        "set.centerSlot.eyebrow": "STRATÉGIE DE CRÉNEAU CENTRAL",
+        "set.centerSlot.eyebrow": "Stratégie de créneau central",
         "set.centerSlot.opt.priority_queue": "File de priorité",
         "set.centerSlot.opt.lead_exclusive": "Exclusivité lead",
         "set.centerSlot.opt.even_spread": "Répartition égale",
@@ -2578,12 +2578,12 @@ export const T = {
         "set.guide.collapse": "Replier",
         "set.guide.rulesMissing":
             "Les neuf règles complètes seront incluses dans la version publiée",
-        "set.storage.eyebrow": "STOCKAGE",
+        "set.storage.eyebrow": "Stockage",
         "set.storage.embedded": "Intégré au projet ({mb} Mo)",
         "set.storage.external":
             "Enregistré comme fichier externe (>8 Mo automatique)",
         "set.storage.sessionGuid": "session {guid}",
-        "set.diag.eyebrow": "DIAGNOSTIC",
+        "set.diag.eyebrow": "Diagnostic",
         "set.diag.copy": "Copier les diagnostics",
         "set.diag.copied": "Copié",
         "set.diag.colCh": "CH",
@@ -2664,11 +2664,11 @@ export const T = {
             "Si disponible, utilisez le mode Latch (recommandé) ou Write ; n'utilisez jamais le mode Touch",
         "master.writeConfirm.ok": "Compris, démarrer",
         "master.writeConfirm.undo": "Annuler (revenir au suivi hôte)",
-        "master.groupEyebrow": "GROUPE",
-        "master.widthEyebrow": "LARGEUR · ANGLE MAX",
-        "master.rangeEyebrow": "PLAGE",
-        "master.distEyebrow": "RÉPARTITION PAN / VOLUME",
-        "master.curveEyebrow": "RÉGLAGE DE NIVEAU PAR ANGLE · ±12 dB",
+        "master.groupEyebrow": "Groupe",
+        "master.widthEyebrow": "Largeur · angle max",
+        "master.rangeEyebrow": "Plage",
+        "master.distEyebrow": "Répartition pan / volume",
+        "master.curveEyebrow": "Réglage de niveau par angle · ±12 dB",
         "master.curveLegendMs": "Gain équivalent M/S",
         "master.curveAxisX":
             "Gauche G −100 · −50 · Centre C 0 · +50 · Droite D +100",
@@ -2758,10 +2758,10 @@ export const T = {
         "master.empty.step4": "Capturez et lisez",
         "master.empty.step5": "Analysez et activez la sortie",
         "common.continue": "Continuer",
-        // eyebrow:三语同值(视觉层 mono 大写元素,照设计稿不译)
-        "master.msEyebrow": "MS BALANCE",
-        "master.leadEyebrow": "LEAD SELECT",
-        "master.transitionEyebrow": "TEMPS DE TRANSITION",
+        // eyebrow:照设计稿不译,en 与 fr 同值;拉丁界面小标不再全大写,词条写正常大小写(#454),zh 保持原样
+        "master.msEyebrow": "MS Balance",
+        "master.leadEyebrow": "Lead Select",
+        "master.transitionEyebrow": "Temps de transition",
 
         // ---- T31 Wave 2 评审修订新增(FR 自译,**发布前必须人工审校**,05 §5)----
         "toast.sidecarSwitched":
@@ -2911,6 +2911,152 @@ export function format(text, vals) {
     return String(text).replace(/\{(\w+)\}/g, (m, k) =>
         Object.prototype.hasOwnProperty.call(v, k) ? String(v[k]) : m,
     );
+}
+
+// ---------------------------------------------------------------------------
+// 词句里的数值(#454 / #455):词条整句不拆,只把「值」包进 <span class="sc-v">。
+//
+// 为什么不把词条拆成几段去拼:三种语言语序不同(en「Re-captured {s} s」、fr「{s} s
+// re-capturées」),拆开拼就得为每种语序各写一套。这里按占位符切词条,值那一格换成
+// span,其余照原文 —— 拼出来的文字与 format() 逐字相同,只多了一层 span。
+// .sc-v 的样式在 base.css:拉丁界面换回等宽数字;中文界面不设规则、继承父级。
+// ---------------------------------------------------------------------------
+
+/** 紧跟在值后面、算作值一部分的拉丁单位(可隔一个空格 / 不换行空格 / 窄不换行空格)。
+ *  后面不能再接字母、数字或撇号:「{n} segments」的 s、「{n} seg」都不会被当成秒。
+ *  中文单位(秒 / 轨 / 段)不收:中文界面里 .sc-v 本来就不改样式。 */
+const VALUE_UNIT_RE =
+    /^[ \u00A0\u202F]?(?:dBFS|dBTP|dBu|dB|LUFS|LU|kHz|Hz|ms|MB|Mo|KB|Ko|s|%|°)(?![\p{L}\p{N}'’])/u;
+
+/** 两个值之间只隔着这个,就合成一段(区间 {x}–{y}、前后值 {pf}→{pt})—— 免得一个
+ *  sans 的连接号夹在两段等宽数字中间。 */
+const VALUE_JOIN_RE = /^[ \u00A0\u202F]*[–—→/-][ \u00A0\u202F]*$/;
+
+/** 文字开头若是一个拉丁单位,返回这个单位(含前导空格),否则返回空串。
+ *  给「数值单独放在一个固定 span 里」的地方用(缩放确认框的倒计时)。 */
+export function valueUnitPrefix(text) {
+    const m = VALUE_UNIT_RE.exec(String(text == null ? "" : text));
+    return m ? m[0] : "";
+}
+
+/**
+ * 词条 → 段列表 `[{ v: 是否值, s: 文字 }]`。`valueKeys` 里的占位符算值;其余占位符
+ * (组字母、配对字母、用户起的版本名、轨名、路径……)照 format() 填成普通文字;取不到的
+ * 占位符原样留着 `{x}`(同 format())。所有段的 s 拼起来 === format(raw, vals)。
+ */
+export function valueSegments(raw, vals, valueKeys) {
+    const v = vals || {};
+    const keys = valueKeys || [];
+    const has = (k) => Object.prototype.hasOwnProperty.call(v, k);
+    const isValue = (k) => keys.indexOf(k) >= 0 && has(k);
+    // 先切成 [文字, 键, 文字, 键, …, 文字](split 带捕获组,奇数位是键名)
+    const parts = String(raw).split(/\{(\w+)\}/);
+    const out = [];
+    const push = (isV, s) => {
+        if (s === "") return;
+        const last = out[out.length - 1];
+        if (last && last.v === isV && !isV) last.s += s;
+        else out.push({ v: isV, s });
+    };
+    let i = 0;
+    let pendingText = parts[0];
+    while (i + 1 < parts.length) {
+        const k = parts[i + 1];
+        if (!isValue(k)) {
+            push(false, pendingText + (has(k) ? String(v[k]) : "{" + k + "}"));
+            pendingText = parts[i + 2];
+            i += 2;
+            continue;
+        }
+        push(false, pendingText);
+        let val = String(v[k]);
+        let after = parts[i + 2];
+        i += 2;
+        // 区间合并:{x}–{y} / {pf}→{pt}
+        while (
+            i + 1 < parts.length &&
+            VALUE_JOIN_RE.test(after) &&
+            isValue(parts[i + 1])
+        ) {
+            val += after + String(v[parts[i + 1]]);
+            after = parts[i + 2];
+            i += 2;
+        }
+        // 单位吸收:{s} s / {n} ms / {p}% / {mb} MB
+        const unit = valueUnitPrefix(after);
+        if (val !== "") out.push({ v: true, s: val + unit });
+        else push(false, unit);
+        pendingText = after.slice(unit.length);
+    }
+    push(false, pendingText);
+    return out;
+}
+
+/** 节点现有的子节点是否已经就是这份段列表(同值不重建)。 */
+function sameSegments(node, segs, cls) {
+    const kids = node.childNodes;
+    if (kids.length !== segs.length) return false;
+    for (let i = 0; i < segs.length; i++) {
+        const k = kids[i];
+        const s = segs[i];
+        if (s.v) {
+            if (
+                k.nodeType !== 1 ||
+                k.tagName !== "SPAN" ||
+                k.className !== cls ||
+                k.textContent !== s.s
+            )
+                return false;
+        } else if (k.nodeType !== 3 || k.data !== s.s) return false;
+    }
+    return true;
+}
+
+/**
+ * 把词条填进节点,值包 `<span class="sc-v">`(只建 DOM 节点,不拼 HTML 串 ⇒ 轨名、路径
+ * 这类外部文本天然不会被当成标签)。节点原有的子节点整体换掉,与 `textContent = …` 同口径。
+ *
+ * - **同值不重建**:子节点已经是同一份文字与结构时什么都不做、返回 false。横幅、toast、
+ *   `role=status` / `aria-live` 区要靠这一点才不会每帧重播一遍;applyI18n 把节点改回
+ *   未填充的原词条之后,结构对不上,下一次 render 会照常重建。
+ * - 键名照旧写字面量调用(check-i18n 的死 key 扫描按字面量认引用)。
+ *
+ * @param {Element} node 目标节点(其全部内容就是这句词条)
+ * @param {string} raw 词条原文(带占位符)
+ * @param {object} vals 占位符取值
+ * @param {string[]} valueKeys 哪些占位符算值(计数、量、时间码、abi、版本号、百分比、轨号…)
+ * @param {string} [cls] 值 span 的 class,默认 "sc-v"
+ * @returns {boolean} 是否动了 DOM
+ */
+export function fillValues(node, raw, vals, valueKeys, cls) {
+    if (!node) return false;
+    const c = cls || "sc-v";
+    const segs = valueSegments(raw, vals, valueKeys);
+    if (sameSegments(node, segs, c)) return false;
+    const doc = node.ownerDocument || document;
+    node.replaceChildren(
+        ...segs.map((s) => {
+            if (!s.v) return doc.createTextNode(s.s);
+            const span = doc.createElement("span");
+            span.className = c;
+            span.textContent = s.s;
+            return span;
+        }),
+    );
+    return true;
+}
+
+/**
+ * fillValues 的 HTML 串版本:给必须整段拼 innerHTML 的地方用。每一段文字与值都先过
+ * 调用方传入的转义函数 `esc`(各模块已有的那一个),再拼 span。
+ */
+export function valuesHtml(raw, vals, valueKeys, esc, cls) {
+    const c = cls || "sc-v";
+    return valueSegments(raw, vals, valueKeys)
+        .map((s) =>
+            s.v ? '<span class="' + c + '">' + esc(s.s) + "</span>" : esc(s.s),
+        )
+        .join("");
 }
 
 /**

@@ -55,7 +55,7 @@ import {
 // 新的 —— CSS 过渡从不生效、运动全靠事件节拍。用户实测 Monitor 上完补间之后观感反超
 // Output,这一卡把同一件接过来。
 import { createDistMotion } from "../shared/dist-motion.js";
-import { format } from "../shared/i18n.js";
+import { fillValues, format } from "../shared/i18n.js";
 import { backingFitFactor } from "../shared/shell-fit.js";
 import { paramIdOf, readbackVersion } from "../shared/param-id.js";
 // ⚠ 下面那条 `export { … } from` 只是**再导出**,不会把名字带进本模块作用域 ——
@@ -1981,12 +1981,13 @@ export function createTabMaster(opts) {
                   k: local.preview.manualKept,
               }
             : segmentTotals(st.segments);
-        fill(el.preview, t, "master.step2.desc", totals);
+        fill(el.preview, t, "master.step2.desc", totals, ["n", "m", "k"]);
         // 覆盖率行:一轨都没报到(首帧未到)就整行隐掉,而不是显示一个假的「0% 已覆盖」。
         // [J152] 起停着打开面板也有数:就绪首帧补一次全量 captureProgress(§2.7 例外)。
         const p = coveragePercent(st.coverage, st.coverageSeen);
         if (el.coverage) el.coverage.hidden = p === null;
-        if (p !== null) fill(el.coverage, t, "master.step2.coverage", { p });
+        if (p !== null)
+            fill(el.coverage, t, "master.step2.coverage", { p }, ["p"]);
 
         // 分析按钮四态(单一状态源 = data-analyze)。
         // **disabled 只表示写权限缺失**(只读观察;[SL-478] 起无时间线不算,见下方原因面那段)。用户裁定(v5 P2-9):
@@ -2079,13 +2080,20 @@ export function createTabMaster(opts) {
             const key = writeConfirmKey(g.range ? g.range.mode : "follow");
             el.writeConfirmText.setAttribute("data-t", key);
             const regions = analyzedRegions(st.segments);
-            fill(el.writeConfirmText, t, key, {
-                v: versionNameOf(s, g.version_active || 1),
-                x: secondsToTimecode(g.range ? g.range.start_s : 0),
-                y: secondsToTimecode(g.range ? g.range.end_s : 0),
-                n: regions.n,
-                t: regions.t,
-            });
+            // {v} 是用户起的版本名,不算值;区间 {x}–{y}、段数 {n}、合计 {t} 包 .sc-v
+            fill(
+                el.writeConfirmText,
+                t,
+                key,
+                {
+                    v: versionNameOf(s, g.version_active || 1),
+                    x: secondsToTimecode(g.range ? g.range.start_s : 0),
+                    y: secondsToTimecode(g.range ? g.range.end_s : 0),
+                    n: regions.n,
+                    t: regions.t,
+                },
+                ["x", "y", "n", "t"],
+            );
         }
     }
 
@@ -2134,10 +2142,13 @@ export function createTabMaster(opts) {
         }
         if (local.pendingGroup) {
             const letter = GROUP_IDS[local.pendingGroup - 1];
-            fill(el.groupConfirmText, t, "group.switchConfirm.out", {
-                x: letter,
-                n: connectedCount(st.conn),
-            });
+            fill(
+                el.groupConfirmText,
+                t,
+                "group.switchConfirm.out",
+                { x: letter, n: connectedCount(st.conn) },
+                ["n"],
+            );
             fill(el.groupOk, t, "group.switchConfirm.primary", { x: letter });
         }
     }
@@ -2243,9 +2254,14 @@ export function createTabMaster(opts) {
                 const chans = (getStore().state || {}).channels || [];
                 const label =
                     (chans[leadV - 1] && chans[leadV - 1].label) || "";
-                el.leadLabel.textContent = label
-                    ? tt(leadV) + " " + label
-                    : tt(leadV);
+                // 轨号包 .sc-v(#455,与展开面板里的 .lead-select__ch 一样走等宽数字);
+                // 轨名是用户数据,只进文本节点
+                fillValues(
+                    el.leadLabel,
+                    label ? "{ch} {name}" : "{ch}",
+                    { ch: tt(leadV), name: label },
+                    ["ch"],
+                );
                 // [SL-562 顺查] 触发钮单行截断(index.html 同批规则),全名走悬停
                 if (label)
                     el.leadLabel.setAttribute("title", tt(leadV) + " " + label);
@@ -2377,7 +2393,10 @@ export function createTabMaster(opts) {
             }
         }
         const regions = analyzedRegions(st.segments);
-        fill(el.rangeFollowHint, t, "master.rangeFollowHint", regions);
+        fill(el.rangeFollowHint, t, "master.rangeFollowHint", regions, [
+            "n",
+            "t",
+        ]);
 
         // 输入框显示桥面单位 mm:ss.mmm(契约 §1.8 只收秒);编辑中不覆写。
         // **三档都同步**,不只是 manual 档:用户从 follow 切到「手动」时,输入框里必须已经
@@ -2396,11 +2415,17 @@ export function createTabMaster(opts) {
         if (el.rangeRecapture) {
             el.rangeRecapture.hidden = !(rec && rec.armed);
             if (rec && rec.armed) {
-                fill(el.rangeRecapture, t, "wave.recaptureArmed", {
-                    x: secondsToTimecode(rec.startS),
-                    y: secondsToTimecode(rec.endS),
-                    n: popcount(rec.tracksMask),
-                });
+                fill(
+                    el.rangeRecapture,
+                    t,
+                    "wave.recaptureArmed",
+                    {
+                        x: secondsToTimecode(rec.startS),
+                        y: secondsToTimecode(rec.endS),
+                        n: popcount(rec.tracksMask),
+                    },
+                    ["x", "y", "n"],
+                );
             }
         }
     }
@@ -2424,10 +2449,13 @@ export function createTabMaster(opts) {
                 const a = barBeatAt(tempo, range.start_s);
                 const b = barBeatAt(tempo, range.end_s);
                 const exact = a.exact && b.exact;
-                fill(el.rangeBars, t, "master.rangeBars", {
-                    x: formatBarBeat(a),
-                    y: formatBarBeat(b),
-                });
+                fill(
+                    el.rangeBars,
+                    t,
+                    "master.rangeBars",
+                    { x: formatBarBeat(a), y: formatBarBeat(b) },
+                    ["x", "y"],
+                );
                 el.rangeBars.setAttribute("data-est", exact ? "0" : "1");
                 if (tempo.meterVaried) noteKey = "master.barsMeterNote";
                 else if (!exact) noteKey = "master.barsEstimateNote";
@@ -2785,11 +2813,14 @@ function popcount(mask) {
     return n;
 }
 
-/** 词条 + 占位符 → textContent(applyI18n 写的是整串,所以填充必须排在它之后)。 */
-function fill(node, t, key, vals) {
+/** 词条 + 占位符 → textContent(applyI18n 写的是整串,所以填充必须排在它之后)。
+ *  传了 valueKeys 时改走 fillValues:那几个占位符的值包 .sc-v(#455,拉丁界面走等宽数字),
+ *  词条仍整句写入。 */
+function fill(node, t, key, vals, valueKeys) {
     if (!node) return;
     if (!Object.prototype.hasOwnProperty.call(t, key)) return;
-    node.textContent = format(t[key], vals);
+    if (valueKeys) fillValues(node, t[key], vals, valueKeys);
+    else node.textContent = format(t[key], vals);
 }
 
 /**
