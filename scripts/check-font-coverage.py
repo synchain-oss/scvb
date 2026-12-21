@@ -50,8 +50,8 @@ LATIN_FONTS = [_fname for _fname, _family in ff.LATIN_OUTPUTS]
 CJK_FONT = ff.CJK_OUTPUT
 ALL_FONTS = LATIN_FONTS + [CJK_FONT]
 
-# These are measurements on the pinned upstreams, not a permissive fallback.
-# Every entry is checked both ways: it must still be absent and still be needed.
+# 逐款实测锁定版本的上游字体,只允许表中列出的缺字。
+# 逐条反向核对:该字体仍缺这个字,且文案仍需用到它。
 PER_FAMILY = {
     "ScvbSans.woff2": {"extra": set(ff.FORCED_WHITESPACE), "absent": set("⇕①②④ⓘ⚠✕")},
     "ScvbMono.woff2": {"extra": set(ff.FORCED_WHITESPACE), "absent": set("←→↔⇒⇕①②④ⓘ⚠✕")},
@@ -70,11 +70,11 @@ def check_family_coverage(latin, have):
         stale_present = absent & {chr(codepoint) for codepoint in have[fname]}
         stale_unused = absent - set(latin)
         if missing:
-            problems.append("%s subset lacks %s" % (fname, fmt(missing)))
+            problems.append("%s 子集缺字: %s" % (fname, fmt(missing)))
         if stale_present:
-            problems.append("%s absent table is stale (now covered): %s" % (fname, fmt(stale_present)))
+            problems.append("%s 缺字白名单已过期(已有字形): %s" % (fname, fmt(stale_present)))
         if stale_unused:
-            problems.append("%s absent table is stale (not required): %s" % (fname, fmt(stale_unused)))
+            problems.append("%s 缺字白名单已过期(已不再需要): %s" % (fname, fmt(stale_unused)))
     return problems
 
 
@@ -82,16 +82,16 @@ VERTICAL_MVAR_TAGS = {"hasc", "hdsc", "hlgp", "vasc", "vdsc", "vlgp", "hcla", "h
 
 
 def font_invariant_problems(font, fname):
-    """Return structural failures for the generated local replacement fonts."""
+    """检查生成的本地替代字体,返回发现的结构问题。"""
     problems = []
     hhea = font["hhea"]
     os2 = font["OS/2"]
     if (hhea.ascent, hhea.descent, hhea.lineGap) != (1025, -275, 0):
-        problems.append("%s hhea is not 1025/-275/0" % fname)
+        problems.append("%s hhea 度量应为 1025/-275/0" % fname)
     if (os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap) != (1025, -275, 0):
-        problems.append("%s OS/2 typo metrics are not 1025/-275/0" % fname)
+        problems.append("%s OS/2 排版度量应为 1025/-275/0" % fname)
     if not os2.fsSelection & (1 << 7):
-        problems.append("%s does not set USE_TYPO_METRICS" % fname)
+        problems.append("%s 未设置 USE_TYPO_METRICS" % fname)
     glyph_y_min, glyph_y_max = None, None
     glyph_set = font.getGlyphSet()
     for glyph in glyph_set.values():
@@ -103,29 +103,29 @@ def font_invariant_problems(font, fname):
         glyph_y_min = y_min if glyph_y_min is None else min(glyph_y_min, y_min)
         glyph_y_max = y_max if glyph_y_max is None else max(glyph_y_max, y_max)
     if glyph_y_min is None or glyph_y_max is None:
-        problems.append("%s has no drawable glyph bounds" % fname)
+        problems.append("%s 未找到可绘制字形的边界" % fname)
         glyph_y_min, glyph_y_max = 0, 0
     if os2.usWinAscent < glyph_y_max or os2.usWinDescent < -glyph_y_min:
-        problems.append("%s Win metrics do not cover the glyph bounding box" % fname)
+        problems.append("%s Win 度量未覆盖字形的纵向范围" % fname)
     if "MVAR" in font:
         tags = {record.ValueTag for record in font["MVAR"].table.ValueRecord}
         bad_tags = tags & VERTICAL_MVAR_TAGS
         if bad_tags:
-            problems.append("%s MVAR retains vertical metrics %s" % (fname, sorted(bad_tags)))
+            problems.append("%s MVAR 仍含纵向度量 %s" % (fname, sorted(bad_tags)))
     cmap = font.getBestCmap()
     for codepoint in (0x00A0, 0x202F):
         if codepoint not in cmap:
-            problems.append("%s cmap lacks U+%04X" % (fname, codepoint))
+            problems.append("%s cmap 缺少 U+%04X" % (fname, codepoint))
     if fname == "ScvbMono.woff2" and {0x00A0, 0x202F}.issubset(cmap) and cmap[0x00A0] != cmap[0x202F]:
-        problems.append("ScvbMono.woff2 U+202F is not the U+00A0 alias")
+        problems.append("ScvbMono.woff2 U+202F 与 U+00A0 未映射到同一字形")
     if fname == "ScvbSans.woff2":
         if "fvar" not in font:
-            problems.append("ScvbSans.woff2 lacks fvar")
+            problems.append("ScvbSans.woff2 缺少 fvar 表")
         else:
             axes = {axis.axisTag: axis for axis in font["fvar"].axes}
             axis = axes.get("wght")
             if axis is None or (axis.minValue, axis.defaultValue, axis.maxValue) != (400, 400, 700):
-                problems.append("ScvbSans.woff2 fvar wght is not 400/400/700")
+                problems.append("ScvbSans.woff2 fvar 中 wght 轴的最小值/默认值/最大值应为 400/400/700")
     return problems
 
 # ---- 四款上游家族本身就没有的字形 ------------------------------------------------
@@ -146,7 +146,7 @@ KNOWN_ABSENT_UPSTREAM = {
 
 def format_problem(stream, fname):
     if stream.read(4) != b"wOF2":
-        return "%s lacks wOF2 signature" % fname
+        return "%s 文件头缺少 wOF2 标记" % fname
     return None
 
 
@@ -172,27 +172,27 @@ def run_self_test():
         font.flavor = None
         font.save(raw)
         raw.seek(0)
-        if format_problem(raw, sans) != "ScvbSans.woff2 lacks wOF2 signature":
-            failures.append("raw TrueType was not rejected")
+        if format_problem(raw, sans) != "ScvbSans.woff2 文件头缺少 wOF2 标记":
+            failures.append("误将原始 TrueType 字体判为 WOFF2")
 
     def must_reject(label, fname, mutate, expected):
         font = TTFont(os.path.join(fonts_dir, fname))
         mutate(font)
         if fname + " " + expected not in font_invariant_problems(font, fname):
-            failures.append(label + " did not report " + expected)
+            failures.append(label + " 未报出预期错误: " + expected)
 
     for table, fields, expected in (
-        ("hhea", ("ascent", "descent", "lineGap"), "hhea is not 1025/-275/0"),
-        ("OS/2", ("sTypoAscender", "sTypoDescender", "sTypoLineGap"), "OS/2 typo metrics are not 1025/-275/0"),
-        ("OS/2", ("usWinAscent", "usWinDescent"), "Win metrics do not cover the glyph bounding box"),
+        ("hhea", ("ascent", "descent", "lineGap"), "hhea 度量应为 1025/-275/0"),
+        ("OS/2", ("sTypoAscender", "sTypoDescender", "sTypoLineGap"), "OS/2 排版度量应为 1025/-275/0"),
+        ("OS/2", ("usWinAscent", "usWinDescent"), "Win 度量未覆盖字形的纵向范围"),
     ):
         for field in fields:
             must_reject(table + "." + field, sans, lambda font: setattr(font[table], field, 1), expected)
     must_reject("USE_TYPO_METRICS", sans,
                 lambda font: setattr(font["OS/2"], "fsSelection", font["OS/2"].fsSelection & ~(1 << 7)),
-                "does not set USE_TYPO_METRICS")
-    must_reject("wght axis", sans, lambda font: setattr(font["fvar"].axes[0], "maxValue", 701),
-                "fvar wght is not 400/400/700")
+                "未设置 USE_TYPO_METRICS")
+    must_reject("wght 轴", sans, lambda font: setattr(font["fvar"].axes[0], "maxValue", 701),
+                "fvar 中 wght 轴的最小值/默认值/最大值应为 400/400/700")
 
     def remove_codepoint(codepoint):
         def mutate(font):
@@ -201,19 +201,19 @@ def run_self_test():
                     table.cmap.pop(codepoint, None)
         return mutate
 
-    must_reject("NBSP cmap", sans, remove_codepoint(0x00A0), "cmap lacks U+00A0")
-    must_reject("NNBSP cmap", "ScvbMono.woff2", remove_codepoint(0x202F), "cmap lacks U+202F")
-    must_reject("NNBSP alias", "ScvbMono.woff2",
+    must_reject("NBSP 的 cmap 映射", sans, remove_codepoint(0x00A0), "cmap 缺少 U+00A0")
+    must_reject("NNBSP 的 cmap 映射", "ScvbMono.woff2", remove_codepoint(0x202F), "cmap 缺少 U+202F")
+    must_reject("NNBSP 别名", "ScvbMono.woff2",
                 lambda font: font.getBestCmap().__setitem__(0x202F, "space"),
-                "U+202F is not the U+00A0 alias")
+                "U+202F 与 U+00A0 未映射到同一字形")
 
     mvar_font = TTFont(os.path.join(fonts_dir, "ScvbSans.woff2"))
     if "MVAR" not in mvar_font or not mvar_font["MVAR"].table.ValueRecord:
-        failures.append("MVAR fixture cannot be made")
+        failures.append("无法构造 MVAR 自测样例")
     else:
         mvar_font["MVAR"].table.ValueRecord[0].ValueTag = "hasc"
-        if "ScvbSans.woff2 MVAR retains vertical metrics ['hasc']" not in font_invariant_problems(mvar_font, sans):
-            failures.append("MVAR vertical metric did not fail")
+        if "ScvbSans.woff2 MVAR 仍含纵向度量 ['hasc']" not in font_invariant_problems(mvar_font, sans):
+            failures.append("未拦住 MVAR 残留纵向度量的样例")
 
     # 用独立的最小字符集模拟缺字,避免分发物的真实缺字改变样例的预期报错。
     latin = {"A"}.union(*(rule["absent"] for rule in PER_FAMILY.values()))
@@ -223,16 +223,16 @@ def run_self_test():
     }
     broken = {name: set(chars) for name, chars in have.items()}
     broken["ScvbSans.woff2"].discard(ord("A"))
-    if "ScvbSans.woff2 subset lacks A(U+0041)" not in check_family_coverage(latin, broken):
-        failures.append("per-family missing glyph did not fail")
+    if "ScvbSans.woff2 子集缺字: A(U+0041)" not in check_family_coverage(latin, broken):
+        failures.append("未拦住单款字体缺字的样例")
     stale = {name: set(chars) for name, chars in have.items()}
     stale["ScvbSans.woff2"].add(ord("⇕"))
-    if "ScvbSans.woff2 absent table is stale (now covered): ⇕(U+21D5)" not in check_family_coverage(latin, stale):
-        failures.append("per-family stale absent entry did not fail")
+    if "ScvbSans.woff2 缺字白名单已过期(已有字形): ⇕(U+21D5)" not in check_family_coverage(latin, stale):
+        failures.append("单款字体已有该字形,未报缺字白名单过期")
     unused = check_family_coverage(set(latin) - {"⇕"}, have)
     for fname in PER_FAMILY:
-        if fname + " absent table is stale (not required): ⇕(U+21D5)" not in unused:
-            failures.append(fname + " unused absent entry did not fail")
+        if fname + " 缺字白名单已过期(已不再需要): ⇕(U+21D5)" not in unused:
+            failures.append(fname + " 已无需覆盖该字符,未报缺字白名单过期")
     return failures
 
 
