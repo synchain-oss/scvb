@@ -1136,6 +1136,7 @@ function makeCanvasStub(cssW = 600, cssH = 200) {
         setTransform: [],
         clip: 0,
         clearRect: 0,
+        tickFonts: [],
         stroke: 0,
         strokeStyle: [], // 每次赋值都记一笔(取色断言看它)
     };
@@ -1144,12 +1145,14 @@ function makeCanvasStub(cssW = 600, cssH = 200) {
             setTransform: (k) => calls.setTransform.push(k),
             clip: () => calls.clip++,
             clearRect: () => calls.clearRect++,
+            fillText: () => calls.tickFonts.push(ctx.font),
             stroke: () => calls.stroke++,
         },
         {
             get: (t, p) =>
                 p in t ? t[p] : typeof p === "string" ? () => {} : undefined,
             set: (t, p, v) => {
+                if (p === "font") t.font = v;
                 if (p === "strokeStyle") calls.strokeStyle.push(v);
                 return true;
             },
@@ -1200,6 +1203,8 @@ function makeCanvasStub(cssW = 600, cssH = 200) {
 
 {
     const { canvas, calls } = makeCanvasStub();
+    const fonts = new EventTarget();
+    canvas.ownerDocument = { fonts };
     let visible = true;
     let uiScale = 1;
     const chart = TC.createTrajectoryChart({
@@ -1219,6 +1224,17 @@ function makeCanvasStub(cssW = 600, cssH = 200) {
     // 首帧:invalidate 标脏 → 推一帧 → 后备存储按 k = uiScale × dpr(node 无 dpr ⇒ 1)建起来
     chart.invalidate();
     eq(frame(), 600, "首帧后备存储 = 600 CSS px × k(1.0 档)");
+    check(
+        calls.tickFonts.length > 0 &&
+            calls.tickFonts.every((font) => /^500\s/.test(font)),
+        "画布刻度实际使用 500 字重",
+    );
+    const firstPaint = calls.clearRect;
+    fonts.dispatchEvent(new Event("loadingdone"));
+    frame();
+    eq(calls.clearRect, firstPaint + 1, "loadingdone 后补画静态刻度");
+    frame();
+    eq(calls.clearRect, firstPaint + 1, "字体加载完成只补画一次");
     check(
         calls.clip > 0,
         "折线画在 clip 里(纵向缩放那一节的源码不变式,这里实跑到)",

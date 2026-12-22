@@ -8,9 +8,23 @@
 
 ## [Unreleased]
 
+### ⚠️ 契约变更
+
+- **IPC 契约和桥面契约补了「实时瞬时失准」的说明,不改布局和 abi**:实时下失准不再等于这一轨掉线,只有缺口之后持续读不到的轨才清 `connected_mask` 位、移出混音(自 Output 看到缺口之后一块都没读到起满 200 ms、而且读方这时还在计缺口;移出之后到失准窗走完、连续 1 秒没看到新缺口才放回,不等横幅撤下)。`docs/IPC_CONTRACT.md` §4 加「[实时瞬时失准] 注」,`docs/SCVB_CONTRACT.md` §2.3「失准成因与恢复」一行加 [#459] 补充;`misalignCount`、ctrl 段 `gap_count`、「路由失准」横幅的口径都不变,离线不变(变更文档 `docs/contract-changes/20261220-realtime-transient-misalign.md`)(#463)
+
 ### 变更
 
+- **macOS:插件窗口的缩放改走 WebKit 原生页面缩放,档位全部开放;SCVB Output 新开时默认 80%**:以前系统 WebKit 是旧坐标语义时,缩放被锁在 100%,笔记本屏幕上 Output 的窗口偏大也改不小。原先以为只有 Safari 低于 26.4 才这样,CI 上 Safari 27.2 的 WKWebView 量到的也是旧语义。现在三个插件的缩放都交给 WKWebView 的 `pageZoom`,页面里的 CSS zoom 恒为 1,点击不会因为缩放落偏;某个宿主里原生缩放没生效时,界面自动退回以前的做法(旧语义下锁 100%)。全局默认档位和工程里存的档位仍然优先;Windows 上行为不变。CI 上的真 WebKit 探针逐档核过视口、元素位置和真实鼠标点击,**还没在 LUNA 真机上确认**,见 KI-16。(#450)
+- **新增第二路 pr-agent 评审 `pr-agent-claude`,与 DeepSeek 那一路交叉验证**:维护者决定在 `pr-agent`(DeepSeek V4.1 Flash)之外再加一路 Claude Haiku 5.5(`reasoning_effort: xhigh`),走组织级 secret `CLAUDE_API_KEY_FOR_PR_REVIEW`,按量计费。它调用同一个中央 `pr-agent.yml`(`v1.3.4`,按 commit SHA 引用),**所有 base 都跑**,子 PR 也有;只发评论,不改 PR 正文、不打标签,每次推送发新评论。检查名 `pr-agent-claude / pr-agent`,**不是必需检查**。现有 `pr-agent`(只在 PR → `dev` 时运行)与 `feature/v1` 的必需检查 `pr-agent / pr-agent` 不变;此后升级中央版本由三个调用方一起改 SHA 变成四个。(#452)
+- **mac CI 在 PR 上默认跑快档,要全档就给 PR 打 `ci:mac-full` 标签**:PR 上的 `macos-build` 不再执行 host 四片和 `scvb_host_sched_tests`(约 32 分钟,占 mac ctest 的 96%),只核它们恰好登记一次和用例数下限,并把登记的命令行加 `--list-tests` 空跑一遍;pageZoom 探针、构建、零警告、其余七条 ctest、auval、pluginval、原生缩放接线门、残段门、打包冒烟、上传和 `macos-oop` 照旧。PR 上的 mac 一路(`macos-build` 加 `macos-oop`)从约 46–51 分钟降到估计约 14–19 分钟,和 Windows 持平。push 到 `dev`、`workflow_dispatch` 和 tag 的 `build-mac` 仍是全档。打上 `ci:mac-full` 即起一次 mac 全档(不看是否碰了 native 路径,不起 Windows),之后每次推送都是全档。打上和摘掉这个标签的 run 单独占一个并发组,与 PR 的其他 run 并行,互不取消。`build-macos.yml` 新增输入 `host-tests`(默认 `true`),`release.yml` 不用改。Windows 不变,它照旧在每个跑 `build-and-validate` 的 PR 上执行 host 套件。(#453)
+- **界面字体换成 Source Sans 3 与 DM Mono(英文、法文界面;中文不变)**:英文和法文界面里的词语和句子(正文、标签、小标、状态词、按钮、说明、标题)改用 Source Sans 3,数字和紧跟的单位(读数、刻度、采样率、版本号)改用 DM Mono;词和数字写在同一句里时,只有数字和单位是等宽字体。英文、法文的小标不再全大写,改为字重 600、字距略收,原本词条里就写成大写的小标一并改成正常大小写;缩写(如 D/R、dBTP)保持原样。中文界面不变:汉字仍是 Noto Sans SC,小标、行高与布局和以前一致,只有其中拉丁字母和数字的字形随新字体改变。字体文件与字体名仍是 SCVB Sans / SCVB Mono,来源、版本与许可见 `THIRD-PARTY-NOTICES.md`。(#458)
 - **Claude 评审改用 Opus 5.6**:`claude-review` 由调用方显式传 `model: claude-opus-5-6`,不再用中央默认值,workflow 名改为 `Claude PR Review (Opus 5.6)`;`review-dispatch`(`/review`)用同一个模型,`claude-code-action` 从 main 上的提交(Claude Code 2.1.280)改钉 tag `v1.0.253`(Claude Code 2.1.303,与中央 workflow 相同),模型工具拒绝清单补上 `Read(//github/**)`,与中央一致。触发面与检查名不变。
+### 修复
+
+- **循环回跳、播放中定位之后偶尔读不到一块,不再让这条人声轨整整约 1 秒没声**:REAPER 7 开着 anticipative FX 实时循环播放时,测试者 135 圈里有 13 圈出现。现在只少读不到的那一块(512 / 48 kHz 约 10 毫秒),读回来那一块约 5 毫秒淡入;「路由失准」横幅照旧亮约 1 秒后自行撤下。缺口之后持续读不到的轨(人声轨没送进这条总线、宿主先算总线一类)照旧移出混音,只是晚约 0.2 秒。离线导出不变。读不到的根因(推测是循环回跳那一刻写方和读方真并发,还没在真宿主上确认)还没修,见 KI-11 第 8 条。「只少一块、约 5 毫秒淡入」来自测试台架,修复之后还没在 REAPER 上复测。(#463)
+- **mac 版插件不再受环境变量 `SCVB_IPC_LOCK_DIR` 影响**:这个变量原本只是测试用来隔离共享内存锁目录的开关,但发布版里同样会读它,宿主和进程外的 AU 托管服务只有一边设了它,就可能互相把对方的活段清掉。现在插件的锁目录不再受这个变量影响,一律用默认位置;测试仍能隔离锁目录。段名、布局和 abi 不变。(#448)
+- **macOS 安装说明补上 LUNA 找 VST3 的位置**:LUNA 只在系统目录 `/Library/Audio/Plug-Ins/VST3` 里找 VST3,按默认步骤装到 `~/Library/Audio/Plug-Ins/VST3` 的 `.vst3` 它扫不出来;AU 装在 `~/Library` 能用(用户 2026-11-07 在 LUNA 上用 Synchain 的另一个插件实测)。
+  macOS zip 的 `INSTALL.txt`、两份 README、用户手册 FAQ、DAW_COMPATIBILITY 的 LUNA 节与 LUNA 验收包都改成:在 LUNA 里用 AU,一定要用 VST3 就给这台 Mac 的所有用户安装到系统目录,并删掉 `~/Library` 下的旧副本。安装命令本身不变(#447)
 
 ## [0.11.0-beta.1] - 2026-11-05
 
@@ -64,6 +78,7 @@
   触发面以本条为准:`claude-review` 覆盖所有非晋升 PR 的 base;#412 条目里「`deepseek-review` 仍覆盖所有 base 分支」的说法已过时(它现在只能手动触发)。(#415)
 - **中央 review workflow 升级到 v1.3.2**:三个调用方改钉中央 `v1.3.2`(commit SHA)。调用方无输入与行为变化;中央侧变化:`claude-review` / `deepseek-review` 的模型工具拒绝清单新增 `Read(//github/**)`,`claude-review` 与 `pr-agent` 在 step summary 里记录实际运行的中央 commit。(#417)
 - **中央 review workflow 升级到 v1.3.3**:三个调用方改钉中央 `v1.3.3`(commit SHA)。调用方无输入与行为变化;中央侧变化:`pr-agent` 的输入预算 `max_model_tokens` 随 provider 取默认值(`anthropic` 为 500000,原 800000;`opencode-go` / `deepseek-api` 仍为 800000),因为 pr-agent 用 OpenAI 分词器计数、会低估 Claude token,大 PR 上 800000 预算的 prompt 实测 1001327 个 Haiku token、超出 1M 窗口而无审查产出;step summary 同时列出输入预算。本仓 `pr-agent` 调用方用 `opencode-go`,行为不变。(#419)
+- **中央 review workflow 升级到 v1.3.4**:三个调用方改钉中央 `v1.3.4`(commit SHA)。本仓三个调用方的输入都不变;中央侧变化只在 `pr-agent`:镜像从 0.48.0 升到 0.51.0,一次运行只发一条 review 评论(`/improve` 并入 `/review`,不再单独发代码建议),并新增输入 `reasoning_effort` 可取 `xhigh`(本仓 `pr-agent` 调用方用 `opencode-go`,不传这个输入)。`claude-review` / `deepseek-review` 在 v1.3.4 里没有改动,随另一个一起改钉。(#451)
 
 ### 修复
 

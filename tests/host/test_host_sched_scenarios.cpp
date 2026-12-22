@@ -1958,8 +1958,9 @@ std::string wrongByLane(const Run& r)
 // 另有 (c) 不经定位、播放中途才开始 outputFirst:读方此前已 primed,第二块起就计失准 —— 这是 A-6 之前
 // 也「会报」的那一半,但失准把它踢出注入集、1 s 后「无新缺口」就撤下横幅,随即又亮(断续)。
 // [A-6] 修复后:(a)(b) 持续读不到超过 200 ms 宽限即计失准;三格的告警都要求本轨读到过数据才撤下,
-// 条件持续期间不再断续(c 格从「只表征」改成普通判据用例)。告警期间本轨被失准踢出注入集、约 1 s 一次放回
-// 又踢出(online 只经由 misaligned 受影响),所以三格撤掉条件之后的恢复都要等最多一个 1 s 失准窗。
+// 条件持续期间不再断续(c 格从「只表征」改成普通判据用例)。告警期间本轨被判持续读不到、踢出注入集(#459 起
+// 告警之后再确认 kMisalignExcludeConfirmMs 才踢:这段时间里一块都没读到、读方还在计缺口),约 1 s 一次放回又踢出,
+// 所以三格撤掉条件之后的恢复都要等最多一个 1 s 失准窗。
 struct Ls14Cell
 {
     std::string label;
@@ -3804,8 +3805,9 @@ TEST_CASE("SCHED LS-14 (H3): a reader that stays ahead of the writers from a gen
         {
             // 真实状态:条件持续期间该轨在 Output 上读不到(Absent);撤掉之后恢复在场。
             const Tally during = tally(c.run, lane, on + sec(0.1), off);
-            // 条件期间该轨被失准踢出注入集(中途才开始的那一格一直如此;[A-6] 起从一代开始的两格也一样),撤掉条件时
-            // 可能正处在 1 s 的失准恢复窗里,从 off + 1.5 s 起看恢复。
+            // 条件期间该轨被判持续读不到、踢出注入集(中途才开始的那一格一直如此;[A-6] 起从一代开始的两格也一样;
+            // #459 起告警之后再确认 kMisalignExcludeConfirmMs 才踢),撤掉条件时可能正处在 1 s 的失准恢复窗里,从
+            // off + 1.5 s 起看恢复。
             const Tally after = tally(c.run, lane, off + sec(1.5), kBig);
             REQUIRE(during.total >= 100);
             REQUIRE(after.total >= 20);
@@ -4009,8 +4011,9 @@ TEST_CASE("SCHED LS-15: stopping and restarting the transport with leading write
 // 旧内容读出来,所以只钉 Wrong == 0(起播判定或者读方的门应该挡下,退回 [M] 接手):
 //  · input-quirk:Input 头两块报 P-179、P+1868(块长 1024),环里 [P+845, P+1868) 这一代没写过;
 //  · output-quirk:Output 第一块比 Input 早 179 帧,压在淡入上也算错;
-//  · no-region:起播点开始的 4096 帧宿主不调用 lane 0 的 Input,这个位置停着时也不调用。这条轨要约 1.1 s 才回来
-//    (写头冻在别处,报失准之后恢复期 1 s),和没有起播判定时一样,所以这一格多跑 2 s;
+//  · no-region:起播点开始的 4096 帧宿主不调用 lane 0 的 Input,这个位置停着时也不调用,写头冻在别处,这段时间读方照计
+//    缺口。#459 之前这条轨要约 1.1 s 才回来(报失准之后恢复期 1 s),这一格为此多跑 2 s;#459 起实时下一笔缺口不再把轨
+//    踢出去 1 s,按代码推 Input 恢复之后很快就回来,多跑的 2 s 留作余量;
 //  · skip-after-stop:停着时照常调用预取的 lane 2,走带一起却跳过起播点开始的 2048 帧。判定看不出来,靠 Input 的
 //    epoch 一次加 2 挡。
 constexpr std::int64_t kLs17Quirk1 = -179;

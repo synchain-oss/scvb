@@ -52,6 +52,9 @@
 // 模块顶层零副作用、零 document 触碰。
 // =============================================================================
 
+// 词句里的数值包 .sc-v(#455:拉丁界面走等宽数字,中文界面不改样式);只建 DOM 节点
+import { fillValues } from "../shared/i18n.js";
+
 // =============================================================================
 // 一、纯函数与常量(无 DOM;node 侧断言面)
 // =============================================================================
@@ -406,15 +409,6 @@ export function createTabSuggestions(opts) {
               : key;
     }
 
-    /** `{n}` 式占位替换(与页面其余处同款,不引模板引擎)。 */
-    function fill(str, args) {
-        let s = String(str);
-        for (const k of Object.keys(args || {})) {
-            s = s.split("{" + k + "}").join(String(args[k]));
-        }
-        return s;
-    }
-
     async function call(name, ...args) {
         if (!bridge || typeof bridge[name] !== "function") return null;
         try {
@@ -550,15 +544,13 @@ export function createTabSuggestions(opts) {
     }
 
     /**
-     * 只在真变了时写 `textContent`。
-     * **不是微优化**:`.suggest-status` 与 `.suggest-stale` 都是 `role="status"
-     * aria-live="polite"`,而 textContent 的 setter 一律新建文本节点 —— 即使字串逐字
-     * 相同也是一次真实 DOM 变更,atomic live region 会照播。renderChrome() 每帧都跑
-     * (它读 local.busy / local.status / exportAvailable(),这三样不在脏检查签名里),
-     * 于是播放期读屏软件会被同一句话每秒轰 30 次。`renderRows` 里的单元格已经这么写了。
+     * 整句写入,valueKeys 里的占位符值包 .sc-v(#455)。fillValues 先比对子节点,
+     * 文字与结构相同就不动 DOM。renderChrome() 每帧都跑,而 .suggest-status 与
+     * .suggest-stale 都是 role="status" aria-live="polite"。即使文字没变,
+     * 重建文本节点也会让读屏软件每帧重播同一句话。
      */
-    function setText(node, next) {
-        if (node && node.textContent !== next) node.textContent = next;
+    function setValues(node, raw, args, valueKeys) {
+        if (node) fillValues(node, raw, args || {}, valueKeys);
     }
 
     /** 同上,属性侧。renderChrome 每帧都跑,属性写入同样是每帧的真实 DOM 变更。 */
@@ -573,13 +565,12 @@ export function createTabSuggestions(opts) {
         const { versionName } = activeVersionOf(getStore());
 
         if (el.scope) {
-            setText(
+            // {v} 是用户起的版本名,照普通文字填;轨数、行数包 .sc-v
+            setValues(
                 el.scope,
-                fill(t("suggest.scope", "{v} · {t} 轨 · {n} 行"), {
-                    v: versionName,
-                    t: local.trackCount,
-                    n: total,
-                }),
+                t("suggest.scope", "{v} · {t} 轨 · {n} 行"),
+                { v: versionName, t: local.trackCount, n: total },
+                ["t", "n"],
             );
         }
         if (el.empty) el.empty.hidden = total > 0;
@@ -596,15 +587,14 @@ export function createTabSuggestions(opts) {
         if (el.stale) {
             el.stale.hidden = local.staleTracks === 0;
             if (local.staleTracks > 0) {
-                setText(
+                setValues(
                     el.stale,
-                    fill(
-                        t(
-                            "suggest.staleNote",
-                            "其中 {n} 条轨的采集数据已过期——建议先重新采集再照表设值。",
-                        ),
-                        { n: local.staleTracks },
+                    t(
+                        "suggest.staleNote",
+                        "其中 {n} 条轨的采集数据已过期——建议先重新采集再照表设值。",
                     ),
+                    { n: local.staleTracks },
+                    ["n"],
                 );
             }
         }
@@ -622,7 +612,14 @@ export function createTabSuggestions(opts) {
             // [SL-256] 原先这里还有一条「桥上没挂 exportSuggestions」的常驻说明,已撤:
             // 见上面 title 那处的理由 —— 该函数现已注册,且由 parity 门禁钉住。
             const s = local.status;
-            setText(el.status, s ? fill(t(s.key, s.key), s.args || {}) : "");
+            // 计数包 .sc-v(status.values 列出哪些占位符算值);{path} / {reason} 是外部
+            // 文本,只进文本节点
+            setValues(
+                el.status,
+                s ? t(s.key, s.key) : "",
+                s ? s.args : {},
+                (s && s.values) || [],
+            );
             el.status.hidden = !s;
             setAttr(el.status, "data-tone", (s && s.tone) || "info");
         }
@@ -701,6 +698,7 @@ export function createTabSuggestions(opts) {
                     n: num(res.rows, local.rows.length),
                     path: res.path || "",
                 },
+                values: ["n"],
             };
             // 预览专用:把同一份行集另存一份到浏览器下载,好让人真打开文件看 BOM/CRLF/转义。
             // 真 JUCE 宿主里 native 已经落盘了,这一步不跑(也跑不动 —— WebView 拦下载)。

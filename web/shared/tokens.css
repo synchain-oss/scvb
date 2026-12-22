@@ -17,10 +17,13 @@
    设计稿 11-13 行的 preconnect/字体 <link> 三行不随稿移植。
    ========================================================================== */
 
-/* ---- 本地字体:text= 子集 WOFF2,随插件离线打包(生成脚本见 scripts/fetch_fonts.py 与
-       web/fonts/README.md)。font-weight 声明区间照 Bridge styles.css 14-17 行:子集每族只
-       内嵌单一字重(Noto Sans SC 为可变 400..700),声明区间是为了让区间内的字重请求落到
-       内嵌字形而不是回退整族;配 font-synthesis:none,缺字重宁可走字体栈也不合成伪粗。 ---- */
+/* ---- 本地字体子集 WOFF2,随插件离线打包(生成脚本见 scripts/fetch_fonts.py 与
+       web/fonts/README.md)。font-weight 声明区间照 Bridge styles.css 14-17 行:Space Grotesk
+       只内嵌 600、SCVB Mono(DM Mono Medium)只内嵌 500,SCVB Sans(Source Sans 3)与
+       Noto Sans SC 是可变字重;声明区间是为了让区间内的字重请求落到内嵌字形而不是回退整族
+       (例如 SCVB Mono 上 400 的请求画出来就是那份 500);配 font-synthesis:none,缺字重宁可
+       走字体栈也不合成伪粗。SCVB Sans / SCVB Mono 的纵向度量已在字体文件里归一成
+       1025 / −275 / 0(每 1000 单位),这里的 *-override 是同值的双保险。 ---- */
 @font-face {
     font-family: "Space Grotesk";
     src: url("../fonts/SpaceGrotesk.woff2") format("woff2");
@@ -30,13 +33,19 @@
 @font-face {
     font-family: "SCVB Sans";
     src: url("../fonts/ScvbSans.woff2") format("woff2");
-    font-weight: 300 600;
+    font-weight: 400 700;
+    ascent-override: 102.5%;
+    descent-override: 27.5%;
+    line-gap-override: 0%;
     font-display: swap;
 }
 @font-face {
     font-family: "SCVB Mono";
     src: url("../fonts/ScvbMono.woff2") format("woff2");
     font-weight: 400 500;
+    ascent-override: 102.5%;
+    descent-override: 27.5%;
+    line-gap-override: 0%;
     font-display: swap;
 }
 @font-face {
@@ -52,6 +61,10 @@
      栈定义照抄 Bridge styles.css 22-24 行:拉丁字体无 CJK 字形,浏览器逐字回退,
      故 'Noto Sans SC' 必须排在拉丁字体之后、系统字体之前,保证离线确定性渲染。
      ========================================================================= */
+    /* 三条栈的值不随语言变。#454 / #455 起拉丁界面(en/fr)的分工另有一层覆盖,一律写在
+     `html:not(:lang(zh))` 选择器下(base.css 与各页 <style>):词语、标签、小标、状态词、
+     按钮、标题走 --ff-sans,数值与紧跟的单位走 --ff-mono,--ff-grotesk 只剩品牌名。
+     中文界面仍按下面三行注释的原分工,不受那层覆盖影响。 */
     --ff-grotesk:
         "Space Grotesk", "Noto Sans SC", system-ui, "Segoe UI", sans-serif; /* 标题/大数字,600 */
     --ff-sans:
@@ -71,6 +84,11 @@
     --mono-ls-pill: 0.1em; /* 状态胶囊 */
     --mono-ls-ui: 0.04em; /* 下拉/紧排 mono 控件 */
     --mono-ls-tag: 0.06em; /* 7.5px 只读角标 */
+    /* 拉丁界面(en/fr)短标签字距(#454):小标、状态胶囊、徽标、表头这类保留大写或成组出现的
+     短标签换成 sans 后用这一档;整句标签直接 letter-spacing: normal。只被
+     `html:not(:lang(zh))` 下的规则引用,中文界面不读它。上面几档 mono 字距的值不动 ——
+     它们同时喂给数值读数与中文界面。 */
+    --latin-label-ls: 0.025em;
 
     /* =========================================================================
      2. 页面渐变与外壳(05 §4 --page-gradient 行;外壳描边/阴影取设计稿 glassBox 1545-1553)

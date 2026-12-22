@@ -26,8 +26,8 @@ Unicode 数据派生表见生成表自己的文件头,表中「当前」值是�
 | SheenBidi(随 JUCE `juce_graphics` 静态编入) | 随 JUCE(JUCE 8.0.8 内置副本,上游未随附版本号) | Apache-2.0 | Windows · macOS | https://github.com/Tehreer/SheenBidi |
 | Unicode 数据派生表(HarfBuzz、SheenBidi 与 JUCE 自己由 Unicode 数据生成的查找表,随 JUCE `juce_graphics` 静态编入;文件清单见下「说明」) | 随 JUCE(HarfBuzz 那 7 个表的文件头所记为 Unicode 16.0.0,emoji 表为 Emoji 16.0;SheenBidi 与 JUCE 那 5 个表未随附版本号) | Unicode-3.0 | Windows · macOS | https://www.unicode.org/ucd/ |
 | Space Grotesk(子集 `web/fonts/SpaceGrotesk.woff2`) | 2.000(`text=` 子集) | OFL-1.1 | Windows · macOS | https://github.com/floriankarsten/space-grotesk |
-| IBM Plex Sans(子集并按 OFL-1.1 §3 改名,分发为 `web/fonts/ScvbSans.woff2` / `'SCVB Sans'`) | 3.201(`text=` 子集) | OFL-1.1 | Windows · macOS | https://github.com/IBM/plex |
-| IBM Plex Mono(子集并按 OFL-1.1 §3 改名,分发为 `web/fonts/ScvbMono.woff2` / `'SCVB Mono'`) | 2.3(`text=` 子集) | OFL-1.1 | Windows · macOS | https://github.com/IBM/plex |
+| Source Sans 3(VF Upright 本地子集,wght 轴收窄到 400–700,并按 OFL-1.1 §3 改名,分发为 `web/fonts/ScvbSans.woff2` / `SCVB Sans`) | 3.052R(adobe-fonts/source-sans release tag `3.052R`,commit `ed1808970eb3c7301c9a523bee26473ba0bb62fa`;发布包 `VF-source-sans-3.052R.zip` SHA-256 `d8e2ac355e06e6a0f0e0a0b1ac0c2451afa707584d7bb9d6b11ef9e4b749904c`,取其中 `VF/SourceSans3VF-Upright.ttf`,SHA-256 `1147db9a3f0edd4956068de77930148acce2742dd76d57f7239b2b1c687ac63f`) | OFL-1.1 | Windows · macOS | https://github.com/adobe-fonts/source-sans/releases/tag/3.052R |
+| DM Mono Medium(本地子集并改名,分发为 `web/fonts/ScvbMono.woff2` / `SCVB Mono`) | 1.000(google/fonts commit `bd8f81ddb5c74d5c8897b36ad88b440266245103` 的 `ofl/dmmono/DMMono-Medium.ttf`,SHA-256 `fd327daf461db87b44a87def475d251bf03b997f7c07d9680592d75dbbfaad0b`;上游项目 googlefonts/dm-mono) | OFL-1.1 | Windows · macOS | https://github.com/google/fonts/tree/bd8f81ddb5c74d5c8897b36ad88b440266245103/ofl/dmmono |
 | Noto Sans SC(子集 `web/fonts/NotoSansSC.woff2`) | 2.004-H2(上游全量可变字体本地子集) | OFL-1.1 | Windows · macOS | https://github.com/google/fonts/tree/main/ofl/notosanssc |
 
 ## 仅构建 / 测试 / CI 使用(不链接进 `.vst3` / `.component`,不随产物分发)
@@ -64,8 +64,8 @@ Unicode 数据派生表见生成表自己的文件头,表中「当前」值是�
 | 分发文件 | 上游家族 | 版权行(nameID 0 原文) |
 | --- | --- | --- |
 | `web/fonts/SpaceGrotesk.woff2` | Space Grotesk | `Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)` |
-| `web/fonts/ScvbSans.woff2` | IBM Plex Sans | `Copyright 2019 IBM Corp. All rights reserved.` |
-| `web/fonts/ScvbMono.woff2` | IBM Plex Mono | `Copyright 2017 IBM Corp. All rights reserved.` |
+| `web/fonts/ScvbSans.woff2` | Source Sans 3 | `© 2023 Adobe (http://www.adobe.com/), with Reserved Font Name ‘Source’` |
+| `web/fonts/ScvbMono.woff2` | DM Mono Medium | `Copyright 2020 The DM Mono Project Authors (https://www.github.com/googlefonts/dm-mono)` |
 | `web/fonts/NotoSansSC.woff2` | Noto Sans SC | `(c) 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.` |
 
 ## 说明
@@ -128,23 +128,43 @@ Unicode 数据派生表见生成表自己的文件头,表中「当前」值是�
   特例块声明 AGPL-3.0-or-later;`.gitattributes` 另标 `linguist-vendored`。
 - **字体是被 `juce_add_binary_data` 编进 `.vst3` 分发的**,不是仓库里躺着的素材,所以 OFL-1.1 的
   随附义务在本仓成立:`LICENSES/OFL-1.1.txt` 存全文,上表存来源,「版权行」一节存各家族版权行,发布 zip 内同样携带。
-- **字体子集化 = 对字体的修改**(OFL-1.1 §3),四款子集都由 `scripts/fetch_fonts.py` 生成,但取源
-  分两路:拉丁三款走 Google Fonts CSS2 `text=` 接口(Google 侧子集化),`Noto Sans SC` 下载
-  google/fonts 上游全量可变字体后**本地 `fontTools` 子集化**(CJK 字符数已超出 `text=` 的 GET URL
-  上限,理由与实测数据见 `web/fonts/README.md`)。两路产物都带着 name 表的版权与许可条目
-  (本地子集化那路靠 `--name-IDs='*'` 显式保留),OFL-1.1 §2 的随附署名随产物分发。
+- **字体子集化 = 对字体的修改**(OFL-1.1 §3),四款子集都由 `scripts/fetch_fonts.py` 生成,取源分三路:
+  - Space Grotesk 走 Google Fonts CSS2 `text=` 接口(Google 侧子集化);
+  - **Source Sans 3 与 DM Mono 从钉死的上游字节本地子集化**:来源(release tag / commit)、URL 与 SHA-256 写在
+    上面的「随二进制分发」表里,脚本下载后逐字节校验,不符即硬失败;也可用 `--source-dir` 指向同一份本地副本
+    离线生成(同样校验);
+  - `Noto Sans SC` 下载上游全量可变字体后本地子集化(CJK 字符数已超出 `text=` 的 GET URL 上限,理由与实测数据见
+    `web/fonts/README.md`)。
+
+  所有子集保留上游 `name` 表里的署名记录:版权(nameID 0)、商标(nameID 7,上游有才有)、许可证声明与 URL
+  (nameID 13/14)原样不改(nameID 0 在上面「版权行」一节逐字登记,生成时也逐字断言);厂商、设计者与其 URL
+  (nameID 8/9/11/12)同样未动。OFL-1.1 §2 的随附署名随产物分发。
   Reserved Font Name(RFN)逐家族核验:
   - **Space Grotesk**:无 RFN,子集命名不受限。
-  - **IBM Plex Sans / IBM Plex Mono**:RFN 为 **"Plex"** 一词本身。子集 = Modified Version,
-    按 OFL-1.1 §3 不得使用 RFN,故 [SL-267] 已改名分发:`ScvbSans.woff2` / family `'SCVB Sans'` /
-    PostScript 名 `ScvbSans-Regular`,`ScvbMono.woff2` / `'SCVB Mono'` / `ScvbMono-Regular`。
-    改的是**文件名 + `@font-face` family + 字体 `name` 表**三者:只改前两项不够,§3 管的是
-    呈现给用户的字体名,而那存在 `name` 表里(nameID 1/3/4/6/16/17)——文件改了名而 `name` 表
-    仍写 "IBM Plex Sans" 的话,装进系统字体册或被 PDF 导出读到的依然是上游名。
-    cmap 与字形一字未动,视觉零变化;版权(nameID 0)与许可证(13/14)原样保留,故本表
-    仍以上游家族名登记来源 —— §3 限制的是分发名,不是溯源署名。与 Bridge 仓同源同结论。
-    回归由 `scripts/check-font-names.py` 守住(gates **3k** + `compliance.yml` 两步):
-    既解 woff2 的 `name` 表断言,也扫进包的 `.css`/`.js`/`.html` 里的字体栈字面量。
+  - **Source Sans 3**:RFN 为 **"Source"**。子集 = Modified Version,按 OFL-1.1 §3 不得使用 RFN,故已改名分发:
+    `ScvbSans.woff2` / family `'SCVB Sans'` / 全名 `SCVB Sans Regular` / PostScript 名 `ScvbSans-Regular`。
+    改的是**文件名 + `@font-face` family + 字体 `name` 表**三者:只改前两项不够,§3 管的是呈现给用户的字体名,
+    而那存在 `name` 表里(nameID 1/3/4/6/16/17,另有 nameID 25 与 `fvar` 命名实例的 PostScript 名
+    `ScvbSansVF-*`,也一并改写、不留 `Source` / `SourceSans3`)——文件改了名而 `name` 表仍写上游字体名的话,
+    装进系统字体册或被 PDF 导出读到的依然是上游名。署名记录里逐字出现的 "Source"(nameID 0 的 Reserved Font
+    Name 声明、nameID 7 的 "Source is a trademark of Adobe in the United States and/or other countries.")是
+    §2 要求保留的版权与商标署名,不参与断言。
+  - **DM Mono**:无 RFN。改名只为让 CSS 族名不随上游变:`ScvbMono.woff2` / family `'SCVB Mono'` / 全名
+    `SCVB Mono Medium` / PostScript 名 `ScvbMono-Medium`(样式名 `Medium`,字重 500 如实保留,不写成 Regular);
+    署名记录之外的 `name` 记录不残留 `DM Mono` / `DMMono`(nameID 0 版权行里的 "The DM Mono Project Authors"
+    是要求保留的署名)。
+  - **对上游所做的改动**(OFL-1.1 §3 要求写明):
+    - 两款:子集到界面实际用到的字符,另加 U+00A0 与 U+202F(法语数值排版要用);改名如上;纵向度量(`hhea`
+      与 `OS/2` 的 typo 值)统一写成 1025 / −275 / 0 并置 `USE_TYPO_METRICS`,`usWinAscent` / `usWinDescent`
+      取不小于该值且盖住子集字形包络,使行盒高度与此前内嵌的字体一致(`body` 没有设 `line-height`,
+      度量不齐会让中文界面每行多出约 1px);字形轮廓不动。
+    - Source Sans 3:`wght` 轴由上游的 200–900(默认实例 200)收窄到 **400–700,默认实例改为 400**;
+      命名实例只剩 400 / 500 / 600 / 700。
+    - DM Mono:只用 Medium(500)一个字重;**U+202F 映射到不换行空格(U+00A0)的字形**。
+    回归由 `scripts/check-font-names.py`(gates **3k** + `compliance.yml` 两步)与
+    `scripts/check-font-coverage.py`(gates **3h**)守住:前者既解 woff2 的 `name` 表断言,也扫进包的
+    `.css`/`.js`/`.html` 里的字体栈字面量;后者断言各家族覆盖、纵向度量、`wght` 轴范围与 U+202F 映射。
+    署名(nameID 0 / 7 / 13 / 14)原样保留,故本表仍以上游家族名登记来源 —— §3 限制的是分发名,不是溯源署名。
   - **Noto Sans SC**:RFN 为 **"Source"**。子集名 `NotoSansSC.woff2` / family `'Noto Sans SC'` 不含
     "Source",不触发 RFN 限制(注:"Noto" 是 Google 商标,不是 RFN)。它同样登记进上述断言表,
     守住不回归;其 nameID 0/7 里逐字出现的 "Source" 是 §2 要求保留的版权与商标署名,不参与断言。

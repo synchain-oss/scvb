@@ -119,6 +119,18 @@ log("=== ② 纯函数 ===");
         "版本号 mono 串",
     );
     eq(TS.versionString(null), "", "无快照 → 空串");
+    // #455:版本号与 abi 号是值(包 .sc-v,拉丁界面走等宽数字),「 · abi 」是词;
+    // 段列表拼起来就是 versionString(DOM 侧 renderVersion 用同一模板与同一组值键)
+    eq(
+        TS.versionSegments({ version: { plugin: "0.1.0", abi: 1 } }),
+        [
+            { v: true, s: "v0.1.0" },
+            { v: false, s: " · abi " },
+            { v: true, s: "1" },
+        ],
+        "版本值分段:v0.1.0 与 1 是值段,「 · abi 」是词段",
+    );
+    eq(TS.versionSegments(null), [], "无快照 → 空段列表");
     eq(
         TS.storageOf({ features: { embedded: true, bytes: 3145728 } }),
         { embedded: true, bytes: 3145728, external: false },
@@ -780,12 +792,80 @@ log("=== ⑤ 源码级:stale / 九条零手抄 / 块内展开 / J45 ===");
         "诊断区初始展开(diagOpen:true + data-open=1)",
     );
 
-    // 版本号用干净 sans(非等宽细体;用户 preview)
-    check(
-        html.includes(".settings-version__value") &&
-            html.includes("font-family: var(--ff-sans)"),
-        "版本号排印改干净 sans(--ff-sans,非 sc-mono)",
-    );
+    // 版本号排印(#455 起分两层):
+    //  · 容器 .settings-version__value 仍是干净 sans 500 tabular(用户 preview;中文界面就停在这一层,
+    //    与改前逐字相同)—— 断言收窄到这条规则自己的声明块,不再是「全页任意处出现过 --ff-sans」;
+    //  · 版本号与 abi 号由 renderVersion 包 .sc-v:拉丁界面 .sc-v = var(--ff-mono)(首族 SCVB Mono)、
+    //    500、零字距;中文界面没有任何 .sc-v 规则,span 继承容器,版式不变。
+    {
+        const rule = (text, sel) => {
+            const i = text.indexOf(sel + " {");
+            return i < 0 ? "" : text.slice(i, text.indexOf("}", i) + 1);
+        };
+        const ver = rule(html, ".settings-version__value");
+        check(
+            /font-family: var\(--ff-sans\);/.test(ver) &&
+                /font-weight: 500;/.test(ver) &&
+                /font-variant-numeric: tabular-nums lining-nums;/.test(ver),
+            "版本值容器 .settings-version__value = sans 500 tabular(中文界面停在这一层,同改前)",
+        );
+        const baseCss = src("web/shared/base.css");
+        const scv = rule(baseCss, "html:not(:lang(zh)) .sc-v");
+        check(
+            /font-family: var\(--ff-mono\);/.test(scv) &&
+                /font-weight: 500;/.test(scv) &&
+                /letter-spacing: 0;/.test(scv),
+            "拉丁界面 .sc-v = var(--ff-mono) / 500 / 零字距(base.css)",
+        );
+        check(
+            /--ff-mono:\s*"SCVB Mono",/.test(src("web/shared/tokens.css")),
+            "--ff-mono 首族是 SCVB Mono(拉丁界面版本值的计算字体)",
+        );
+        // .sc-v 只能挂在拉丁作用域下:全站样式里任何一条命中 .sc-v 的选择器都必须带
+        // html:not(:lang(zh)) 前缀,否则中文界面的版本值会跟着变
+        const styleOf = (page) =>
+            [...page.matchAll(/<style>([\s\S]*?)<\/style>/g)]
+                .map((m) => m[1])
+                .join("\n");
+        const sheets = [
+            baseCss,
+            src("web/shared/tokens.css"),
+            styleOf(html),
+            styleOf(src("web/input/index.html")),
+            styleOf(src("web/monitor/index.html")),
+        ]
+            .join("\n")
+            .replace(/\/\*[\s\S]*?\*\//g, "");
+        const sels = [...sheets.matchAll(/([^{}]*)\{/g)]
+            .map((m) => m[1].trim())
+            .filter((sel) => /\.sc-v(?![\w-])/.test(sel));
+        check(
+            sels.length >= 1 &&
+                sels.every((sel) =>
+                    sel
+                        .split(",")
+                        .filter((x) => /\.sc-v(?![\w-])/.test(x))
+                        .every((x) =>
+                            /^html:not\(:lang\(zh\)\)\s/.test(x.trim()),
+                        ),
+                ),
+            `.sc-v 的规则全部限在拉丁作用域(实得选择器:${JSON.stringify(sels)})`,
+        );
+        // renderVersion 走 fillValues(同 versionSegments 的模板与值键),不再整串 text()
+        const bare = stripComments(ts);
+        const fn = bare.slice(
+            bare.indexOf("function renderVersion("),
+            bare.indexOf("function renderStorage("),
+        );
+        check(
+            /fillValues\(\s*el\.versionValue,\s*vals \? VERSION_TPL : ""/.test(
+                fn,
+            ) &&
+                /\[\s*"v",\s*"a",?\s*\]/.test(fn) &&
+                !/text\(\s*el\.versionValue/.test(fn),
+            "renderVersion 用 fillValues 把版本号与 abi 号包进 .sc-v(不再整串 text())",
+        );
+    }
 }
 
 // =============================================================================

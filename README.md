@@ -56,7 +56,7 @@ Up to 15 vocal tracks per group, 8 independent groups (A–H), 2 version slots. 
 - A Mac with Apple Silicon (M1 or later), macOS 11 Big Sur or later. Intel Macs are not supported
 - The host must run natively on Apple Silicon: the plugins contain arm64 code only, so a host running under Rosetta does not list them
 - A VST3 or Audio Unit host. GarageBand is not supported. Logic Pro loads Audio Units only
-- The editor UI uses the system WebKit (Safari 15.4 or later); with a system Safari older than 26.4 the plugin window's zoom stays at 100%
+- The editor UI uses the system WebKit (Safari 15.4 or later). All window scale presets are available and SCVB Output opens at 80% by default; scaling uses WebKit's native page zoom and is not yet confirmed in a real host (see [KI-16](docs/KNOWN_ISSUES.md))
 - The macOS build is a **beta** and is **not code-signed or notarized**: after copying the plugins you have to clear the quarantine flag with `xattr` (see Install)
 
 ## Supported DAWs
@@ -106,7 +106,7 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/SCVB\ *.compo
 killall -9 AudioComponentRegistrar
 ```
 
-`shasum` must print `OK`. Updating? Delete the old `SCVB *.vst3` and `SCVB *.component` bundles first (`INSTALL.txt` has the exact `rm` lines). `killall` printing "No matching processes" is harmless. Then rescan plugins in your host. In LUNA, Audio Units are on by default: open the Plug-In Manager and run Scan New (or Rescan All); the three SCVB Audio Units must show as "scanned", not "rejected". VST3 is off by default in LUNA on macOS and has to be enabled in the Plug-In Manager first. Use `ditto`, not `cp -r`, to copy the bundles.
+`shasum` must print `OK`. Updating? Delete the old `SCVB *.vst3` and `SCVB *.component` bundles first (`INSTALL.txt` has the exact `rm` lines). `killall` printing "No matching processes" is harmless. Then rescan plugins in your host. In LUNA, Audio Units are on by default: open the Plug-In Manager and run Scan New (or Rescan All); the three SCVB Audio Units must show as "scanned", not "rejected". Use the Audio Units there: VST3 is off by default in LUNA on macOS, and LUNA only looks for VST3 plugins in `/Library/Audio/Plug-Ins/VST3`, not in `~/Library/Audio/Plug-Ins/VST3` where the commands above put them. To use the `.vst3` bundles in LUNA anyway, install them for every user as `INSTALL.txt` describes, then enable VST3 in the Plug-In Manager. Use `ditto`, not `cp -r`, to copy the bundles.
 
 **Install both Input and Output.** Those two are a pair and share one version number. **When you upgrade, upgrade every SCVB plugin together**: if the two sides speak different versions of the shared-memory protocol they refuse to connect, on purpose; and even when they do connect, mixing versions is not supported (with a new Output and an old Input, an offline render can sum the vocals twice).
 

@@ -150,7 +150,7 @@ const HIT = [
     // ctest 的 test_web_assets_embedded 兜 —— 两道都只在编译时跑,跳过构建 = 两道都不跑。
     "web/monitor/app.js",
     "web/shared/trajectory-chart.js",
-    "web/fonts/IBMPlexSans-Regular.woff2",
+    "web/fonts/ScvbSans.woff2",
     "third_party/miniz/miniz.c",
     ".juce-version",
     ".pluginval-version",

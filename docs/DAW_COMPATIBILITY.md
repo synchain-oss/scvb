@@ -1,5 +1,5 @@
 > 状态: 演进中
-> 最后更新: 2026-11-03(REAPER 成品实测,两层 SCVB);2026-10-11(macOS beta 文档:新增 LUNA、Logic 两节;首个公开发布前;版本号以 `CMakeLists.txt` 的 `project(SCVB VERSION …)` 为准,本文不写死)
+> 最后更新: 2026-11-07(LUNA 只在系统目录找 VST3);2026-11-03(REAPER 成品实测,两层 SCVB);2026-10-11(macOS beta 文档:新增 LUNA、Logic 两节;首个公开发布前;版本号以 `CMakeLists.txt` 的 `project(SCVB VERSION …)` 为准,本文不写死)
 > 真源: 本文件
 
 # SCVB DAW 兼容矩阵与支持等级表
@@ -10,7 +10,7 @@
 > - 证据分两层。**spike 层**:**S1 路由可靠性 spike(T02)** 2026-08-16/17 的真机实测(Cubase 14 / 15,REAPER 7 兜底;证据见 [S1-daw-checklist.md](spikes/S1-daw-checklist.md) 完成列与 [S1-routing.md](spikes/S1-routing.md) §6 收口报告)。**成品层**:**T37 成品测试包**(Input / Output / Monitor 成品插件)在 **Cubase 15 Pro** 上的多轮真机实测,2026-08 下旬的 v5.6 测试包起,到 2026-09-28 的 v5.6.19 测试包(测试包编号是内部轮次号,不是发布版本号)。
 > - **自动化 Write 录制**列:**S2 自动化写入 spike(T03)** 的逐宿主落点回填**没有做**([S2-automation.md](spikes/S2-automation.md) §6、[S2-daw-checklist.md](spikes/S2-daw-checklist.md) §4 汇总格仍空);**Cubase 这一格的证据来自成品测试包**(见矩阵脚注 7),**REAPER 这一格来自成品矩阵**(见矩阵脚注 9),其余宿主仍为「未验证」,并标注已知风险(RD-04/RD-02)。
 > - **成品层只覆盖 Cubase 15 和 REAPER 7.82。** REAPER 那一轮是 2026-11-03 的自动化矩阵(见矩阵脚注 9);Ableton Live 与 Studio One 两层都没有(U27)。spike 结论是架构级验证,不替代成品复测。
-> - **macOS(Apple Silicon,beta)的两个宿主 LUNA、Logic Pro 都还没有上机**,下面 §2.5、§2.6 里每一条宿主说法都是「设计上预期 / 未实测」,不是实测结论;验收之后由统筹逐条回填。
+> - **macOS(Apple Silicon,beta)的两个宿主 LUNA、Logic Pro 都还没有上机**,下面 §2.5、§2.6 里每一条宿主说法都是「设计上预期 / 未实测」,不是实测结论(唯一的例外是 §2.5 里「LUNA 只在系统目录找 VST3」那一条,见该条);验收之后由统筹逐条回填。
 > - 状态图例:✅ 已验证 / ⚠️ 未验证或部分验证(原因见单元格)/ ➖ 不适用。
 
 ## 1. 总矩阵
@@ -18,7 +18,7 @@
 | DAW | 版本 | 路由(实时) | 路由(离线渲染) | 自动化 Write 录制 | state 往返 | 验证日期/SCVB 版本 |
 |---|---|---|---|---|---|---|
 | **Cubase(主测)** | 14 / 15 | ✅ 已验证 | ✅ 已验证 | ✅ 已验证(Cubase 15 成品;见脚注 7) | ✅ 已验证 | 2026-08-16/17(S1 spike v8/v10);2026-08 下旬 – 2026-09-28(Cubase 15 Pro 成品测试包 v5.6 – v5.6.19) |
-| **REAPER** | 7 | ✅ 已验证(anticipative 三档 + dedicated process;成品见脚注 9) | ✅ 已验证(成品见脚注 9) | ⚠️ 部分验证(成品插件窗口开着时写入通过,见脚注 9;关 GUI 的 RD-04 未复验) | ✅ 已验证(成品见脚注 9) | 2026-08-16(S1 spike v8);2026-11-03(REAPER 7.82,0.11.0 候选构建) |
+| **REAPER** | 7 | ✅ 已验证(anticipative 三档 + dedicated process;成品见脚注 9;开 anticipative FX 循环播放偶尔少一块,见脚注 3) | ✅ 已验证(成品见脚注 9) | ⚠️ 部分验证(成品插件窗口开着时写入通过,见脚注 9;关 GUI 的 RD-04 未复验) | ✅ 已验证(成品见脚注 9) | 2026-08-16(S1 spike v8);2026-11-03(REAPER 7.82,0.11.0 候选构建) |
 | **Ableton Live** | 12 | ⚠️ 未验证(U27:S1 跳过) | ⚠️ 未验证(U27:S1 跳过) | ⚠️ 未验证(S2 可选未做;RD-02 已知风险) | ⚠️ 未验证(未上机) | — |
 | **Studio One** | 6 | ⚠️ 未验证(U27:仅作可选对照,未做) | ⚠️ 未验证(U27:仅作可选对照,未做) | ⚠️ 未验证(S2 可选未做) | ⚠️ 未验证(未上机) | — |
 | **LUNA**(macOS,Apple Silicon) | — | ⚠️ 未验证(真机验收待做) | ⚠️ 未验证(同左) | ⚠️ 未验证(LUNA 没有 Write,见 §2.5) | ⚠️ 未验证(未上机) | — |
@@ -28,13 +28,13 @@
 
 1. **Cubase「路由(实时/离线)」** :S1 的 C-3(Real-Time / Export Mixdown 双 null)、C-4(ASIO-Guard)、C-5(实时全曲)、C-6(loop×100)、C-7(定位×20)、C-8(buffer 四档)、C-9(采样率切换)、C-10(solo/mute)全部 ✅;上游高延迟插件(PDC)下 rt/offline 零错位(offset 0)。
 2. **Cubase「state 往返」** :C-12(强杀宿主重开工程自动重连)+ G-3(存工程关 DAW 重开时间线锚定恒等)实测通过;成品层:v5.6.19 测试包 A1–A7(各项设置存工程、完全关掉 Cubase 重开后保留)通过。
-3. **REAPER「路由(实时)」** :R-2/R-3/R-4(anticipative FX 开/最大/关)+ R-12(插件 Run as dedicated process)实测通过;基础实时播放当时并入 Cubase C-5 口径,未在 REAPER 单独重跑;成品层见脚注 9。
+3. **REAPER「路由(实时)」** :R-2/R-3/R-4(anticipative FX 开/最大/关)+ R-12(插件 Run as dedicated process)实测通过;基础实时播放当时并入 Cubase C-5 口径,未在 REAPER 单独重跑;成品层见脚注 9。之后测试者在 REAPER 7 上开着 anticipative FX 实时循环播放,135 圈里有 13 圈在循环回跳处有一条轨断声约 1 秒,关掉 anticipative FX 时 0/135(#459)。按源码推断,起因是读方偶尔读不到一块。修复之后在测试台架上只少读不到的那一块(512 / 48 kHz 约 10 毫秒)、约 5 毫秒淡入接回,「路由失准」仍亮约 1 秒;还没在 REAPER 上复测(KNOWN_ISSUES KI-11 第 8 条)。
 4. **REAPER「路由(离线渲染)」** :R-5(File→Render 1× 与 Full-speed Offline 各一次,与 ref_A null)实测通过;成品层见脚注 9。
 5. **版本口径** :Studio One 6 为 U9(用户 2026-08-11 决定)的权威版本;S1/S2 的 spike 清单曾把 Studio One 标为「7(可选对照)」且未执行,以 U9 的「6」为准。
 6. **Live / Studio One 的「未验证」原因** :U27(用户 2026-08-14 决定)S1 跳过 Live、Studio One 仅作可选对照;此后的成品测试包也只在 Cubase 15 上跑。Live 的设备停用行为(L-5)是按设计推出来的,没有在 Live 上实测过。
 7. **Cubase「自动化 Write 录制」** :成品层证据,Cubase 15 Pro。① 2026-08 下旬 v5.6 测试包的完整功能测试清单第 32–34 条通过(宿主自动化 Read 档优先;开 Write → 播放 → 车道真被写入、冻结维度写成平直线;打印密度/平滑合理、关掉 write 后手绘车道可覆盖),此后各版全量清单把这三条归入「已过存档」;② v5.6.19 测试包 B51(写自动化中停用 Output、再启用后照常写自动化)通过。**RD-01**(Cubase 录不进插件自发的参数变化)在 Cubase 15 上**没有复现**;Cubase 14 没有用成品复测过。
 8. **Cubase「路由(离线渲染)」成品层** :v5.6.19 测试包 B53,同一工程的实时导出与离线导出逐样本对齐(互相关最小在 lag 0),两份都没有断音;差异只在开头与段切换处的过渡段。
-9. **REAPER 成品层** :2026-11-03,REAPER 7.82(Windows),0.11.0 候选构建,配置与生成器在 `tests/reaper/nested/`,148 行全部通过(3 行第一次被授权提醒等挡住,重跑通过)。覆盖:一层和两层工程的离线、1×、实时渲染;块大小 32–2048,44.1 / 48 kHz;anticipative FX 关;从窗口和命令行导出;选区和 region;推子、静音、独奏、旁路;接错的后果;报告延迟的插件。**state 往返**:三次存盘重开,FX state 不变。**自动化写入**:插件窗口开着,Write 模式跑一遍,三个 Output 都写进车道;写过和没写过的工程导出逐位相同。没测:关 GUI 时写不写(RD-04),三层以上。结果见 §2.2「两层 SCVB」。
+9. **REAPER 成品层** :2026-11-03,REAPER 7.82(Windows),0.11.0 候选构建,配置与生成器在 `tests/reaper/nested/`,148 行全部通过(3 行第一次被授权提醒等挡住,重跑通过)。覆盖:一层和两层工程的离线、1×、实时渲染;块大小 32–2048,44.1 / 48 kHz;anticipative FX 关(开着时实时循环偶尔少一块,见脚注 3);从窗口和命令行导出;选区和 region;推子、静音、独奏、旁路;接错的后果;报告延迟的插件。**state 往返**:三次存盘重开,FX state 不变。**自动化写入**:插件窗口开着,Write 模式跑一遍,三个 Output 都写进车道;写过和没写过的工程导出逐位相同。没测:关 GUI 时写不写(RD-04),三层以上。结果见 §2.2「两层 SCVB」。
 
 ## 2. 每 DAW 一节
 
@@ -123,7 +123,7 @@ File → Render 正确;S1 R-5 已验 1× 与 **Full-speed Offline** 两档 null 
 #### 已知坑
 
 - **RD-04 · 关 GUI 不写自动化**:见上文「录自动化」的宿主端解法与界面提示。出处:masterPlan 11-risks RD-04、[S2-daw-checklist.md](spikes/S2-daw-checklist.md) R-1..R-4。
-- **anticipative FX**:S1 R-2/R-3/R-4 三档(开/最大/关)均 gapCount 0;render-ahead 实测上限 5000ms 下环有余量。工程里有的轨被预先处理、有的轨(例如开着录音预备或输入监听的)按实时处理时,被预先处理的轨可能出现:从静音段恢复时句首少约 21 毫秒、「路由失准」亮得更晚(提前量越大越晚,约为提前量的 2 倍);循环 / 回跳之后不再整圈无声。这些数字来自模拟宿主,REAPER 上没有逐项实测;见 [KNOWN_ISSUES.md](KNOWN_ISSUES.md) KI-11。
+- **anticipative FX**:S1 R-2/R-3/R-4 三档(开/最大/关)当时均 gapCount 0;render-ahead 实测上限 5000ms 下环有余量。**但开着 anticipative FX 实时循环播放、或播放中跳转时会偶尔少一块**:测试者在 REAPER 7 上 135 圈里有 13 圈在循环回跳处有一条轨断声约 1 秒,关掉 anticipative FX 时 0/135(#459)。按源码推断,起因是读方偶尔读不到一块。修复之后在测试台架上只少读不到的那一块(512 / 48 kHz 约 10 毫秒),读回来约 5 毫秒淡入,「路由失准」仍亮约 1 秒后自行撤下,不用改路由,离线导出不受影响;还没在 REAPER 上复测。工程里有的轨被预先处理、有的轨(例如开着录音预备或输入监听的)按实时处理时,被预先处理的轨可能出现:从静音段恢复时句首少约 21 毫秒、「路由失准」亮得更晚(提前量越大越晚,约为提前量的 2 倍)、循环每圈回到起点之前少约一个写方块(约 21 毫秒)。这几条数字来自模拟宿主,REAPER 上没有逐项实测;见 [KNOWN_ISSUES.md](KNOWN_ISSUES.md) KI-11。
 - **播放中宿主暂停调用 Input**(静音段、没有 region):走带在跑时该轨保持在线,面板显示「暂无数据(挂起)」,不再当成掉线(挂起 ≠ 掉线);这一行为的验证同样只在模拟宿主上。
 - **静音和独奏**:静音这条轨会从输出里消失;独奏实时不起作用,导出时生效(KI-8)。**导出之前看一眼有没有开着独奏。**
 - **Write 写出的车道**:开头约 0.3 秒不准,不影响输出开着时的声音(KI-26)。
@@ -230,11 +230,12 @@ Song → Export Mixdown 正确;**Dropout Protection** 是唯一已知会出现**
 
 ### 2.5 LUNA(macOS,Apple Silicon;beta,未上机)
 
-> **本节每一条都是「设计上预期 / 未实测」**:LUNA 的真机验收([validation/luna-acceptance.md](validation/luna-acceptance.md))还没做,下面写的是按插件设计和 LUNA 的已知行为推出来的预期,不是实测结论。验收后由统筹回填;回填之前不要把它们当成保证。
+> **本节每一条都是「设计上预期 / 未实测」**:LUNA 的真机验收([validation/luna-acceptance.md](validation/luna-acceptance.md))还没做,下面写的是按插件设计和 LUNA 的已知行为推出来的预期,不是实测结论。验收后由统筹回填;回填之前不要把它们当成保证。唯一的例外是「LUNA 只在系统目录找 VST3」那一条,它是用户用 Synchain 的另一个插件实测的。
 
 #### 装与扫描
 
-- LUNA 默认启用 Audio Unit,macOS 上默认**不**启用 VST3。用 AU:装好后在 Plug-In Manager 里 Scan New(或 Rescan All),三个 SCVB 的状态应是 scanned,不是 rejected;用 VST3:先在 Plug-In Manager 里启用 VST3 再扫描。安装步骤见 macOS zip 里的 `INSTALL.txt`。
+- LUNA 默认启用 Audio Unit,macOS 上默认**不**启用 VST3。用 AU:装好后在 Plug-In Manager 里 Scan New(或 Rescan All),三个 SCVB 的状态应是 scanned,不是 rejected;用 VST3:要先装到系统目录(见下一条),再在 Plug-In Manager 里启用 VST3、重新扫描。安装步骤见 macOS zip 里的 `INSTALL.txt`。
+- LUNA 只在系统目录 `/Library/Audio/Plug-Ins/VST3` 里找 VST3,装在 `~/Library/Audio/Plug-Ins/VST3`(`INSTALL.txt` 第 3–5 步的默认位置)的扫不出来;AU 装在 `~/Library/Audio/Plug-Ins/Components` 能用。这一条是实测:用户 2026-11-07 在 LUNA 上用 Synchain 的另一个插件测出,`~/Library` 下的 Synchain VST3 都扫不出,系统目录里的能扫出;SCVB 本身还没在 LUNA 上测过。所以在 LUNA 里用 AU;一定要用 VST3,按 `INSTALL.txt` 的「给这台 Mac 的所有用户安装」装到系统目录。
 - 用 Apollo 接口时,设计上预期要把 Apollo 切到 Core Audio 模式,或关掉 ARM(见 [validation/luna-acceptance.md](validation/luna-acceptance.md) 的「工程设置」);未实测。
 
 #### 放 Input / Output

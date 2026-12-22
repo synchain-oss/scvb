@@ -9,12 +9,14 @@
 // 释放旧组 OutputSlot → Unmap 旧组段 → 新组 claim。
 //
 // per-channel 子状态(§4.2,[M] 25Hz 评估):CH_OFFLINE / CH_SR_MISMATCH / CH_SUSPENDED /
-// CH_MISALIGNED / CH_ONLINE。CH_ONLINE 才置 connected_mask 位;注入经 [J32] 延迟 ——
+// CH_MISALIGNED / CH_ONLINE。CH_ONLINE 才置 connected_mask 位。[#459] 实时下 CH_MISALIGNED 本身只是告警(横幅),
+// 不再让轨掉线:缺口之后又读到了的轨照旧在线,只缺读不到的那几块;缺口之后持续读不到的轨(见 kMisalignExcludeConfirmMs)
+// 才掉线。注入经 [J32] 延迟 ——
 // 置位后等该轨 muted 确认位或延迟 ≥200ms(先到者)才置 injectMask 位([A] 按 injectMask 混音;
 // 走带刚起、[M] 还没看到的那几块 [A] 自己看 muted 确认位,见 noteBlockTransport)。
 // 停摆看门狗的 hold 掩码(KI-6,CtrlPlane::watchdogHoldMask)里的轨一律不算 CH_ONLINE:不置位、不注入。
 // [A-8] E2「挂起 ≠ 掉线」:走带在跑时,CH_SUSPENDED(写头冻结)不再让轨掉线 —— 其余在线条件
-// (槽活跃 ∧ 心跳新鲜 ∧ 采样率一致 ∧ 已绑定 ∧ ¬失准 ∧ 不在 hold 里)都成立就保留 connected_mask 位与
+// (槽活跃 ∧ 心跳新鲜 ∧ 采样率一致 ∧ 已绑定 ∧ 没被判持续读不到 ∧ 不在 hold 里)都成立就保留 connected_mask 位与
 // inject 位;走带停住时仍按 500ms 规则掉线。保持在线的挂起轨另报进 stalledMask(),[A] 据此判「注入轨
 // 是否全部停滞」(U3(b)-ii:全部停滞时总线回到原声,见 OutputProcessor::renderSpan)。
 //
@@ -41,8 +43,18 @@ namespace scvb::output
 inline constexpr u32 kOutputDefaultGroup = 1;
 // [J32] 新 channel 上线的注入延迟(置 connected_mask 位后 ≥200ms 再注入,或等 muted 确认位)。
 inline constexpr u64 kInjectDelayMs = 200;
-// [01 §4.2] 近 1s 无失准 → 重新在线(mask 位恢复)。
+// [01 §4.2] 失准发作窗:[M] 看到新缺口之后这么久之内都算失准(CH_MISALIGNED),横幅(misalignCountRecent)按它归零。
+// 实时下被判持续读不到而掉线的轨(见下一条),到这个窗走完才重新在线(mask 位恢复)。
 inline constexpr u64 kMisalignRecoverMs = 1000;
+// [#459] 实时下失准(横幅)≠ 掉线。缺口之后又读到了的轨照旧在注入集里、照旧置 connected_mask 位,只缺读不到的那几块
+// (「缺口→该轨该块静音」)。要清位、退出注入集(H3、接线错误那种持续读不到),须自 [M] 看到「缺口之后一块都没读到」
+// 起满这么久仍一块都没读到,而且这时读方还在计缺口([M] 在满这么久的那一拍或之后又看到新缺口)。那一拍及之后
+// 没再看到新缺口的 —— 写方停着、换代交接,这类读失败读方不计缺口 —— 不是持续读不到,之前多计了几笔都不算。判据按
+// [M] 的拍走,差最多一拍。
+// 取 200 ms:与 kInjectDelayMs、[A-6] 宽限的下限同量级,覆盖 ≥4 拍、44.1 kHz/4096 下约 2 块。两笔缺口的间隔比 [M] 的拍
+// 长(块很大,或宿主一次连着调用好几块)时,移出要等到 200 ms 之后的下一笔缺口。离线不用(离线下失准的轨本来就不退出
+// 读取)。
+inline constexpr u64 kMisalignExcludeConfirmMs = 200;
 // [A-6] 失准恢复的正向在场判据的兜底:一轨在注入集里连续这么久、Output 一次都没读过它(面板关了这一轨 /
 // Output 没被调用),「读到过数据」无从谈起,恢复退回旧判据(见 OutputSession::positivePresence)。
 inline constexpr u64 kUnreadInjectedFallbackMs = 1000;
@@ -436,6 +448,17 @@ private:
     // 本次失准发作的起算点:恢复健康(!misaligned)时对齐到当前累计值,于是
     // misalignCountRecent = gapCount - baseline 归零。
     std::array<u32, kMaxChannels> misalignBaseline_{};
+    // [#459] 实时「缺口之后持续读不到」的确认(判据见 kMisalignExcludeConfirmMs 与 evaluateChannels)。
+    // [M] 独占,同 onlinePrev_。unreadMarked_ = 本轨此刻「失准 ∧ 自最近一笔缺口以来一块都没读到」,已起算;
+    // 起算那一拍的时刻与 readOkCount 记在后面两个数组里。起算之后读到过一块(readOkCount 变了)
+    // 就作废、重新起算。
+    std::array<bool, kMaxChannels> unreadMarked_{};
+    std::array<u64, kMaxChannels> unreadSinceMs_{};
+    std::array<u32, kMaxChannels> unreadOkAtMark_{};
+    // 已判持续读不到、退出注入集:闩到失准窗走完(!misaligned,不等横幅归零)。退出之后 [A] 通常不再读它(上一段
+    // 没读到,没有淡出可续);只有 [M] 判定与发布之间 [A] 恰好读到一块时才进「释放中」、再读 80 ms,闩住是防那几块读到了
+    // 让它下一拍就回来(否则 connected_mask 抖一拍、混音淡出又淡入)。
+    std::array<bool, kMaxChannels> excludedLatched_{};
     // [A-6] 正向在场的兜底(见 positivePresence):上一拍的 readAttemptCount;本轨「在注入集里、读方一次都没被调用」
     // 这段从何时起(被读了 / 不在注入集里就重新起算)。「自最近一笔缺口以来读到过」由读方自己记(readOkSinceLastGap)。
     std::array<u32, kMaxChannels> lastReadAttempts_{};

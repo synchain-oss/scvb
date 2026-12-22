@@ -50,6 +50,8 @@ import {
 // format = 词条 {x} 占位填充(labelPlaceholder 用;漏导入曾致空轨名行 ReferenceError,
 // PR #60 红旗)。
 import { hostEchoVisible, format, secondsToTimecode } from "./tab-master.js";
+// fillValues = 词条整句写入、值包 .sc-v(#455:拉丁界面数值走等宽,中文界面不改样式)
+import { fillValues } from "../shared/i18n.js";
 
 // =============================================================================
 // 一、纯函数与常量(无 DOM;node 侧断言面)
@@ -251,6 +253,20 @@ export const LABEL_MAX = 24;
 export function labelPlaceholder(ch, t) {
     const tpl = t && t["tracks.labelPlaceholder"];
     return tpl ? format(tpl, { n: tt(ch) }) : "Track " + tt(ch);
+}
+
+/**
+ * 轨名格写入(Tab2 行、Tab3 泳道头共用):有轨名照原文写;空轨名写淡色占位「Track 01」,
+ * 其中轨号包 .sc-v(#455)。文字与 labelPlaceholder() 逐字相同;同值不重建。
+ */
+export function fillTrackLabel(node, label, ch, t) {
+    if (!node) return;
+    if (label) {
+        fillValues(node, "{name}", { name: label }, []);
+        return;
+    }
+    const tpl = t && t["tracks.labelPlaceholder"];
+    fillValues(node, tpl || "Track {n}", { n: tt(ch) }, ["n"]);
 }
 
 /**
@@ -1030,6 +1046,12 @@ export function createTabTracks(opts) {
         return raw.replace(/\{(\w+)\}/g, (m, k) =>
             Object.prototype.hasOwnProperty.call(vals, k) ? String(vals[k]) : m,
         );
+    }
+
+    /** fmt + 写节点,valueKeys 里的占位符值包 .sc-v(#455);词条缺失时写空串(同 fmt)。 */
+    function textValues(node, raw, vals, valueKeys) {
+        if (!node) return;
+        fillValues(node, typeof raw === "string" ? raw : "", vals, valueKeys);
     }
 
     function activeVersion(st) {
@@ -2061,13 +2083,15 @@ export function createTabTracks(opts) {
                 for (let b = 0; b < CHANNEL_COUNT; b++) {
                     if (mask & (1 << b)) cnt++;
                 }
-                text(
+                textValues(
                     recaptureBadge,
-                    fmt(t["wave.recaptureArmed"], {
+                    t["wave.recaptureArmed"],
+                    {
                         x: secondsToTimecode(num(rec.startS, 0)),
                         y: secondsToTimecode(num(rec.endS, 0)),
                         n: cnt,
-                    }),
+                    },
+                    ["x", "y", "n"],
                 );
             }
         }
@@ -2196,7 +2220,7 @@ export function createTabTracks(opts) {
             // label 直接读 store(channels[].label 已在 demo 构建层本地化;
             // 真实插件路径 = DAW 轨名,不经 mock → 零误伤)。
             const shown = row.label || labelPlaceholder(ch, t);
-            text(n.label, shown);
+            fillTrackLabel(n.label, row.label, ch, t);
             attr(n.label, "data-placeholder", row.label ? 0 : 1);
             // 轨名被挤窄时靠 `text-overflow: ellipsis` 收场,但截断后名字就不可读了 ——
             // label 单元格固定 150px,还要与条件角标(主唱居中标 26px + SL-230 的触发钮
@@ -2342,11 +2366,11 @@ export function createTabTracks(opts) {
             text(n.confirmText, t["tracks.manualOverwriteConfirm"] || "");
             // 存在 locked 段时追加「(含 {l} 个锁定段)」——§1.16 会连 locked 一并替换
             show(n.manualOverwriteConfirmLocked, c.locked > 0);
-            text(
+            textValues(
                 n.manualOverwriteConfirmLocked,
-                fmt(t["tracks.manualOverwriteConfirm.locked"], {
-                    l: c.locked,
-                }),
+                t["tracks.manualOverwriteConfirm.locked"],
+                { l: c.locked },
+                ["l"],
             );
             text(n.manualOverwriteOk, t["common.continue"] || "");
             text(n.manualOverwriteCancel, t["common.cancel"] || "");
@@ -2390,9 +2414,11 @@ export function createTabTracks(opts) {
         show(n.restoreAutoRow, asking);
         attr(n.row, "data-confirm", c || hint || asking ? 1 : 0);
         if (asking) {
-            text(
+            textValues(
                 n.restoreAutoText,
-                fmt(t["tracks.reidentifyConfirm"], { n: tt(ch) }),
+                t["tracks.reidentifyConfirm"],
+                { n: tt(ch) },
+                ["n"],
             );
             text(n.restoreAutoCancel, t["common.cancel"] || "");
             text(n.restoreAutoOk, t["common.continue"] || "");
@@ -2417,9 +2443,11 @@ export function createTabTracks(opts) {
         // 不会变,而 `doReidentify` 已经先把提示条永久撤掉了,用户拿到的是零反馈。
         // 同屏两个入口对同一件事给出相反结论,被判「可点」的那个才是无效的那个
         // (#148 二轮【重要】)。置灰口径与行内钮逐字相同,只留「知道了」这个出口。
-        text(
+        textValues(
             n.manualdrivenReidentify,
-            fmt(t["tracks.reidentifyOne"], { n: tt(ch) }),
+            t["tracks.reidentifyOne"],
+            { n: tt(ch) },
+            ["n"],
         );
         if (n.manualdrivenReidentify) {
             attr(

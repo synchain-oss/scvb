@@ -3054,8 +3054,9 @@ log("\n=== ⑬ /code-review high 七条 finding(Wave 5 下半场)===");
             ),
             "finding 6:只在框可见且计数已定格时补填",
         );
+        // #455 起经 textKey(词条整句 + 计数包 .sc-v)写入;判据不变:用的仍是开框那刻定格的计数
         check(
-            /fmtKey\("wave\.reidentifyConfirm", local\.reidentifyCounts\)/.test(
+            /textKey\(\s*body,\s*"wave\.reidentifyConfirm",\s*local\.reidentifyCounts,/.test(
                 win,
             ),
             "finding 6:补填用开框那刻定格的计数(不在 render 里重算 scope)",
@@ -3425,8 +3426,11 @@ log("\n=== ⑭ PR #64 评审处置(重要 6 条 + 建议若干)===");
             ),
             "建议2:兜底用的是短式 —— 长式挂 data-t 会在切语言那一拍闪出裸占位符",
         );
+        // #455 起经 textKey(词条整句 + 区间/轨数包 .sc-v)写进 badge 节点
         check(
-            /fmtKey\("wave\.recaptureArmed", \{/.test(tw),
+            /textKey\(\s*els\.recapBadge,\s*"wave\.recaptureArmed",\s*\{/.test(
+                tw,
+            ),
             "建议2:布防中仍由 render() 用长式灌完整的 {x}–{y}·{n} 串覆盖",
         );
     }
@@ -3443,8 +3447,9 @@ log("\n=== ⑭ PR #64 评审处置(重要 6 条 + 建议若干)===");
             /show\(recaptureBadge, armed\);/.test(tt),
             "建议3:按 §2.1 recapture 显隐(此前从没有人 show 它)",
         );
+        // #455 起经 textValues(词条整句 + 区间/轨数包 .sc-v)写进图例 badge 节点
         check(
-            /fmt\(t\["wave\.recaptureArmed"\], \{[\s\S]{0,160}?x: secondsToTimecode/.test(
+            /textValues\(\s*recaptureBadge,\s*t\["wave\.recaptureArmed"\],\s*\{[\s\S]{0,160}?x: secondsToTimecode/.test(
                 tt,
             ),
             "建议3:显示前 fmt 灌值 —— 一显示就裸渲占位符的情形已消除",
@@ -4427,7 +4432,7 @@ log("=== ⑬ R4:SL-227 裸 Alt 抑制 / SL-228 词条改名 / SL-230 检查器�
         check(
             /t\["wave\.restoreSegConfirm"\]/.test(tw) &&
                 /t\["wave\.restoreSegHint"\]/.test(tw) &&
-                !/fmtKey\("tracks\.reidentifyConfirm"/.test(tw) &&
+                !/["'`]tracks\.reidentifyConfirm["'`]/.test(twFlat) &&
                 !/t\["tracks\.restoreAutoHint"\]/.test(tw),
             "(b9)检查器用段口径词条,不再借轨道页那两条",
         );
@@ -4515,7 +4520,9 @@ log("=== ⑬ R4:SL-227 裸 Alt 抑制 / SL-228 词条改名 / SL-230 检查器�
         // 与锁定段同一处理:两态入口收起,换成说清楚的一句 + 出路。
         check(
             /if \(restoreWindowTooShort\(seg, minSegMs\)\) \{/.test(tw) &&
-                /fmtKey\("wave\.restoreSegTooShort"/.test(tw),
+                /textKey\(\s*els\.inspRestoreText,\s*"wave\.restoreSegTooShort"/.test(
+                    tw,
+                ),
             "(b16)短段:入口只说不做,不给一枚点了没反应的钮",
         );
         // 段身不可信(零宽/倒序/t1S 非有限)⇒ 整行收起:scope 回 null 时点「继续」

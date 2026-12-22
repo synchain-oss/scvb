@@ -373,3 +373,216 @@
 - 同第 2 轮:zh 本身过时、三语跟着一起错的那一类核不出来;这是经授权的 AI 核对,不是法语母语者的人工审校。
 - 「单轨渲染得静音文件」这件事本身(KI-4)是否在每个宿主上都成立,不在词条核对的范围里;本轮只核三语说的是同一件事。
 - 界面长度只看了 web-preview 页面冒烟里的那一种窗口尺寸,没有逐宿主、逐缩放档测量。
+
+## 第 4 轮 —— #454 小标词条改正常大小写(2026-12-19)
+
+### 范围与数法
+
+- 起因:#454 起 en / fr 界面的小标(`.sc-eyebrow`)不再由 CSS 转成全大写,显示的就是词条原样。下面 16 个键的 en / fr
+  词条本身就写成全大写,只改 CSS 去不掉,所以按维护者对 #454 的补充要求把词条也改成正常大小写;缩写照原样。zh 界面的
+  小标不变,zh 词条一个字没动。
+- 基线:`57f217c6`(开这一轮时 `feature/v1` 的头)对本 PR 改后的字典。这一轮只改了 `web/shared/i18n.js` 里这 16 个键的
+  en / fr 值,另把 `master.msEyebrow` / `master.leadEyebrow` 旁边写着「三语同值」的三行注释改成新口径。
+- 数法同第 2 轮:分别 import 改前、改后的 `web/shared/i18n.js`,逐键比较导出字典 `T`。结果:en / fr 各改动 16 个键(两种
+  语言是同一批键),zh 改动 0 个;没有新增或删键,键总数 580 不变。
+- 合计 16 个键 × en / fr = 32 个值。三页静态 HTML 里共 28 处 `.sc-eyebrow`:这 16 个键占 17 处(`master.distEyebrow` 在
+  Output 与 Monitor 各一处),10 处的词条本来就是正常大小写(如 `group.label`、`channel`、`version`),1 处是不走词条的
+  Input 品牌副标。
+- 不在本轮:胶囊、徽标、表头、滑杆名这些不是小标的全大写词条(如 `state.connected`「CONNECTED」、`tracks.colPan`
+  「PAN」),大小写保持原样。
+- 16 个键在第 1 轮(全字典)的基线 `acb2212a` 上已经存在,三种语言的值与 `57f217c6` 逐字相同(脚本比对),此后没人改过。
+
+### 判据
+
+- 只改大小写:32 个值改前、改后转成小写逐字相同(脚本比对);词、词序、标点、`·` 与 `/` 的写法都没变。16 个键都没有
+  占位符。
+- 大小写口径:en 只大写句首,`·`、`/` 之后接小写,与字典里已有的 `tour.step9.title`「Width · max angle」同一写法;fr 只
+  大写首词与专名。缩写与单位照原样:`MS`、`dB`。产品术语照字典里已有的写法:`MS Balance` 同 `msBalance`(en)与
+  `tour.step10.title`(en、fr),`Lead Select` 同 `leadSelect`(en)与 `tour.step11.title`(en、fr);这两条照设计稿不译,
+  en 与 fr 同值。
+- 与字典里已有词条的对照:32 个值里有 18 个改后与字典里另一条(多是指向同一张卡的导览标题)逐字相同,逐条注明;其余 14 个
+  字典里没有同义的标题。
+- fr 标点:16 条 fr 值不含 `;` `:` `!` `?` 与 `« »`,不换行空格 0 处;`Mode d'emploi` 保留原来的直撇号。
+- 界面长度:去掉全大写和宽字距之后,小标只会变窄。连同本 PR 的小标样式(拉丁界面改用 Source Sans 3、字重 600、字距
+  0.025em、不再转大写)一起,用无头 Chrome 打开 web-preview 页面逐语言量了渲染宽度(Output 窗口 1180×780 的整体调整页与
+  设置页,Monitor 960×720 设计盒的在线态;`set.storage.eyebrow` 只在这些画面以外的状态出现,没量):其余 15 个键的 en / fr
+  全部变窄,改后约为改前的 55%–70%。fr 最长的三条:`Réglage de niveau par angle · ±12 dB` 251 → 140 px、`Second
+  indicateur de loudness` 202 → 117 px、`Stratégie de créneau central` 195 → 108 px;Monitor 页眉的 `monitor.groupEyebrow`
+  en 112 → 65 px、fr 42 → 28 px。
+- zh:一个字没改。同一组画面里,zh 小标的文字、字体、字重、字距与大写变换都与改前相同。
+
+### 结果
+
+32 个值都只改了大小写,没有改词;zh 零改动;九条红字没动,`frReview` 不变。
+
+`web-preview/tests/smoke-tab1-interactions.mjs` 原先断言 `master.msEyebrow` / `master.leadEyebrow` 三语同值,现在改成逐语言
+钉死期望值(zh `MS BALANCE` / `LEAD SELECT`,en 与 fr `MS Balance` / `Lead Select`);另加一格:16 个键的 en / fr 值不得含
+全大写词(缩写白名单只有 `MS`)。逐个试过 8 种改法(整条改回全大写、只把其中一个词改成全大写、`dB` 写成 `DB`、zh 改成正常
+大小写、fr 与 en 不再同值),每一种都让这两格里至少一格变红。
+
+### 逐条
+
+#### 1. `master.groupEyebrow`(改动,#454)
+
+- zh(未改):GROUP · 分组
+- en(核前):GROUP
+- fr(核前):GROUPE
+- 结论:只改大小写。改后 en / fr 都与 `group.label` 逐字相同。
+- 改后 en:Group
+- 改后 fr:Groupe
+
+#### 2. `master.widthEyebrow`(改动,#454)
+
+- zh(未改):WIDTH · 最大角度
+- en(核前):WIDTH · MAX ANGLE
+- fr(核前):LARGEUR · ANGLE MAX
+- 结论:只改大小写。改后 en 与 `tour.step9.title` 逐字相同;fr 与 `tour.step9.title`(Width · angle max)首词不同,见疑点 1。
+- 改后 en:Width · max angle
+- 改后 fr:Largeur · angle max
+
+#### 3. `master.rangeEyebrow`(改动,#454)
+
+- zh(未改):RANGE · 范围
+- en(核前):RANGE
+- fr(核前):PLAGE
+- 结论:只改大小写。改后 en / fr 都与 `range`、`tour.step14.title` 逐字相同。
+- 改后 en:Range
+- 改后 fr:Plage
+
+#### 4. `master.distEyebrow`(改动,#454)
+
+- zh(未改):声像 / 音量分布
+- en(核前):PAN / VOLUME DISTRIBUTION
+- fr(核前):RÉPARTITION PAN / VOLUME
+- 结论:只改大小写。Output 整体调整页与 Monitor 共用这一条。改后 fr 与 `tour.step12.title` 逐字相同;en 与
+  `tour.step12.title`(Pan / level distribution)用词不同,见疑点 1。
+- 改后 en:Pan / volume distribution
+- 改后 fr:Répartition pan / volume
+
+#### 5. `master.curveEyebrow`(改动,#454)
+
+- zh(未改):基于角度的音量调整 · ±12 dB
+- en(核前):ANGLE-BASED LEVEL ADJUST · ±12 dB
+- fr(核前):RÉGLAGE DE NIVEAU PAR ANGLE · ±12 dB
+- 结论:只改大小写,`±12 dB` 原样。
+- 改后 en:Angle-based level adjust · ±12 dB
+- 改后 fr:Réglage de niveau par angle · ±12 dB
+
+#### 6. `master.msEyebrow`(改动,#454)
+
+- zh(未改):MS BALANCE
+- en(核前):MS BALANCE
+- fr(核前):MS BALANCE
+- 结论:只改大小写,缩写 `MS` 原样。照设计稿不译,en 与 fr 同值;改后 en 与 `msBalance`、`tour.step10.title` 逐字相同,fr 与
+  `tour.step10.title` 逐字相同。zh 保持大写,所以三种语言不再同值(冒烟断言随之改,见上)。
+- 改后 en:MS Balance
+- 改后 fr:MS Balance
+
+#### 7. `master.leadEyebrow`(改动,#454)
+
+- zh(未改):LEAD SELECT
+- en(核前):LEAD SELECT
+- fr(核前):LEAD SELECT
+- 结论:只改大小写。照设计稿不译,en 与 fr 同值;改后 en 与 `leadSelect`、`tour.step11.title` 逐字相同,fr 与
+  `tour.step11.title` 逐字相同。zh 同上一条。
+- 改后 en:Lead Select
+- 改后 fr:Lead Select
+
+#### 8. `master.transitionEyebrow`(改动,#454)
+
+- zh(未改):过渡时间
+- en(核前):TRANSITION TIME
+- fr(核前):TEMPS DE TRANSITION
+- 结论:只改大小写。
+- 改后 en:Transition time
+- 改后 fr:Temps de transition
+
+#### 9. `set.usage.eyebrow`(改动,#454)
+
+- zh(未改):使用说明
+- en(核前):USAGE
+- fr(核前):MODE D'EMPLOI
+- 结论:只改大小写,fr 保留直撇号。改后 fr 与 `tour.step37.title` 逐字相同;en 与 `tour.step37.title`(Usage notes)不同,
+  见疑点 1。
+- 改后 en:Usage
+- 改后 fr:Mode d'emploi
+
+#### 10. `set.automationGuide.eyebrow`(改动,#454)
+
+- zh(未改):手动 / 自动化
+- en(核前):MANUAL / AUTOMATION
+- fr(核前):MANUEL / AUTOMATION
+- 结论:只改大小写,`/` 之后接小写。
+- 改后 en:Manual / automation
+- 改后 fr:Manuel / automation
+
+#### 11. `set.loudnessMode.eyebrow`(改动,#454)
+
+- zh(未改):第二响度指标
+- en(核前):SECOND LOUDNESS METRIC
+- fr(核前):SECOND INDICATEUR DE LOUDNESS
+- 结论:只改大小写。改后 en / fr 都与 `tour.step38.title` 逐字相同。
+- 改后 en:Second loudness metric
+- 改后 fr:Second indicateur de loudness
+
+#### 12. `set.centerSlot.eyebrow`(改动,#454)
+
+- zh(未改):中心槽策略
+- en(核前):CENTER SLOT POLICY
+- fr(核前):STRATÉGIE DE CRÉNEAU CENTRAL
+- 结论:只改大小写。改后 en / fr 都与 `tour.step39.title` 逐字相同。
+- 改后 en:Center slot policy
+- 改后 fr:Stratégie de créneau central
+
+#### 13. `set.storage.eyebrow`(改动,#454)
+
+- zh(未改):存储状态
+- en(核前):STORAGE
+- fr(核前):STOCKAGE
+- 结论:只改大小写。
+- 改后 en:Storage
+- 改后 fr:Stockage
+
+#### 14. `set.diag.eyebrow`(改动,#454)
+
+- zh(未改):诊断
+- en(核前):DIAGNOSTICS
+- fr(核前):DIAGNOSTIC
+- 结论:只改大小写。这一条同时是诊断区折叠钮的 aria-label(`data-t-aria`),读屏念出的词不变。改后 en / fr 都与
+  `tour.step42.title` 逐字相同。
+- 改后 en:Diagnostics
+- 改后 fr:Diagnostic
+
+#### 15. `monitor.groupEyebrow`(改动,#454)
+
+- zh(未改):观察组 · WATCH
+- en(核前):WATCHING · GROUP
+- fr(核前):GROUPE
+- 结论:只改大小写。fr 仍是最短的那个词(Monitor 页眉在 960 设计盒下放不下更长的写法,完整语义由 `monitor.groupAria`
+  承担),改后与 `group.label` 逐字相同。
+- 改后 en:Watching · group
+- 改后 fr:Groupe
+
+#### 16. `monitor.trajEyebrow`(改动,#454)
+
+- zh(未改):声像轨迹 · TRAJECTORY
+- en(核前):PAN TRAJECTORY
+- fr(核前):TRAJECTOIRE DU PANORAMIQUE
+- 结论:只改大小写。
+- 改后 en:Pan trajectory
+- 改后 fr:Trajectoire du panoramique
+
+### 未改的疑点(不在本轮范围,另报)
+
+1. 有三处小标与指向同一张卡的导览标题用词不一致,改前就是这样;本轮只改大小写、不动词:en `master.distEyebrow`
+   「Pan / volume distribution」对 `tour.step12.title`「Pan / level distribution」;fr `master.widthEyebrow`
+   「Largeur · angle max」对 `tour.step9.title`「Width · angle max」;en `set.usage.eyebrow`「Usage」对
+   `tour.step37.title`「Usage notes」。
+2. zh `master.curveEyebrow` 里的 `±12 dB` 在 zh 界面仍被小标的 CSS 大写显示成 `±12 DB`。zh 界面的小标按要求不变,本轮不动;
+   en / fr 界面不再转大写,显示为 `±12 dB`。
+
+### 这一轮不验什么
+
+- 同第 2 轮:zh 本身过时、三语跟着一起错的那一类核不出来;这是经授权的 AI 核对,不是法语母语者的人工审校。
+- 词本身译得好不好不在这一轮:16 条的词在第 1 轮(全字典)核过,此后没改过,这一轮只核大小写。
+- 界面长度只量了上面那几种画面与窗口尺寸,没有逐宿主、逐缩放档测量。

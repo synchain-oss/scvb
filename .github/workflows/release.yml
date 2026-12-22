@@ -16,6 +16,8 @@ name: Release
 #   4. build-mac      needs verify-tag;**调用 build-macos.yml** 的 release 档(release-tag / -version / -kind 三个输入):
 #                     与 PR / dispatch 同一份 mac 配方(构建、零警告、ctest、auval、pluginval、打包冒烟),全绿后按
 #                     tag 的版本号用 scripts/package-macos.sh 正式打包,传成 artifact SCVB-macos-arm64-release-<tag>。
+#                     ctest 是**全档**(十二条全跑,含 host 四片与 sched):这里不传 host-tests,取 build-macos.yml 的
+#                     默认 true;那边的步骤 0 另核 release 档必须是 true。PR 上默认的快档只少跑那五条 host 条目。
 #   5. release-macos  needs [verify-tag, build-mac, release]:等 Windows 草稿建好之后,取回 mac 的三件产物,核过
 #                     sha256 再传到**同一个草稿** Release 上,读回比对,最后把标题从「(Windows x64)」补成
 #                     「(Windows x64 · macOS arm64 beta)」。所以 mac 一红,草稿照样只有 Windows 三件、标题照样是

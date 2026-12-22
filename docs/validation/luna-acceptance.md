@@ -1,9 +1,9 @@
 # LUNA 轻验收包(macOS beta,约 1 小时)
 
 > 状态:演进中(验收前的模板;结果由统筹脱敏后另存为 `docs/validation/luna-acceptance-<日期>.md`)
-> 最后更新:2026-10-11
+> 最后更新:2026-11-07
 > 适用:SCVB macOS beta(Apple Silicon、arm64、VST3 + Audio Unit,最低 macOS 11)在 LUNA 里的一次真机验收。
-> 口径:本文里所有关于 LUNA 行为的话都是**设计上的预期**,验收之前没有一条是实测结论。Logic Pro 不在本次验收范围内(beta / 未在 Logic 实测,Tier 3)。
+> 口径:本文里所有关于 LUNA 行为的话都是**设计上的预期**,验收之前没有一条是实测结论。唯一的例外是第 3 步里「LUNA 只在系统目录找 VST3」那一句:那是用户 2026-11-07 用 Synchain 的另一个插件实测的,不是 SCVB 的实测。Logic Pro 不在本次验收范围内(beta / 未在 Logic 实测,Tier 3)。
 
 ## 0. 这份包是什么、不是什么
 
@@ -55,7 +55,7 @@ auval -v aufx Scvo Snch | tail -3
 auval -v aufx Scvm Snch | tail -3
 ```
 
-**3. 让 LUNA 扫描**:打开 LUNA,Plug-In Manager,Scan New(或 Rescan All)。三个 SCVB Audio Unit 的状态应是 **scanned**,不是 rejected。LUNA 在 macOS 上默认启用 AU、默认不启用 VST3;本次验收**用 AU**,所以不用动 VST3 的开关。
+**3. 让 LUNA 扫描**:打开 LUNA,Plug-In Manager,Scan New(或 Rescan All)。三个 SCVB Audio Unit 的状态应是 **scanned**,不是 rejected。LUNA 在 macOS 上默认启用 AU、默认不启用 VST3;本次验收**用 AU**,所以不用动 VST3 的开关。另外 LUNA 只在系统目录 `/Library/Audio/Plug-Ins/VST3` 里找 VST3,上面第 1 步装到 `~/Library` 的 `.vst3` 它本来就扫不出来(用户 2026-11-07 在 LUNA 上用 Synchain 的另一个插件实测);AU 装在 `~/Library` 没问题。
 
 **4. 可选(约 5 分钟,若随包提供)**:`scvb_auhost --oop` 探针。它在系统的 AUHostingService 上检查进程外共享内存,不需要 Logic。用它之前同样要对它执行 `xattr -dr com.apple.quarantine`。是否随包提供、命令的最终形态由统筹之后回填;没有随包就跳过这一步,不算失败。
 
@@ -82,7 +82,7 @@ auval -v aufx Scvm Snch | tail -3
 | P0 | T4 | Export Mixdown,勾选和不勾选 Real-Time 各导一次 | 两个文件都不是静音,开头没有静音窗,时长没有被拉长 | **两个 WAV**(统筹用 `scvb_nulltest` 对比);**只记录导出的时长**,AU tail 策略本版没做(M14 推迟) |
 | P0 | T5 | Bus 设为 **Latch**(LUNA 没有 Write),全曲打印一次;再只打印一个局部区间 | 车道有曲线;区间外**不被平线覆盖** | 车道截图 |
 | P0 | T6 | 保存,退出 LUNA,重新打开 | 分析结果和各项设置都还在 | — |
-| P1 | UI | Output 编辑器开关 5 次;在 125% 和 150% 缩放下点击、拖拽波形和轨迹;给版本改名;⌘Z;编辑器有焦点时按空格 | 开窗不卡在占位、不白闪;命中位置不偏(Safari 低于 26.4 时应该被锁在 100%);空格是否漏给 LUNA 的走带(只记录现象) | 诊断行截图(含 zoom 模式);见下面 §4.1 |
+| P1 | UI | Output 编辑器开关 5 次;在 125% 和 150% 缩放下点击、拖拽波形和轨迹;给版本改名;⌘Z;编辑器有焦点时按空格 | 开窗不卡在占位、不白闪;新开的 Output 默认 80%,七个档位都可选;每一档窗口与内容同比缩放、不裁切,命中位置不偏;空格是否漏给 LUNA 的走带(只记录现象) | 诊断行截图(含 zoom 模式);见下面 §4.1 |
 | P1 | T7 | Output 用 **IN**(软旁路)和 **Power**(硬停用)各停 10 秒 | IN:直通,没有咔哒声;Power:记录是否出现约 5.5 秒无声(KI-6) | — |
 | P2 | T8 | 对一条人声轨做 Bounce(选 **Keep**) | 预期得到静音(KI-4),源轨还在 | — |
 
@@ -193,7 +193,7 @@ auval -v aufx Scvm Snch | tail -3
 | UI:开窗卡占位 / 白闪 | | | |
 | UI:`reveal gate off` 行数 | | | |
 | UI:日志三个文件存在且有内容 | | | |
-| UI:125% / 150% 命中位置、Safari 低于 26.4 是否锁 100% | | | |
+| UI:Output 默认 80%、七档可选、125% / 150% 命中位置;`output.log` 里 `native page zoom` 那一行的档位 | | | |
 | UI:编辑器有焦点时空格是否漏给走带 | | | |
 | UI:Monitor 播放头 / 车道是否顺滑 | | | |
 | T7:IN 软旁路 | | | |
