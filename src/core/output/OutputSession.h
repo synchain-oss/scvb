@@ -48,10 +48,14 @@ inline constexpr u64 kInjectDelayMs = 200;
 inline constexpr u64 kMisalignRecoverMs = 1000;
 // [#459] 实时下失准(横幅)≠ 掉线。缺口之后又读到了的轨照旧在注入集里、照旧置 connected_mask 位,只缺读不到的那几块
 // (「缺口→该轨该块静音」)。要清位、退出注入集(H3、接线错误那种持续读不到),须自 [M] 看到「缺口之后一块都没读到」
-// 起满这么久、期间仍一块都没读到,而且读方又计过缺口(写方在推进却读不到;交接期、写方停着这类读方不计缺口的读失败
-// 不算证据)。取 200 ms:与 kInjectDelayMs、[A-6] 宽限的下限同量级,覆盖 ≥4 拍、44.1 kHz/4096 下约 2 块。
-// 离线不用(离线下失准的轨本来就不退出读取)。
+// 起满这么久、期间仍一块都没读到,而且读方又计过至少 kMisalignExcludeMinNewGaps 笔缺口(写方在推进却读不到;交接期、
+// 写方停着这类读方不计缺口的读失败不算证据)。取 200 ms:与 kInjectDelayMs、[A-6] 宽限的下限同量级,覆盖 ≥4 拍、
+// 44.1 kHz/4096 下约 2 块。离线不用(离线下失准的轨本来就不退出读取)。
 inline constexpr u64 kMisalignExcludeConfirmMs = 200;
+// [#459] 确认期间至少要新计这么多笔缺口,才算「缺口还在持续」。取 2 而不是 1:一笔缺口之后写方再写一块、随即被挂起,
+// 挂起后的第一块读失败比的是上一次失败时的写头,照计一笔,之后写头不动就不再计 —— 这一形最多只多出一笔,不是持续读不到。
+// 读方一直领先、接线错误每个推进的块都计:块长不超过约 100 ms 时 200 ms 里必有两笔,移出时机不变;更大的块等到第二笔。
+inline constexpr u32 kMisalignExcludeMinNewGaps = 2;
 // [A-6] 失准恢复的正向在场判据的兜底:一轨在注入集里连续这么久、Output 一次都没读过它(面板关了这一轨 /
 // Output 没被调用),「读到过数据」无从谈起,恢复退回旧判据(见 OutputSession::positivePresence)。
 inline constexpr u64 kUnreadInjectedFallbackMs = 1000;

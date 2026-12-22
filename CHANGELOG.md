@@ -10,7 +10,7 @@
 
 ### ⚠️ 契约变更
 
-- **IPC 契约和桥面契约补了「实时瞬时失准」的说明,不改布局和 abi**:实时下失准不再等于这一轨掉线,只有缺口之后持续读不到的轨才清 `connected_mask` 位、移出混音(自 Output 看到缺口之后一块都没读到起满 200 ms、期间读方又计过缺口;移出之后到失准窗走完、连续 1 秒没看到新缺口才放回,不等横幅撤下)。`docs/IPC_CONTRACT.md` §4 加「[实时瞬时失准] 注」,`docs/SCVB_CONTRACT.md` §2.3「失准成因与恢复」一行加 [#459] 补充;`misalignCount`、ctrl 段 `gap_count`、「路由失准」横幅的口径都不变,离线不变(变更文档 `docs/contract-changes/20261220-realtime-transient-misalign.md`)(#463)
+- **IPC 契约和桥面契约补了「实时瞬时失准」的说明,不改布局和 abi**:实时下失准不再等于这一轨掉线,只有缺口之后持续读不到的轨才清 `connected_mask` 位、移出混音(自 Output 看到缺口之后一块都没读到起满 200 ms、期间读方又计过至少两笔缺口;移出之后到失准窗走完、连续 1 秒没看到新缺口才放回,不等横幅撤下)。`docs/IPC_CONTRACT.md` §4 加「[实时瞬时失准] 注」,`docs/SCVB_CONTRACT.md` §2.3「失准成因与恢复」一行加 [#459] 补充;`misalignCount`、ctrl 段 `gap_count`、「路由失准」横幅的口径都不变,离线不变(变更文档 `docs/contract-changes/20261220-realtime-transient-misalign.md`)(#463)
 
 ### 变更
 

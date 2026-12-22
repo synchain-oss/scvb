@@ -3087,9 +3087,9 @@ TEST_CASE("[A-6] an injected lane the Output keeps failing to read raises misali
             REQUIRE(a.reads > 0);
             REQUIRE(a.readsOk == 0);
             // 告警期间本轨被判持续读不到、踢出注入集,connected_mask 本位跟着断开(#459 起:告警之后再确认
-            // kMisalignExcludeConfirmMs —— 这段时间里一块都没读到、读方又计过缺口 —— 才踢;online 只经由这条受影响),
-            // 1 s 失准窗一满放回、宽限走完再踢出。每段断开都要远短于 Input 的 5 s 滞回,否则 Input 会切直通、
-            // 把原声放进总线。量最长的一段(按现机制约 1 s;失准窗或放回的条件被意外拉长时这里先红)。
+            // kMisalignExcludeConfirmMs —— 这段时间里一块都没读到、读方又计过至少两笔缺口 —— 才踢;online
+            // 只经由这条受影响), 1 s 失准窗一满放回、宽限走完再踢出。每段断开都要远短于 Input 的 5 s 滞回,否则 Input
+            // 会切直通、 把原声放进总线。量最长的一段(按现机制约 1 s;失准窗或放回的条件被意外拉长时这里先红)。
             // 放在下面的前提断言之前,删除式红在这一条上。
             // 离线不踢出、不放回(恢复窗是墙钟量,按倍速放大):这一轨照读,读不到就一直清着位,Input 全程直通 ——
             // 这段时间总线上没有它的混音,原声不能再被静音。
@@ -3134,8 +3134,8 @@ TEST_CASE("[A-6] misalign recovery needs a successful read since the last gap; a
     REQUIRE(rig.log.back().injected);
     rig.seek(rig.readPos + 30 * 48000);
     rig.outputFirst = true;
-    // #459 起踢出在告警亮起之后再过 kMisalignExcludeConfirmMs(这段时间里一块都没读到、读方又计过缺口)。kicked 是踢出
-    // 的那一拍,失准窗也在这一拍重新起算(这一步里又计了缺口),下面两节按它量的时长不变。
+    // #459 起踢出在告警亮起之后再过 kMisalignExcludeConfirmMs(这段时间里一块都没读到、读方又计过至少两笔缺口)。kicked
+    // 是踢出 的那一拍,失准窗也在这一拍重新起算(这一步里又计了缺口),下面两节按它量的时长不变。
     const scvb::u64 kicked = rig.runUntilKickedOut(3000);
     REQUIRE(kicked != 0); // 前提:告警亮了,本轨被判持续读不到、踢出了注入集
 
@@ -3376,7 +3376,7 @@ TEST_CASE("[#459] one counted gap followed by a stalled writer (failures the rea
 {
     // 一笔缺口之后写方马上停了(宿主在静音段挂起 Input):此后的读失败是「写头停着」,读方有意不计缺口(那归 suspended)。
     // 只看「缺口之后 200 ms 一块都没读到」就会把它当成持续读不到踢出去 1 s —— 写方一恢复本该同块接回(A-8),
-    // 却要等失准窗走完。判据因此还要求起算之后读方又计过缺口。
+    // 却要等失准窗走完。判据因此还要求起算之后读方又计过缺口(至少两笔,见下一条)。
     scvb::SegmentBackendInProcess::resetAll();
     A6Rig rig;
     rig.runUntil(3000);
@@ -3411,6 +3411,60 @@ TEST_CASE("[#459] one counted gap followed by a stalled writer (failures the rea
     CHECK(a.clear != 0);
     CHECK(a.clear - a.lit == scvb::output::kMisalignRecoverMs);
     CHECK(a6CleanAfter(rig.log, a.clear));
+}
+
+TEST_CASE(
+    "[#459] a counted gap, one more written block, then a stalled writer: the one extra gap does not take the lane "
+    "out of the mix",
+    "[output][session][misalign][459]")
+{
+    // 与上一条只差一块:计缺口那一步写方照写,下一步才停。停下之后的第一块读失败比的是上一次失败时的写头,写方在那之后
+    // 写过一块,所以再计一笔;之后写头不动,不再计。[M] 的拍落在这两笔之间时,起算之后缺口恰好涨过一笔 —— 只要求「又涨过」
+    // 就会把这一段停顿当成持续读不到踢出去、闩到失准窗走完。四个相位都走,拍落在两笔之间的是 countedPhase == 0 那一格。
+    for (const scvb::u64 phase : {scvb::u64{0}, scvb::u64{10}, scvb::u64{20}, scvb::u64{30}})
+    {
+        scvb::SegmentBackendInProcess::resetAll();
+        A6Rig rig;
+        rig.runUntil(3000);
+        REQUIRE(rig.log.back().injected);
+        REQUIRE(rig.out.misalignCountRecent(1) == 0);
+        const scvb::u32 gapsBefore = rig.out.gapCount(1);
+        const scvb::u64 from = rig.now;
+        const scvb::u64 counted = a6Blip(rig, phase); // 计缺口那一步照旧先读后写
+        const scvb::u32 gapsAtCounted = rig.out.gapCount(1);
+        rig.inputWrites = false;
+        rig.step();
+        const scvb::u32 gapsAfterStall = rig.out.gapCount(1);
+        rig.runUntil(counted + 400);
+        const scvb::u32 gapsBeforeResume = rig.out.gapCount(1);
+        const int stalledReads = static_cast<int>(rig.log.back().t - counted) / static_cast<int>(kA6StepMs);
+        scvb::AudioRing::bumpEpoch(rig.in.audioRing().acquire());
+        rig.writePos = rig.readPos;
+        rig.inputWrites = true;
+        rig.step();
+        const A6Sample resumeBlock = rig.log.back();
+        rig.runUntil(rig.now + 3000);
+        const A6Stay a = a6StayOf(rig.log, from);
+        INFO("phase " << phase << ", counted " << counted << ", stalled reads " << stalledReads << ", lit +"
+                      << (a.lit - counted) << ", not injected " << a.notInjected << ", unhealthy " << a.unhealthy
+                      << ", failed reads " << a.failedReads);
+        // 前提:两笔缺口,一笔在停之前、一笔在停之后的第一块;停着的其余各块一笔都没计,而且停得比确认窗长。
+        REQUIRE(gapsAtCounted - gapsBefore == 1);
+        REQUIRE(gapsAfterStall - gapsAtCounted == 1);
+        REQUIRE(gapsBeforeResume == gapsAfterStall);
+        REQUIRE(stalledReads * static_cast<int>(kA6StepMs) >=
+                static_cast<int>(scvb::output::kMisalignExcludeConfirmMs) + 40);
+        REQUIRE(a.failedReads == 2 + stalledReads);
+        if (phase == 0)
+        {
+            REQUIRE(a.lit == counted); // 拍恰好落在两笔缺口之间:起算值不含第二笔
+        }
+        CHECK(a.notInjected == 0);
+        CHECK(a.unhealthy == 0);
+        CHECK(resumeBlock.readsOk == 1); // 写方一恢复,读方同一块读到
+        CHECK(a.clear != 0);
+        CHECK(a6CleanAfter(rig.log, a.clear));
+    }
 }
 
 TEST_CASE("[#459] one counted gap followed by hand-over failures (the writer bursts far ahead after a jump) keeps the "
@@ -3468,7 +3522,7 @@ TEST_CASE("[#459] a run of counted gaps shorter than kMisalignExcludeConfirmMs k
           "[output][session][misalign][459]")
 {
     // 宿主块很大、或跳变那一下写方突发,读不到的不止一块,而且读方一块块都计了缺口 —— 但只持续 200 ms,之后又读到了。
-    // 起算之后读方又计过缺口,只靠「一块都没读到」凑满确认窗才踢:这一段凑不满,本轨只缺这几块。
+    // 起算之后读方又计过不止两笔缺口,只靠「一块都没读到」凑满确认窗才踢:这一段凑不满,本轨只缺这几块。
     // 长度取到拍的分辨率能钉住的最紧处:起算在 3040 那一拍,最后一个还读不到的拍是 3200(起算后 160 ms),3210 那一块
     // 读到。所以 kMisalignExcludeConfirmMs ≤ 160 时这里红;拍间隔 40 ms,161..200 与 200 行为相同,大于 200 由下面
     // 「taken out kMisalignExcludeConfirmMs after the alarm」那一条的字面值钉住。
