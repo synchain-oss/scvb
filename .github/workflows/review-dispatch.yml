@@ -307,14 +307,18 @@ jobs:
       # 与中央 claude-review 同一套;模型没有 shell,也就没有 `gh pr comment` 这条写出口,总结由下一步代发。
       # base_branch:agent 模式下 action 从这个分支恢复 .claude/、CLAUDE.md 等配置路径,不传就取默认分支,
       # 会和上面签出的目标分支对不上(CLAUDE.md 是 prompt 要求先读的文件之一)。
+      # allow_fork_prs:action 从 v1.0.288 起默认跳过 fork PR(只打一条 warning,步骤仍显示成功,没有 execution_file)。
+      # 本通道就是给 fork PR 用的,所以显式打开;它只决定 action 跑不跑,触发条件仍是上面 job 的三条 if,也仍不签出 PR 代码。
+      # 另一个新输入 restrict_untrusted_prs 保持默认 true。
       # 这一步自己的超时比 job 的 20 分钟短:超时按这一步失败处理,job 还剩时间跑末尾的失败回帖。
-      - uses: anthropics/claude-code-action@5eb090f3c3afd701a0672cd32981197ca27688f6 # v1.0.253
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         id: review
         timeout-minutes: 17
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           base_branch: ${{ steps.pr.outputs.base }}
+          allow_fork_prs: "true"
           prompt: ${{ steps.cfg.outputs.prompt }}
           claude_args: ${{ steps.cfg.outputs.args }}
 
