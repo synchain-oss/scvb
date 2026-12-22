@@ -3473,6 +3473,50 @@ TEST_CASE(
     }
 }
 
+TEST_CASE("[#459] a gap, a long stall, then a rough resume: the resumed generation counts no gap, so the lane stays in "
+          "the mix",
+          "[output][session][misalign][459]")
+{
+    // 一笔缺口之后宿主挂起 Input 0.4 s,恢复的头几块又是先算 Output、读不到。宿主挂起再恢复时 Input 的时间线跳了一截
+    // ⇒ 写方换代,读方在新一代里还没读到过数据,这几块不计缺口。所以前后两段读不到不会拼成「满 200 ms 时还在涨」。
+    for (const int rough : {1, 2, 4})
+    {
+        scvb::SegmentBackendInProcess::resetAll();
+        A6Rig rig;
+        rig.runUntil(3000);
+        REQUIRE(rig.log.back().injected);
+        REQUIRE(rig.out.misalignCountRecent(1) == 0);
+        const scvb::u32 gapsBefore = rig.out.gapCount(1);
+        const scvb::u64 from = rig.now;
+        const scvb::u64 counted = a6Blip(rig, 0, /*writerStopsAfter=*/true);
+        rig.runUntil(counted + 400);
+        scvb::AudioRing::bumpEpoch(rig.in.audioRing().acquire());
+        rig.writePos = rig.readPos;
+        rig.inputWrites = true;
+        rig.outputFirst = true;
+        int roughFails = 0;
+        for (int i = 0; i < rough; ++i)
+        {
+            rig.step();
+            roughFails += rig.log.back().reads - rig.log.back().readsOk;
+        }
+        rig.outputFirst = false;
+        rig.step();
+        const A6Sample resumeBlock = rig.log.back();
+        rig.runUntil(rig.now + 3000);
+        const A6Stay a = a6StayOf(rig.log, from);
+        INFO("rough " << rough << ", rough fails " << roughFails << ", gaps " << (rig.out.gapCount(1) - gapsBefore)
+                      << ", not injected " << a.notInjected << ", unhealthy " << a.unhealthy);
+        REQUIRE(roughFails == rough); // 前提:恢复的头几块确实读不到
+        CHECK(rig.out.gapCount(1) - gapsBefore == 1);
+        CHECK(a.notInjected == 0);
+        CHECK(a.unhealthy == 0);
+        CHECK(resumeBlock.readsOk == 1);
+        CHECK(a.clear != 0);
+        CHECK(a6CleanAfter(rig.log, a.clear));
+    }
+}
+
 TEST_CASE(
     "[#459] a lane whose gaps come further apart than the [M] tick is still taken out, at the first new gap after "
     "the confirmation window",
