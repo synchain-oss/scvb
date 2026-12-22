@@ -38,13 +38,13 @@
 //   每段零未捕获异常、零 console.error。
 //
 // 删除式(未提交,人工核过;记录见 PR 描述):
-//   · 删 web/output/app.js syncUiFromState 里那句 `activateTab(ui.active_tab, { push: false })`
+//   · 删 web/output/app.js syncTabFromState 里那句 `activateTab(ui.active_tab, { push: false })`
 //     ⇒ ② ④ 的屏幕读数转红(停在 master),上行计数仍绿;
 //   · 把 app.js 模块求值期那句 `activateTab("master", { push: false })` 的 push 改成 true
 //     ⇒ ② 三条全红(上行了 master、宿主值被冲掉、屏幕停在 master),③ 的上行计数带红;
-//   · 把 syncUiFromState 那句的 push 改成 true ⇒ ②③④ 的上行计数转红,屏幕读数全绿
+//   · 把 syncTabFromState 那句的 push 改成 true ⇒ ②③④ 的上行计数转红,屏幕读数全绿
 //     (回推上行了同一个值,画面看不出来 —— 这正是要单独计数的理由);
-//   · [#481] 删 syncUiFromState 里 `unconfirmedTab` 那一段 ⇒ ⑤ ⑦ 转红;
+//   · [#481] 删 syncTabFromState 里 `if (tabHold)` 那一段 ⇒ ⑤ ⑦ ⑨ 转红;
 //     把 release 改成空函数 ⇒ ⑦ 的「以 state 为准」转红;
 //     计时从点击就开始(不等回执)⇒ ⑧ 转红;删 `!tabHold.acked` 那一项 ⇒ ⑨ 转红。
 //
