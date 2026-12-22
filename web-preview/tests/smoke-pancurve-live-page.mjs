@@ -23,6 +23,8 @@
 //   ③ **Q 滑杆**:拨一下 ⇒ 预览立刻发(不等 140 ms 防抖),防抖到点提交一次,提交之后零预览;
 //   ④ **拖动中 Ctrl+Z** ⇒ 补发一次 `previewPanCurve(v, null)`(音频回到已提交曲线),松手零提交;
 //   ⑤ **提交没被受理**(把 mock 的 setPanCurve 换成回 `{observer:true}`)⇒ 补发 null;
+//   ⑤b **引擎已切版本、回声未到时松手**(SL-451)⇒ 提交带的是捕获时的版本 1,引擎回 staleVersion,
+//      两版的曲线都不变,并补发 null;
 //   ⑥ **拖动途中点集被远端改短**(`onPointerUp` 的 `idx >= cur.length` 早退,不会走到提交)⇒ 补发 null;
 //   ⑦ 每段零 console.error、零未捕获异常。
 //
@@ -34,6 +36,7 @@
 //   J5 abortEdit() 不调 stopPreview(true) ⇒ 红在 ④ (c2);
 //   J6 armCommit() 不调 schedulePreview ⇒ 红在 ③ (q1);
 //   J7 commit() 未受理时不补发 null ⇒ 红在 ⑤ (r2);
+//   J7b commit() 的 setPanCurve 不带 srcVersion ⇒ 红在 ⑤b (s2)(s3);
 //   J8 onPointerUp 早退路径不调 stopPreview(true) ⇒ 红在 ⑥ (e3)。
 //
 // 用法:node web-preview/tests/smoke-pancurve-live-page.mjs [仓库根绝对路径]
@@ -894,6 +897,72 @@ try {
         check(await settled(), "(r4)本地态已清");
     }
     assertClean("⑤ 提交未受理");
+
+    // =========================================================================
+    log(
+        "=== ⑤b 引擎已切到 V2、回声未到时松手 ⇒ staleVersion,两版曲线都不变(SL-451)===",
+    );
+    newBucket("过期版本的提交");
+    {
+        const curves = () =>
+            evaluate(`JSON.stringify(window.__SCVB_PREVIEW__.ctl.model.snapshot
+                .versions.map((v) => v.pan_curve))`);
+        const p = await pointXY(-24, 1.5);
+        const ks = await logMark();
+        await mouse("mousePressed", p.x, p.y);
+        await mouse("mouseMoved", p.x + 2, p.y - 10);
+        await sleep(80);
+        const c0 = await curves();
+        // 切换与松手放在**同一次 evaluate**(同一个 tick):回声是异步的(SL-357),此刻必然没到,
+        // 不靠墙钟赌 250 ms 的窗。切换直接打 mock,绕过 UI 的 switchVersion。
+        const seen = await evaluate(
+            IN(`const c = gb("master-pancurve-canvas");
+                const r = c.getBoundingClientRect();
+                const fr = f.getBoundingClientRect();
+                w.__SCVB_MOCK__.setVersionActive(2);
+                const ui = w.__SCVB_OUTPUT__.curve().activeVersion;
+                c.dispatchEvent(new w.PointerEvent("pointerup", {
+                    bubbles: true, pointerId: 1, pointerType: "mouse", button: 0,
+                    clientX: ${p.x + 2} - fr.left, clientY: ${p.y - 10} - fr.top,
+                }));
+                return { ui };`),
+        );
+        eq(
+            seen.ui,
+            1,
+            "(s1)前提:引擎已在 V2,UI 仍以为是 V1(UI 侧守卫此刻比不出来)",
+        );
+        await sleep(300);
+        await mouse("mouseReleased", p.x + 2, p.y - 10);
+        const all = await logSince(ks);
+        const cm = commitsOf(all);
+        check(
+            cm.length === 1 &&
+                cm[0].a[1] === 1 &&
+                cm[0].r &&
+                cm[0].r.reason === "staleVersion",
+            `(s2)**提交带着捕获时的版本 1,引擎回 staleVersion**(实得 ${JSON.stringify(cm.map((e) => [e.a[1], e.r]))})`,
+        );
+        eq(await curves(), c0, "(s3)**V1 / V2 的曲线都一字未动**");
+        const iCommit = all.findIndex((e) => e.n === "setPanCurve");
+        const tail = previewsOf(all.slice(iCommit + 1));
+        check(
+            tail.length === 1 && tail[0].a[1] === null,
+            `(s4)没受理 ⇒ 补发 null 撤预览(实得 ${JSON.stringify(tail.map((e) => (e.a[1] === null ? "null" : "pts")))})`,
+        );
+        // 还原到 V1,⑥ 照旧在 demo 曲线上做。
+        await evaluate(IN(`w.__SCVB_MOCK__.setVersionActive(1); return true;`));
+        check(
+            await waitFor(
+                IN(`const cd = w.__SCVB_OUTPUT__.curve();
+                    return cd.activeVersion === 1 && cd.curveSig.split("|").length === 6;`),
+                5000,
+            ),
+            "(s5)已切回 V1,6 点仍在",
+        );
+        check(await settled(), "(s6)本地态已清");
+    }
+    assertClean("⑤b 过期版本的提交");
 
     // =========================================================================
     log(

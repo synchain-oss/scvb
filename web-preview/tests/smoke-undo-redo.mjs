@@ -418,7 +418,7 @@ log("=== ②b [rc-misc g] setPanCurve / setVersionName 的回执点亮撤销钮 
         "app.js:曲线编辑器的 onPanCurveCommitted 走 historyAfterPanCurve",
     );
     check(
-        /const res = await bridge\.setPanCurve\(next\);\s*(?:\/\/[^\n]*\n\s*)*onPanCurveCommitted\(res\);/.test(
+        /const res = await bridge\.setPanCurve\(next, srcVersion\);\s*(?:\/\/[^\n]*\n\s*)*onPanCurveCommitted\(res\);/.test(
             ce,
         ),
         "curve-editor.js:setPanCurve 回执交给 onPanCurveCommitted",

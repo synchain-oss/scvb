@@ -709,7 +709,10 @@ public:
     bool setTrackManual(int ch, bool isPan, float value, int& replacedSegments, int& replacedLocked);
     // 松手提交(§1.17):一次调用 = 一条撤销步。[J157] 顺带撤掉拖动预览(提交的点表与最后一份
     // 预览相同时 authority 沿用那张表,音频不开淡入窗口;不同就烘新表、照常淡入)。
-    void setPanCurve(int version, const std::vector<scvb::PanCurvePoint>& points);
+    // [#272 / SL-451] `version` = 点表捕获时的版本。≠ 当前激活版本(含越界)⇒ 返回 false、什么都不写
+    // (段真身 / 撤销栈 / 预览都不动);比对与写入在同一次持锁里。`nullopt` = 调用方没给版本 ⇒ 写此刻的
+    // 激活版本(锁内取),恒返回 true。
+    bool setPanCurve(std::optional<int> version, const std::vector<scvb::PanCurvePoint>& points);
     // [J157 / SL-447] 拖动预览(契约 §1.37 `previewPanCurve`;消息线程)。**不是** CRVS 事务:
     // 不写 crvsData_、不进撤销栈、不落盘、不回推 scvb.state。受理但这一拍没发出去(限速 / 回收闸,
     // 见 OutputAuthority::pumpPanCurvePreview)⇒ 起一个 kPanPreviewRetryMs 的重试定时器,
