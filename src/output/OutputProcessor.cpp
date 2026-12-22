@@ -26,6 +26,11 @@ namespace
 constexpr int kGroupIdMax = 8; // [J66] 1..8
 constexpr int kVersionMax = 2; // [J59] 1..2
 constexpr int kTimelineInvalidTicks = 12; // 25Hz × 0.5s(§4.2 连续无效判定)
+// [#459] 一轨读不到、计了缺口之后,读回来的第一块从 0 走这么长的去咔嗒淡入(见 renderSpan / gapRampMask_)。
+// 它不是段间过渡,不用 ADR-010 的 80 ms:那段淡入会落在每次受影响的循环开头,平均要吃掉约 40 ms 的有效电平;
+// 这里只为把「整幅接回」那一下台阶抹掉。5 ms 是常见的剪辑去咔嗒长度(48 kHz 下 240 个样本),短到听不出电平变化,
+// 又比单个样本的台阶长得多;常见块长(≥ 256)下在读回来的那一块之内就走完。
+constexpr double kGapDeClickSeconds = 0.005;
 // [SL-545] 插件自己写它的地方要标来源(leadOrigin_);ParamID 冻结(docs/PARAMETERS.md index 2)。
 constexpr const char* kLeadSelectId = "lead_select";
 
@@ -84,6 +89,13 @@ ScvbOutputAudioProcessor::ScvbOutputAudioProcessor()
       apvts(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
     setLatencySamples(0); // ADR-002:Output 不报额外 latency(对齐靠时间线,不靠 PDC)
+
+    // [#459] 缺口之后的去咔嗒增益平时恒 1。LinearSmoother 缺省是 0,而这一路只在缺口之后才设目标:
+    // 不在这里置 1 的话,prepareToPlay 之前被调用的混音路径会把每一轨乘成 0。
+    for (auto& d : gapDeClick_)
+    {
+        d.setCurrentAndTargetValue(1.0f);
+    }
 
     // [J169 / SL-568] 输出开关有两份:打印器三态求值读 outputEnabled_,音频线程的 DSP 权威读
     // session_.outputEnabled()。OutputSession 自己的成员缺省是开(核心类的缺省,本卡不动),新插实例的
@@ -198,6 +210,13 @@ void ScvbOutputAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     for (auto& f : channelFade_)
     {
         f.reset(sr, 0.080);
+    }
+    // [#459] 缺口之后的去咔嗒淡入:音频流重起,上一轮「下一块要从 0 接回」的记账与进行到一半的淡入都作废。
+    gapRampMask_ = 0;
+    for (auto& d : gapDeClick_)
+    {
+        d.reset(sr, kGapDeClickSeconds);
+        d.setCurrentAndTargetValue(1.0f);
     }
     // [SL-488] 重新 prepare = 音频流重起,上一轮「刚混进过」的记账作废。不能指望 prepare 后首段
     // 必走早退:本类 25Hz Timer 从不停,首块之前 [M] 可能已重新 claim 并把 inject 填回来;而
@@ -967,6 +986,9 @@ void ScvbOutputAudioProcessor::renderSpan(juce::AudioBuffer<float>& buffer, int 
     // 面板关轨 = 块边界上硬切一刀。现在读环按「inject 或释放中」放行,fade 目标仍按 inject
     // (释放中的轨目标 = 0),混音判据不变(仍是 hasData)。读失败 ⇒ hasData 假 ⇒ 退化为硬切,
     // 与修前同形(掉线那半本来就读不到数据,淡出救不回来)。
+    // [#459] 读失败而且计了缺口的轨,实时下不再因此被踢出注入集(OutputSession::evaluateChannels 的 excluded),
+    // 它读回来的那一块不能整幅接回:从 0 走 kGapDeClickSeconds 的短淡入(gapRampMask_ / gapDeClick_)。
+    // 缺口开头那一刀仍是硬切(数据本来就没有,上一块已经输出了)。
     scvb::u32 releasing = releasablePrev & ~inject;
     for (int ch = 0; ch < 15; ++ch)
     {
@@ -1015,13 +1037,24 @@ void ScvbOutputAudioProcessor::renderSpan(juce::AudioBuffer<float>& buffer, int 
     // 总线交叉的混音侧)同一段起步、各走 80ms,是叠乘的:该轨实际落得比单条 80ms 快,仍在 80ms 内到 0。
     const scvb::u32 live = inject | releasing;
 
+    // [#459] 离线不走去咔嗒淡入(ramp 只属于实时),记账与进行到一半的淡入一律作废,增益恒 1。
+    if (offline)
+    {
+        gapRampMask_ = 0;
+        for (auto& d : gapDeClick_)
+        {
+            d.setCurrentAndTargetValue(1.0f);
+        }
+    }
+
     // 读 live channel 的环(covered/换代/套圈判定在 ShmRingMixSource::read)。
     std::array<bool, 15> hasData{};
     std::array<scvb::u32, 15> nch{};
     scvb::u32 readOkMask = 0;
     for (int ch = 1; ch <= 15; ++ch)
     {
-        if ((live & (1u << (ch - 1))) == 0)
+        const scvb::u32 bit = 1u << (ch - 1);
+        if ((live & bit) == 0)
         {
             continue;
         }
@@ -1030,12 +1063,27 @@ void ScvbOutputAudioProcessor::renderSpan(juce::AudioBuffer<float>& buffer, int 
         {
             continue;
         }
+        const scvb::u32 gapsBefore = src.gapCount(); // 本线程写的计数,relaxed 读即可
         if (src.read(t0, trackBuf_[static_cast<std::size_t>(ch - 1)].data(), n, podEpoch_, readerBlockEnd_))
         {
             hasData[static_cast<std::size_t>(ch - 1)] = true;
             nch[static_cast<std::size_t>(ch - 1)] = src.channels();
-            releasableMask_ |= (1u << (ch - 1)); // [SL-488] 本段真混进母线 ⇒ 下一段若离开 inject 可续读淡出
-            readOkMask |= (1u << (ch - 1));
+            releasableMask_ |= bit; // [SL-488] 本段真混进母线 ⇒ 下一段若离开 inject 可续读淡出
+            readOkMask |= bit;
+            if ((gapRampMask_ & bit) != 0)
+            {
+                // [#459] 缺口之后第一次读到:这一块从 0 起走短淡入,读到即清。
+                gapRampMask_ &= ~bit;
+                auto& d = gapDeClick_[static_cast<std::size_t>(ch - 1)];
+                d.setCurrentAndTargetValue(0.0f);
+                d.setTargetValue(1.0f);
+            }
+        }
+        else if (!offline && src.gapCount() != gapsBefore)
+        {
+            // [#459] 这一块读不到而且计了缺口:读回来那一块要从 0 接回。之后不计缺口的读失败(换代交接、写方停着)
+            // 不清它,一直留到真读到为止;只是写方停着的失败(没计缺口)不置它,写方一恢复照旧整幅同块接回(A-8)。
+            gapRampMask_ |= bit;
         }
     }
     if (offline)
@@ -1091,11 +1139,13 @@ void ScvbOutputAudioProcessor::renderSpan(juce::AudioBuffer<float>& buffer, int 
         float r = 0.0f;
         for (int ch = 0; ch < 15; ++ch)
         {
-            const float fade = channelFade_[static_cast<std::size_t>(ch)].getNextValue();
+            const float chFade = channelFade_[static_cast<std::size_t>(ch)].getNextValue();
             if (!hasData[static_cast<std::size_t>(ch)])
             {
                 continue;
             }
+            // [#459] 缺口之后的去咔嗒淡入只在真混进去的样本上推进;平时恒 1,乘上去逐位不变。
+            const float fade = chFade * gapDeClick_[static_cast<std::size_t>(ch)].getNextValue();
             const auto& t = tv[static_cast<std::size_t>(ch)];
             if (nch[static_cast<std::size_t>(ch)] == 1)
             {
@@ -1221,6 +1271,10 @@ void ScvbOutputAudioProcessor::renderBypassedUnity(juce::AudioBuffer<float>& buf
         {
             continue; // 缺口 → 该轨该块静音(失准计数已在 read 内)
         }
+        // [#459] 旁路是 unity 求和、不走淡入(§5.4):这里读到了,「缺口之后要从 0 接回」的记账与进行到一半的淡入一并作废,
+        // 免得退出旁路之后的第一块凭一笔早就过去的缺口再淡入一次。
+        gapRampMask_ &= ~(1u << (ch - 1));
+        gapDeClick_[static_cast<std::size_t>(ch - 1)].setCurrentAndTargetValue(1.0f);
         hasData[static_cast<std::size_t>(ch - 1)] = true;
         srcCh[static_cast<std::size_t>(ch - 1)] = src.channels();
         anyData = true;
