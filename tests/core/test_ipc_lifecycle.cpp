@@ -9,6 +9,7 @@
 #include "support/exclusive_guard.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <thread>
 #include <type_traits>
@@ -979,6 +980,12 @@ TEST_CASE("SegmentHandle 并发 lease/release(原子裸指针无 UAF)", "[ipc][l
     std::atomic<u64> attemptPhase{0}; // 奇 = 音频线程正在 lease() 里
     std::atomic<u64> messageTicks{0}; // 消息线程已走完的拍数
     std::atomic<u64> heldAcrossGrace{0}; // 实际持满 kHoldTicks 拍的租约数(非空洞断言用)
+    // [#482] 起跑线:3000 拍真实时间只有几毫秒,音频线程被晚调度时消息线程会先跑完,一次租约都没有。
+    // 所以消息线程等音频线程第一次进入「持有」(此前必已拿过 kHoldEvery 个租约)才开始计拍;只等第一次
+    // 租约的话,音频线程随后被挂起,下面 heldAcrossGrace 那条仍可能落空。等待有上界:租约路径真坏了
+    // 就停表收工,由 join 后的 leases > 0 判红,不挂死。
+    constexpr auto kStartTimeout = std::chrono::seconds(10);
+    std::atomic<bool> firstHold{false};
 
     // 音频线程:循环 lease()/归还(只读 implPtr_ 原子裸指针)。不放断言宏,理由见 publish() 上方。
     std::thread audio([&] {
@@ -995,6 +1002,7 @@ TEST_CASE("SegmentHandle 并发 lease/release(原子裸指针无 UAF)", "[ipc][l
                 {
                     // 持有租约跨过宽限期届满(期间 attemptPhase 为偶,消息线程照常推进)。
                     const u64 start = messageTicks.load(std::memory_order_acquire);
+                    firstHold.store(true, std::memory_order_release); // 在 start 之后:起点已取到
                     while (messageTicks.load(std::memory_order_acquire) < start + kHoldTicks &&
                            !stop.load(std::memory_order_acquire))
                     {
@@ -1016,6 +1024,16 @@ TEST_CASE("SegmentHandle 并发 lease/release(原子裸指针无 UAF)", "[ipc][l
 
     // 消息线程:循环 release() + 重新发布新映射(写 implPtr_ 原子 + impl_ shared_ptr 成员)。
     std::thread message([&] {
+        const auto deadline = std::chrono::steady_clock::now() + kStartTimeout;
+        while (!firstHold.load(std::memory_order_acquire))
+        {
+            if (std::chrono::steady_clock::now() >= deadline)
+            {
+                stop.store(true, std::memory_order_release);
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         u64 nowMs = 0;
         for (int i = 0; i < 3000; ++i)
         {
