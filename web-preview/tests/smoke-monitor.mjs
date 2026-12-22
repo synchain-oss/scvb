@@ -28,6 +28,7 @@
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
+import { distTransitionProblems } from "./lib/transition-scan.mjs";
 
 const ROOT =
     process.argv[2] ||
@@ -2973,69 +2974,18 @@ log("=== ⑨ 分布图帧间补间(SL-192;web/shared/dist-motion.js)===");
         // 让「顺手把 transition 改回 all」在 node 侧就红,不必等页面级跑起来。
         {
             const html = src("web/monitor/index.html");
-            // 只查**生效的声明**,先把 CSS 注释剥掉 —— 上面那段讲这个坑的注释里逐字写着
-            // `transition: all`,不剥就会把自己的注释当成回归(与 ⑧ 节 `staleTimer`
-            // 那条同一手法:源文本断言必须先划清「代码」与「讲代码的话」)。
-            // **先剥注释,再找规则体的 `}`**。反过来的话,注释里哪天出现一个 `}`
-            // 就会把规则截断在半路,断言从此断在一段残缺文本上 —— 而它多半还是绿的。
+            // 扫描面(同名重复规则 / 派生选择器 / @media 内层 / transition-property)与白名单判据
+            // 都在 lib/transition-scan.mjs,两套冒烟共用一份;反向例子见 smoke-transition-scan.mjs。
             //
-            // 另注:下面只断「过渡集里除了 opacity 没有别的」,**不**断「hover 淡出会动画」——
+            // 另注:只断「过渡集里除了 opacity 没有别的」,**不**断「hover 淡出会动画」——
             // 高亮改的是 `data-hi`,那条路径走 rebuild()(整块 innerHTML 换新),新节点没有
             // 可过渡的旧计算值,这条 opacity 过渡其实一次都不会跑。断一个不成立的事实,
             // 等于把它写进合同。
-            const stripped = html.replace(/\/\*[\s\S]*?\*\//g, "");
-            const ruleOf = (sel) => {
-                const i = stripped.indexOf(sel + " {");
-                if (i < 0) return "";
-                return stripped.slice(i, stripped.indexOf("}", i));
-            };
-            // 按括号深度拆逗号:深度 > 0 的逗号在函数记法内部(cubic-bezier / rgb / calc),
-            // 不是过渡项之间的分隔符。
-            const topLevelSplit = (s) => {
-                const out = [];
-                let depth = 0;
-                let cur = "";
-                for (const c of s) {
-                    if (c === "(") depth++;
-                    else if (c === ")") depth--;
-                    if (c === "," && depth === 0) {
-                        out.push(cur);
-                        cur = "";
-                    } else cur += c;
-                }
-                out.push(cur);
-                return out;
-            };
-            for (const sel of [".dist-bar", ".dist-span"]) {
-                const rule = ruleOf(sel);
-                check(rule.length > 0, `找得到 ${sel} 的规则`);
-                check(
-                    !/transition:\s*all/.test(rule),
-                    `${sel} 不用 transition: all —— 几何进过渡集会把 rAF 补间叠成 300ms 低通`,
-                );
-                // 要断的性质是「过渡集里**只有** opacity」,所以用**白名单**(拆逗号,
-                // 每段都必须是 opacity),不用黑名单 —— 黑名单永远漏一批:
-                // translate / scale / rotate / padding 都不在里面,而且补不全。
-                // 用 matchAll 收**每一条** transition 声明:后一条整体覆盖前一条,
-                // 只看第一条的话 `transition: opacity .3s; transition: left .3s;` 会放行,
-                // 而实际生效的正是 left。取到 `;` 为止,**不依赖尾分号** ——
-                // 规则块最后一条声明省略分号是合法 CSS,依赖它会在合法写法上误红。
-                // (`}` 是冗余兜底:`ruleOf` 已经切在 `}` 之前,这一路走不到它。)
-                const decls = [...rule.matchAll(/transition:\s*([^;}]*)/g)].map(
-                    (m) => m[1].trim(),
-                );
-                // 拆的是**顶层**逗号:`cubic-bezier(0.2, 0.7, 0.2, 1)` 里的逗号不是分隔符。
-                // 现在靠 `var(--ease)` 把它包着才没炸 —— 哪天有人把 `--ease` 内联成字面值
-                // (tokens.css 里它就是这个 cubic-bezier),朴素的 `split(",")` 会切出四段、
-                // 后三段过不了 opacity 判据 ⇒ **在合法 CSS 上误红**,失败文案还会打成
-                // 「过渡集里有别的属性」。与刚修掉的「依赖尾分号」是同一类脆弱,换了个字符。
-                const onlyOpacity = (d) =>
-                    topLevelSplit(d).every((s) => /^opacity\b/.test(s.trim()));
-                check(
-                    decls.length > 0 && decls.every(onlyOpacity),
-                    `${sel} 的过渡集里只有 opacity、没有别的属性(实得 "${decls.join(" | ")}")`,
-                );
-            }
+            const problems = distTransitionProblems(html);
+            check(
+                problems.length === 0,
+                `柱体/横线的过渡集里只有 opacity(几何进过渡集会把 rAF 补间叠成 300ms 低通):${problems.join(";")}`,
+            );
         }
     }
 
