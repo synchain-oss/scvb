@@ -461,10 +461,12 @@ void OutputSession::evaluateChannels(u64 nowMs)
         // 现在只有「缺口之后持续读不到」才掉线,三条同时成立:
         //   ① 自 [M] 看到「失准 ∧ 缺口之后一块都没读到」那一拍起算,已满 kMisalignExcludeConfirmMs;
         //   ② 起算以来 readOkCount 没变:读到过一块就重新起算(读一块缺一块的轨不是持续读不到);
-        //   ③ 起算以来 gapCount 又涨了至少 kMisalignExcludeMinNewGaps 笔:读方自己还在一次次判「写方在推进却读不到」。
+        //   ③ 满 kMisalignExcludeConfirmMs 的那一拍或之后,[M] 又看到 gapCount 涨:读方这时还在判「写方在推进却读不到」。
         //      只看①②的话,一笔缺口之后接着一段读方有意不计的读失败(换代交接、写方停着)也会被当成持续读不到踢出去,
-        //      循环回跳本身就可能是这个形状;只要求再涨一笔也不够,理由见该常量。H3、接线错误每个推进的块都计缺口,
-        //      时序不受这一条影响(块长超过约 100 ms 时等到第二笔)。
+        //      循环回跳本身就可能是这个形状;只看「起算以来又涨过」也不够 —— 停下之前可能还多计了几笔。
+        //      H3、接线错误每个推进的块都计缺口:块长不超过一拍时就在满 200 ms 那一拍踢出。
+        //      misalignedSinceMs_ 就是 [M] 最近一次看到缺口增长的时刻,①③合成下面一个比较。加法写在右边:离线切回实时后
+        //      它可能早于起算点,相减会下溢。
         // 判了就闩到失准窗走完(!misaligned:[M] 连续 kMisalignRecoverMs 没看到新缺口;不等横幅归零 —— 那还要正向在场,
         // 见下面恢复判定,被移出的轨不读、不可能在场):退出注入集之后 [A] 还会把 80 ms 淡出读完,那几块读到了也不让它
         // 下一拍就回来。闩开之后照旧在线、照旧注入,与修前「1 s 窗走完放回」相同;还读不到就等读方再计缺口、再确认一次。
@@ -489,10 +491,8 @@ void OutputSession::evaluateChannels(u64 nowMs)
                 unreadMarked_[idx] = true;
                 unreadSinceMs_[idx] = nowMs;
                 unreadOkAtMark_[idx] = okNow;
-                unreadGapsAtMark_[idx] = gc;
             }
-            if (unreadMarked_[idx] && nowMs - unreadSinceMs_[idx] >= kMisalignExcludeConfirmMs &&
-                gc - unreadGapsAtMark_[idx] >= kMisalignExcludeMinNewGaps)
+            if (unreadMarked_[idx] && misalignedSinceMs_[idx] >= unreadSinceMs_[idx] + kMisalignExcludeConfirmMs)
             {
                 excludedLatched_[idx] = true;
             }
@@ -540,9 +540,8 @@ void OutputSession::evaluateChannels(u64 nowMs)
         //   「在跑」)时看门狗不会触发(没有在写的写头),这里保持在线,恢复无缝;Output 被停调而 Input 在写,
         //   由看门狗的 hold 闩住(上面 held,本条服从它:被闩的轨不因挂起被保持在线)。两者互为镜像。
         // · 心跳陈旧照旧掉线(hbFresh);缺口之后持续读不到的轨照旧掉线(¬excluded,#459),失准恢复判据(dataHealthy;
-        //   [A-6] 起另要求正向在场,见上)不因挂起放宽。写头停着的读失败不计缺口,所以一笔缺口之后随即挂起的轨
-        //   不会被判掉线;写方又写了一块才挂起的,挂起后的第一块读失败还会再计一笔,但也只有这一笔,凑不满
-        //   kMisalignExcludeMinNewGaps。
+        //   [A-6] 起另要求正向在场,见上)不因挂起放宽。写头停着的读失败不计缺口,所以缺口之后
+        //   kMisalignExcludeConfirmMs 之内挂起的轨不会被判掉线,挂起前后多计的那几笔不算数。
         // · 「挂起」照常上桥(stallEpisode_ → ChannelConnInfo::suspended,中性提示);Input 面板在宿主挂起期间
         //   仍显示「已连接」(用户裁定 U3(c))。
         // · 宿主因总线输入静音而停调 Output(H2)仍走 KI-6 路径,本条不涉及。

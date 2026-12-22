@@ -842,7 +842,7 @@ TEST_CASE("HOST N2a: Output-first only for the first blocks - present right afte
 // 跨过至少一次「失准窗满 → 放回注入集 → 宽限走完又踢出」)。
 // 计时起点 = waitUntilHandedOver 返回(Input 侧静音之后再过约 120 ms)。
 // 「不灭」是 A-6 的第二半:告警亮起后本轨被判持续读不到、踢出注入集(#459 起在告警之后再确认 kMisalignExcludeConfirmMs:
-// 这段时间里一块都没读到、读方又计过至少两笔缺口),read() 不再被调,1 s 后「无新缺口 ∧ 数据在推进」照样成立 —— 恢复还要求
+// 这段时间里一块都没读到、读方还在计缺口),read() 不再被调,1 s 后「无新缺口 ∧ 数据在推进」照样成立 —— 恢复还要求
 // 本轨自上一笔缺口以来确实读到过数据(正向在场),否则横幅会以约 1 s 的周期假恢复。
 // [B 线 M12b-fix] 「0.5 s 内亮」按读方时间线(样本)判,不按墙钟:告警来自 [A] 的缺口计数(misalignCount 直读
 // gapCount,不等 [M] 的拍),而开始计缺口的宽限是 max(200 ms 读方时间线, …)、**按样本计**(ShmRingMixSource::
