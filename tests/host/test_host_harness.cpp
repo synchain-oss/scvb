@@ -841,8 +841,9 @@ TEST_CASE("HOST N2a: Output-first only for the first blocks - present right afte
 // N2b:Output-first 一直持续(H3)。目标(A-6):交给 Output 之后 0.5 s 内亮「路由失准」,持续期间不灭(看 3 s:
 // 跨过至少一次「失准窗满 → 放回注入集 → 宽限走完又踢出」)。
 // 计时起点 = waitUntilHandedOver 返回(Input 侧静音之后再过约 120 ms)。
-// 「不灭」是 A-6 的第二半:告警亮起后失准把本轨踢出注入集、read() 不再被调,1 s 后「无新缺口 ∧ 数据在推进」照样
-// 成立 —— 恢复还要求本轨自上一笔缺口以来确实读到过数据(正向在场),否则横幅会以约 1 s 的周期假恢复。
+// 「不灭」是 A-6 的第二半:告警亮起后本轨被判持续读不到、踢出注入集(#459 起在告警之后再确认 kMisalignExcludeConfirmMs:
+// 这段时间里一块都没读到、读方还在计缺口),read() 不再被调,1 s 后「无新缺口 ∧ 数据在推进」照样成立 —— 恢复还要求
+// 本轨自上一笔缺口以来确实读到过数据(正向在场),否则横幅会以约 1 s 的周期假恢复。
 // [B 线 M12b-fix] 「0.5 s 内亮」按读方时间线(样本)判,不按墙钟:告警来自 [A] 的缺口计数(misalignCount 直读
 // gapCount,不等 [M] 的拍),而开始计缺口的宽限是 max(200 ms 读方时间线, …)、**按样本计**(ShmRingMixSource::
 // unreadGrace,离线导出同一条规则)。用例每块泵 10 ms:Windows 上一块 ≈ 实时,两种量相同(实测 80–83 ms);mac CI
@@ -863,8 +864,8 @@ TEST_CASE("HOST N2b: persistent Output-first - misalign is raised within 0.5 s o
     double firstAlarmMs = -1.0; // 墙钟(只记录)
     double firstAlarmAudioMs = -1.0; // t0 之后 Output 走过的样本,折成毫秒(判据)
     int offAfterOn = 0;
-    // Input 侧看到的 connected_mask 本位:告警期间本轨被失准踢出、1 s 失准窗一满放回、宽限走完又踢出。量最长的一段
-    // 连续断开(墙钟):它必须远短于 Input 的 5 s 滞回,否则 Input 会切直通、把原声放进总线。
+    // Input 侧看到的 connected_mask 本位:告警期间本轨被判持续读不到、踢出,1 s 失准窗一满放回、宽限走完又踢出。量最长
+    // 的一段连续断开(墙钟):它必须远短于 Input 的 5 s 滞回,否则 Input 会切直通、把原声放进总线。
     double maskOffSince = -1.0;
     double maxMaskOffMs = 0.0;
     for (double now = t0; now - t0 < 3000.0; now = juce::Time::getMillisecondCounterHiRes())
@@ -897,7 +898,7 @@ TEST_CASE("HOST N2b: persistent Output-first - misalign is raised within 0.5 s o
     CHECK(firstAlarmMs >= 0.0);
     CHECK(firstAlarmAudioMs <= 500.0);
     CHECK(offAfterOn == 0);
-    CHECK(maxMaskOffMs >= 500.0); // 告警确实把本轨踢出过(online 只经由 misaligned 受影响)
+    CHECK(maxMaskOffMs >= 500.0); // 本轨确实被踢出过(#459 起只有持续读不到才踢,H3 正是这一形)
     CHECK(maxMaskOffMs < 2000.0); // 按现机制约 1 s;失准窗或放回的条件被意外拉长时这里先红
     WARN("N2b: first alarm " << firstAlarmAudioMs << " ms of audio / " << firstAlarmMs
                              << " ms wall, longest connected_mask-off stretch " << maxMaskOffMs << " ms");
@@ -913,8 +914,9 @@ TEST_CASE("HOST N2b: persistent Output-first - misalign is raised within 0.5 s o
     REQUIRE(r.waitUntilInjected());
     REQUIRE(waitUntilHandedOver(r)); // 这一轨已交给 Output:connected_mask 本位已置、Input 侧目标档是静音……
     // ……此后 Input 一直静音(逐段采样;这一段不到 1 s,只是前提,不判通断周期 —— 那一条在判据用例里量)。[A-6] 起
-    // 这里不再要求 connected_mask 本位一直在:告警亮起后失准把本轨踢出 connected_mask / 注入集,1 s 后放回、宽限走完
-    // 又踢出(online 只经由 misaligned 受影响)—— 本位按约 1 s 的周期通断,采样落在哪一边看相位。
+    // 这里不再要求 connected_mask 本位一直在:告警亮起后本轨被判持续读不到(#459 起告警之后再确认
+    // kMisalignExcludeConfirmMs),踢出 connected_mask / 注入集,1 s 后放回、宽限走完又踢出 —— 本位按约 1 s 的周期通断,
+    // 采样落在哪一边看相位。
     int passthroughSamples = 0;
     for (int i = 0; i < 40; ++i)
     {
@@ -926,6 +928,252 @@ TEST_CASE("HOST N2b: persistent Output-first - misalign is raised within 0.5 s o
     // 修复前后都成立:A-6 让它报警,但 Output-first 下这段数据在 Output 读的那一刻还没写。
     CHECK(r.out.meterSnapshot().trackPeak[kTestChannel - 1] == 0.0f);
     WARN("N2b: misalignCount " << r.out.misalignCount(kTestChannel) << " gapCount " << r.out.gapCount(kTestChannel));
+}
+
+// ---------------------------------------------------------------------------
+// [#459] 实时下一笔瞬时缺口只缺读不到的那几块:本轨不被踢出注入集、connected_mask 本位不掉,读回来的那一块从 0 走
+// 几毫秒的去咔嗒淡入(OutputProcessor 的 gapRampMask_ / kGapDeClickSeconds,不是 ADR-010 的 80 ms 段间过渡)。
+// 修前:[M] 一看到缺口就把本轨踢出注入集整整 1 s(REAPER 开 anticipative FX 时循环回跳偶发,整圈无声约 1 s)。
+// 这几条用直流素材(常数源经恒定增益还是常数,淡入的形状逐样本看得出来),失败与读回的那几块之间不泵消息:
+// [M] 一拍都不跑,看的是 [A] 自己的行为。
+// ---------------------------------------------------------------------------
+namespace
+{
+constexpr float kGapDcLevel = 0.25f;
+// 读回来的那一块里,这个样本起必须已经回到满幅:10 ms,远短于 80 ms 的段间过渡(那条斜坡在这里才到约 1/8)。
+constexpr int kGapDeClickDoneBy = 480;
+
+// 一块:Input 喂直流 level,按 r.outputFirst_ 的顺序跑;inputRuns = false 是宿主这一块没调 Input(挂起)。不泵消息。
+void runDcBlock(Rig& r, float level, bool inputRuns = true)
+{
+    for (int c = 0; c < r.inBuf.getNumChannels(); ++c)
+    {
+        juce::FloatVectorOperations::fill(r.inBuf.getWritePointer(c), level, r.inBuf.getNumSamples());
+    }
+    r.outBuf.clear();
+    if (r.outputFirst_)
+    {
+        r.out.processBlock(r.outBuf, r.midi);
+        if (inputRuns)
+        {
+            r.in.processBlock(r.inBuf, r.midi);
+        }
+    }
+    else
+    {
+        if (inputRuns)
+        {
+            r.in.processBlock(r.inBuf, r.midi);
+        }
+        r.out.processBlock(r.outBuf, r.midi);
+    }
+    r.ph.timeSamples += kBlock;
+}
+
+// 交给 Output、本代读到过数据(此后的读失败按旧口径计缺口)、80 ms 注入淡入与总线交叉都走完,再改喂直流跑几块。
+// 返回 Output 的稳态输出(L 声道;直流下整块恒定)。
+float settleDcForGap(Rig& r)
+{
+    r.ph.playing = true;
+    REQUIRE(r.waitUntilInjected());
+    REQUIRE(waitUntilHandedOver(r));
+    REQUIRE(r.waitUntilOutputReads());
+    r.runBlocks(40, 0.25f, /*pumpEveryN=*/1, /*pumpMs=*/10);
+    for (int b = 0; b < 16; ++b)
+    {
+        runDcBlock(r, kGapDcLevel);
+    }
+    const float steady = std::fabs(r.outBuf.getSample(0, kBlock - 1));
+    REQUIRE(steady > 0.05f);
+    REQUIRE(std::fabs(r.outBuf.getSample(0, 0)) == Catch::Approx(steady).margin(1e-4));
+    REQUIRE(r.out.misalignCount(kTestChannel) == 0);
+    return steady;
+}
+
+// 两块先算 Output:第一块写头还没动(只记饿读),第二块写方在推进 ⇒ 已读到过数据的这一代计一笔缺口。两块都没声。
+void counted459Blip(Rig& r)
+{
+    const auto gapsBefore = r.out.gapCount(kTestChannel);
+    r.outputFirst_ = true;
+    runDcBlock(r, kGapDcLevel);
+    CHECK(r.outBuf.getMagnitude(0, kBlock) == 0.0f); // 读不到的这一块:这一轨静音
+    runDcBlock(r, kGapDcLevel);
+    CHECK(r.outBuf.getMagnitude(0, kBlock) == 0.0f);
+    r.outputFirst_ = false;
+    REQUIRE(r.out.gapCount(kTestChannel) - gapsBefore == 1u); // 前提:第二块计了缺口
+}
+
+// 这一块(读回来的第一块)是从 0 起的短淡入:第一个样本近 0、一路不降、kGapDeClickDoneBy 起回到满幅。
+void checkDeClickBlock(const Rig& r, float steady)
+{
+    const float* l = r.outBuf.getReadPointer(0);
+    bool monotonic = true;
+    for (int i = 1; i < kBlock; ++i)
+    {
+        monotonic = monotonic && std::fabs(l[i]) + 1e-6f >= std::fabs(l[i - 1]);
+    }
+    INFO("steady " << steady << ", first sample " << l[0] << ", sample " << kGapDeClickDoneBy << " "
+                   << l[kGapDeClickDoneBy] << ", last " << l[kBlock - 1]);
+    CHECK(std::fabs(l[0]) <= 0.02f * steady); // 修前:整幅接回,第一个样本就是满幅
+    CHECK(monotonic);
+    CHECK(std::fabs(l[kGapDeClickDoneBy]) >= 0.99f * steady); // 80 ms 的段间过渡在这里才到约 1/8
+    CHECK(std::fabs(l[kBlock - 1]) == Catch::Approx(steady).margin(0.01 * steady));
+}
+} // namespace
+
+TEST_CASE(
+    "HOST #459: a two-block Output-first blip mid-play mutes only those blocks and fades back in within a few ms; "
+    "connected_mask never drops",
+    "[host][t37][L6][459]")
+{
+    Rig r;
+    const float steady = settleDcForGap(r);
+    counted459Blip(r);
+    CHECK(r.out.misalignCount(kTestChannel) > 0); // 横幅照亮(misalignCount 直读缺口计数,不等 [M] 拍)
+
+    runDcBlock(r, kGapDcLevel); // 读回来的那一块
+    checkDeClickBlock(r, steady);
+    runDcBlock(r, kGapDcLevel); // 再下一块:满幅
+    CHECK(std::fabs(r.outBuf.getSample(0, 0)) == Catch::Approx(steady).margin(0.01 * steady));
+
+    // 之后照常泵消息:本轨一直在注入集里、connected_mask 本位一直在(Input 不转「不健康」、不直通)、每块都有它;
+    // 横幅亮满失准窗之后撤下(墙钟量,本仓惯例上界 1.5 s)。修前:第一拍就踢出,本位断开、这一轨无声约 1 s。
+    int maskOffSamples = 0;
+    int passthroughSamples = 0;
+    int silentBlocks = 0;
+    int blocks = 0;
+    double clearMs = -1.0;
+    const double t0 = juce::Time::getMillisecondCounterHiRes();
+    for (double now = t0; now - t0 < 3000.0 && (now - t0 < 1500.0 || clearMs < 0.0);
+         now = juce::Time::getMillisecondCounterHiRes())
+    {
+        r.runBlocks(1, kGapDcLevel, /*pumpEveryN=*/1, /*pumpMs=*/10);
+        const double tNow = juce::Time::getMillisecondCounterHiRes();
+        if (tNow - t0 < 1500.0)
+        {
+            ++blocks;
+            silentBlocks += r.outBuf.getMagnitude(0, kBlock) > 0.0f ? 0 : 1;
+            const auto snap = r.in.bridgeTickSnapshot();
+            maskOffSamples += snap.conn.maskBit ? 0 : 1;
+            passthroughSamples += snap.passthrough ? 1 : 0;
+        }
+        if (clearMs < 0.0 && r.out.misalignCount(kTestChannel) == 0)
+        {
+            clearMs = tNow - t0;
+        }
+    }
+    INFO("blocks " << blocks << ", connected_mask off " << maskOffSamples << ", passthrough " << passthroughSamples
+                   << ", silent blocks " << silentBlocks << ", banner cleared after " << clearMs << " ms");
+    REQUIRE(blocks > 0);
+    CHECK(maskOffSamples == 0);
+    CHECK(passthroughSamples == 0);
+    CHECK(silentBlocks == 0);
+    CHECK(clearMs >= 0.0);
+    CHECK(clearMs <= 1500.0);
+}
+
+TEST_CASE("HOST #459: after a counted gap the lane stays faded out through uncounted failures until data returns",
+          "[host][t37][L6][459]")
+{
+    // 缺口之后宿主接着挂起 Input 两块:第一块写方自上一次失败以来推进过(照计缺口),第二块写头停着(只记饿读、不计缺口)。
+    // 「从 0 接回」要一直留到真读到那一块,中间不计缺口的读失败不能把它清掉。
+    Rig r;
+    const float steady = settleDcForGap(r);
+    counted459Blip(r);
+    runDcBlock(r, kGapDcLevel, /*inputRuns=*/false);
+    CHECK(r.outBuf.getMagnitude(0, kBlock) == 0.0f);
+    runDcBlock(r, kGapDcLevel, /*inputRuns=*/false);
+    CHECK(r.outBuf.getMagnitude(0, kBlock) == 0.0f);
+    // Input 恢复:它的时间线跳了两块 ⇒ 写方换代,读方交接。跑到第一块有声的为止;每块只泵 2 ms(远不到
+    // kMisalignExcludeConfirmMs,[M] 不会因为这几块判它持续读不到)。
+    int firstAudible = -1;
+    for (int b = 0; b < 16 && firstAudible < 0; ++b)
+    {
+        runDcBlock(r, kGapDcLevel);
+        if (r.outBuf.getMagnitude(0, kBlock) > 0.0f)
+        {
+            firstAudible = b;
+        }
+        else
+        {
+            Rig::pumpMessages(2);
+        }
+    }
+    INFO("first audible block after the Input resumed " << firstAudible);
+    REQUIRE(firstAudible >= 0);
+    checkDeClickBlock(r, steady);
+}
+
+TEST_CASE(
+    "HOST #459: a one-block Output-first blip (not counted as a gap) is a plain one-block hole; the next block is "
+    "at full level",
+    "[host][t37][L6][459]")
+{
+    // 只先算一块 Output:读方只记饿读、不计缺口(写方是停着还是在走,一个采样判不出来)。这种失败不钉淡入 —— 与 A-8
+    // 「写方一恢复同块接回」同一个口径,下一块整幅。
+    Rig r;
+    const float steady = settleDcForGap(r);
+    const auto gapsBefore = r.out.gapCount(kTestChannel);
+    r.outputFirst_ = true;
+    runDcBlock(r, kGapDcLevel);
+    r.outputFirst_ = false;
+    CHECK(r.outBuf.getMagnitude(0, kBlock) == 0.0f);
+    REQUIRE(r.out.gapCount(kTestChannel) == gapsBefore); // 前提:这一块没计缺口
+    runDcBlock(r, kGapDcLevel);
+    CHECK(std::fabs(r.outBuf.getSample(0, 0)) == Catch::Approx(steady).margin(0.01 * steady));
+}
+
+TEST_CASE("HOST #459: a counted gap, then the host bypasses the Output: back from bypass at full level, not faded in "
+          "again",
+          "[host][t37][L6][459]")
+{
+    // 旁路路径是 unity 求和、不走淡入(§5.4)。旁路期间读到了这一轨,「缺口之后从 0 接回」就作废:退出旁路的第一块
+    // 不能凭一笔早已过去的缺口再淡入一次。
+    Rig r;
+    const float steady = settleDcForGap(r);
+    counted459Blip(r);
+    for (int b = 0; b < 8; ++b)
+    {
+        for (int c = 0; c < r.inBuf.getNumChannels(); ++c)
+        {
+            juce::FloatVectorOperations::fill(r.inBuf.getWritePointer(c), kGapDcLevel, r.inBuf.getNumSamples());
+        }
+        r.outBuf.clear();
+        r.in.processBlock(r.inBuf, r.midi);
+        r.out.processBlockBypassed(r.outBuf, r.midi);
+        r.ph.timeSamples += kBlock;
+    }
+    REQUIRE(r.outBuf.getMagnitude(0, kBlock) > 0.0f); // 前提:旁路路径读到了这一轨
+    runDcBlock(r, kGapDcLevel); // 退出旁路的第一块
+    CHECK(std::fabs(r.outBuf.getSample(0, 0)) == Catch::Approx(steady).margin(0.01 * steady));
+}
+
+TEST_CASE("HOST #459: a counted gap still pending when the host switches to offline does not fade in the export",
+          "[host][t37][L6][459]")
+{
+    // 实时下计了缺口、还没读回来,宿主就切到离线(不重新 prepare:JUCE 的 VST3 / AU 外壳允许,见 syncNonRealtimeFlag)。
+    // 去咔嗒淡入只属于实时,离线路径逐字不变(IPC_CONTRACT §4):离线读到的第一块整幅,不能凭实时那笔缺口从 0 淡入。
+    // 反向 = 删掉 renderSpan 里离线分支对 gapRampMask_ / gapDeClick_ 的复位 ⇒ 离线第一次读到时消费掉实时留下的位,
+    // 这一块从 0 起淡入,本条红。不泵消息:[M] 一拍都不跑,离线读哪些轨用的是最后一拍实时发布的判定。
+    Rig r;
+    const float steady = settleDcForGap(r);
+    counted459Blip(r);
+    r.in.setNonRealtime(true);
+    r.out.setNonRealtime(true);
+    int firstAudible = -1;
+    for (int b = 0; b < 16 && firstAudible < 0; ++b)
+    {
+        runDcBlock(r, kGapDcLevel);
+        if (r.outBuf.getMagnitude(0, kBlock) > 0.0f)
+        {
+            firstAudible = b;
+        }
+    }
+    INFO("first audible offline block " << firstAudible << ", steady " << steady << ", first sample "
+                                        << r.outBuf.getSample(0, 0));
+    REQUIRE(firstAudible >= 0);
+    CHECK(std::fabs(r.outBuf.getSample(0, 0)) == Catch::Approx(steady).margin(0.01 * steady));
+    CHECK(std::fabs(r.outBuf.getSample(0, kBlock - 1)) == Catch::Approx(steady).margin(0.01 * steady));
 }
 
 // ---------------------------------------------------------------------------

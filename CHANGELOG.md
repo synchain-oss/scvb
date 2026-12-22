@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+### ⚠️ 契约变更
+
+- **IPC 契约和桥面契约补了「实时瞬时失准」的说明,不改布局和 abi**:实时下失准不再等于这一轨掉线,只有缺口之后持续读不到的轨才清 `connected_mask` 位、移出混音(自 Output 看到缺口之后一块都没读到起满 200 ms、而且读方这时还在计缺口;移出之后到失准窗走完、连续 1 秒没看到新缺口才放回,不等横幅撤下)。`docs/IPC_CONTRACT.md` §4 加「[实时瞬时失准] 注」,`docs/SCVB_CONTRACT.md` §2.3「失准成因与恢复」一行加 [#459] 补充;`misalignCount`、ctrl 段 `gap_count`、「路由失准」横幅的口径都不变,离线不变(变更文档 `docs/contract-changes/20261220-realtime-transient-misalign.md`)(#463)
+
 ### 变更
 
 - **macOS:插件窗口的缩放改走 WebKit 原生页面缩放,档位全部开放;SCVB Output 新开时默认 80%**:以前系统 WebKit 是旧坐标语义时,缩放被锁在 100%,笔记本屏幕上 Output 的窗口偏大也改不小。原先以为只有 Safari 低于 26.4 才这样,CI 上 Safari 27.2 的 WKWebView 量到的也是旧语义。现在三个插件的缩放都交给 WKWebView 的 `pageZoom`,页面里的 CSS zoom 恒为 1,点击不会因为缩放落偏;某个宿主里原生缩放没生效时,界面自动退回以前的做法(旧语义下锁 100%)。全局默认档位和工程里存的档位仍然优先;Windows 上行为不变。CI 上的真 WebKit 探针逐档核过视口、元素位置和真实鼠标点击,**还没在 LUNA 真机上确认**,见 KI-16。(#450)
@@ -17,6 +21,7 @@
 - **Claude 评审改用 Opus 5.6**:`claude-review` 由调用方显式传 `model: claude-opus-5-6`,不再用中央默认值,workflow 名改为 `Claude PR Review (Opus 5.6)`;`review-dispatch`(`/review`)用同一个模型,`claude-code-action` 从 main 上的提交(Claude Code 2.1.280)改钉 tag `v1.0.253`(Claude Code 2.1.303,与中央 workflow 相同),模型工具拒绝清单补上 `Read(//github/**)`,与中央一致。触发面与检查名不变。
 ### 修复
 
+- **循环回跳、播放中定位之后偶尔读不到一块,不再让这条人声轨整整约 1 秒没声**:REAPER 7 开着 anticipative FX 实时循环播放时,测试者 135 圈里有 13 圈出现。现在只少读不到的那一块(512 / 48 kHz 约 10 毫秒),读回来那一块约 5 毫秒淡入;「路由失准」横幅照旧亮约 1 秒后自行撤下。缺口之后持续读不到的轨(人声轨没送进这条总线、宿主先算总线一类)照旧移出混音,只是晚约 0.2 秒。离线导出不变。读不到的根因(推测是循环回跳那一刻写方和读方真并发,还没在真宿主上确认)还没修,见 KI-11 第 8 条。「只少一块、约 5 毫秒淡入」来自测试台架,修复之后还没在 REAPER 上复测。(#463)
 - **mac 版插件不再受环境变量 `SCVB_IPC_LOCK_DIR` 影响**:这个变量原本只是测试用来隔离共享内存锁目录的开关,但发布版里同样会读它,宿主和进程外的 AU 托管服务只有一边设了它,就可能互相把对方的活段清掉。现在插件的锁目录不再受这个变量影响,一律用默认位置;测试仍能隔离锁目录。段名、布局和 abi 不变。(#448)
 - **macOS 安装说明补上 LUNA 找 VST3 的位置**:LUNA 只在系统目录 `/Library/Audio/Plug-Ins/VST3` 里找 VST3,按默认步骤装到 `~/Library/Audio/Plug-Ins/VST3` 的 `.vst3` 它扫不出来;AU 装在 `~/Library` 能用(用户 2026-11-07 在 LUNA 上用 Synchain 的另一个插件实测)。
   macOS zip 的 `INSTALL.txt`、两份 README、用户手册 FAQ、DAW_COMPATIBILITY 的 LUNA 节与 LUNA 验收包都改成:在 LUNA 里用 AU,一定要用 VST3 就给这台 Mac 的所有用户安装到系统目录,并删掉 `~/Library` 下的旧副本。安装命令本身不变(#447)
