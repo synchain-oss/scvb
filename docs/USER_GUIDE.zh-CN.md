@@ -224,7 +224,7 @@ Input 是单页:channel 选择、组选择、连接状态、电平、直通/静�
 
 Input 的首启导览里也有这一步(第一次打开 Input 时自动出现;之后点 Input 窗口右下角的「?」随时重看)。完整条目见 [KNOWN_ISSUES.md](KNOWN_ISSUES.md) 的 KI-4。
 
-从 REAPER 窗口离线导出时,偶尔会得到一个整个无声的文件:一层工程上实测 68 次里有 1 次,原因还没查清,见 [KNOWN_ISSUES.md](KNOWN_ISSUES.md) 的 KI-27。导出之后看一眼波形,无声就再导出一次。
+从 REAPER 窗口离线导出时,偶尔会得到一个整个无声的文件:一层工程上实测 68 次里有 1 次,不插任何插件的工程也出现过,原因还没查清,见 [KNOWN_ISSUES.md](KNOWN_ISSUES.md) 的 KI-27。导出之后看一眼波形,无声就再导出一次。
 
 ## 嵌套:两层 SCVB
 
