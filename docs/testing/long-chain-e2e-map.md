@@ -233,7 +233,8 @@ A1/B13 没有一句叫他关)——于是链全绿、用户侧功能等于不存
 2. **`tests/support/peer_spawn.h:6-10` 的待办未清**:`tests/ipc/test_ipc_contract.cpp:60-274` 至今
    保留一份 200 余行的功能等价副本(当初为避开 IPC-16 修复那一路的合并冲突),而 IPC-16 早已合入。
    合并时要给 `peer_spawn.h` 补一个只有本地副本才有的 `csvU64Hex()`。
-3. **`tests/ipc/` 的防串扰靠人工静态分配 channel/group 号**(ch1..ch15、g1/g2/g3 已排满),
+3. **`tests/ipc/` 的防串扰靠人工静态分配 channel/group 号**(ch1..ch15;组号用 g3/g4/g6/g7/g8,
+   不用 g1/g2,各套占用见 `tests/support/exclusive_guard.h` 头注的表),
    只在 `IPC-12b`/`IPC-17` 两处调了 `resetRegistry()`。新增跨进程用例若复用已占号段,
    复现的会是 `test_ipc_contract.cpp:485-489` 注释里那类「陈旧 geometry → 哈希偶发漂移」的 flake,
    而不是可读的失败。扩这批用例前建议先补一个「按用例名派生段后缀」的段名工具。
