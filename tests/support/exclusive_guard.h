@@ -6,16 +6,17 @@
 //
 // ## 为什么四套共用一把,而不是各自一把
 //
-// 固定组号在四套之间**大面积重叠**,八个组没有一个是独占的(SL-324 三通道枚举):
+// 固定组号在四套之间**大面积重叠**,g3-g8 没有一个是独占的(SL-324 三通道枚举):
 //
-//     g1  scvb_tests(test_ipc_lifecycle) / host(MonoMultiRig 经越界回落) / ipc(--group=1 ×37 + resetRegistry ×6)
-//     g2  scvb_tests(output/input_session) / monitor(kGroupA) / ipc
-//     g3  ipc(kGroup、--group=3、segmentRegistryName(3)) / host(本卡把 MonoMultiRig 迁到这里)
-//     g4  monitor(kGroupA) / host
+//     g1  scvb_tests(test_ipc_lifecycle,进程内后端)
+//     g2  scvb_tests(output/input_session,进程内后端)
+//         [#31] 真实共享内存一律不用 g1 / g2:它们归正在运行的宿主会话,见 test_groups.h
+//     g3  ipc(kGroup、--group=3、segmentRegistryName(3)) / monitor(M07b) / host(本卡把 MonoMultiRig 迁到这里)
+//     g4  monitor(kGroupA) / host / ipc(kMainGroup、VIZ-1)
 //     g5  monitor(kGroupB) / host(kFromGroup)
-//     g6  monitor(kGroup) / host(kOtherGroup、kToGroup) / ipc(kProbeGroup)
-//     g7  monitor(kGroup,还 spawn viz-publisher 真建 g7.viz) / host(kTestGroup) / ipc(VIZ-2)
-//     g8  host(kNoWriterGroup) / ipc(--group=8 claimer)
+//     g6  monitor(kGroup) / host(kOtherGroup、kToGroup) / ipc(kProbeGroup、VIZ-4)
+//     g7  monitor(kGroup,还 spawn viz-publisher 真建 g7.viz) / host(kTestGroup) / ipc(VIZ-2、kSecondGroup)
+//     g8  monitor(MON-CHAIN) / host(kNoWriterGroup) / ipc(--group=8 claimer、IPC-P1/P2 的 audio.ch14)
 //
 // 段名 `SynchainSCVB.v1.g{G}.…` 是**全机唯一**的,所以「每套一把锁」挡得住同套并发、
 // **挡不住跨套件**:#204 给 host、#206 给 ipc 各加一把之后,ipc 的 VIZ-2 仍会被 host 或
