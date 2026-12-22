@@ -883,7 +883,14 @@ try {
             return true;
         `),
         );
-        await sleep(400);
+        // [#486] 等到补间器走到这个值再取快照,不睡定长;等不到也照常取,由下面的断言判红。
+        await waitFor(
+            IN(`
+            const dg = w.__SCVB_OUTPUT__.distMotion();
+            return dg.shown.some((r) => r.ch === 1 && r.pan === ${KNOWN_PAN});
+        `),
+            6000,
+        );
         const back = await evaluate(
             IN(`
             const dg = w.__SCVB_OUTPUT__.distMotion();
