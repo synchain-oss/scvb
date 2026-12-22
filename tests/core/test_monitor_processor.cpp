@@ -676,7 +676,7 @@ constexpr const char* kOnlineLine = "group=3 seg=online editor=off window=10.0s 
 TEST_CASE("[M07b] Monitor counts ticks, segment reads, fresh frames and pushes at their own points",
           "[monitor][M07b][vizrate]")
 {
-    constexpr scvb::u32 kGroup = 3; // 与本文件其余用例(4/5/6)和 harness(2/4/5/7)错开
+    constexpr scvb::u32 kGroup = 3; // 与本文件其余用例(4/5/6)和 harness(4/5/7/8)错开
     constexpr std::uint64_t kT0 = 1000;
     scvb::PlatformSegmentBackend backend;
     MonitorRateCapture capture;
