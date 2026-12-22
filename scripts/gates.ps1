@@ -1655,7 +1655,7 @@ else {
   # CI 是 Ninja Multi-Config + sccache,本地默认是 Visual Studio 生成器。
   # 两者会在不同的地方红(add_custom_command 隐式依赖漏声明、生成物时序、PCH 行为),
   # 而 push→feature/** 的 CI 触发已在 [J96] 撤掉 —— Ninja 侧的错第一次被看见的时刻
-  # 就是出包前那次 dispatch。改到构建系统的 PR 请打 `ci:full`,或在 Developer
+  # 就是出包前那次 dispatch。改到构建系统的 PR 请打 `ci/full`,或在 Developer
   # Command Prompt 里跑 `-Generator "Ninja Multi-Config"` 先自己对一遍。
   Write-Host '  生成器:CMake 默认(CI 用的是 Ninja Multi-Config,二者不等价;见 CLAUDE.md §2)' -ForegroundColor DarkGray
 }

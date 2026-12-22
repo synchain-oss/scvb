@@ -54,7 +54,7 @@ git rebase --signoff      # 一段区间
 | `branch-gate` 的**另两条断言** | **对 fork 照常生效**:DCO(每个 commit 要有 `Signed-off-by:`)与冻结契约 path guard(见 §8)任一不过,`branch-gate` 同样红。豁免的只有命名规则那一条 |
 | 构建 / 测试 | 只跑**无 secrets** 的 job(`build-vst3` / `format` / `branch-gate` / `compliance`),且需维护者批准 workflow run 后才开始跑 |
 | AI review bot | `claude-review` / `deepseek-review` / `pr-agent` / `pr-agent-claude` 都带 same-repo 条件(现在由 `Synchain-oss/ci-workflows` 的中央 workflow 判定),**fork PR 一律不自动跑**;`deepseek-review` 只能手动触发(平时保持 disable,用时先 `gh workflow enable`) |
-| `external` label | 由**维护者手工添加**(fork PR 的 `GITHUB_TOKEN` 只读,workflow 内加不了标签) |
+| `source/external` label | 由**维护者手工添加**(fork PR 的 `GITHUB_TOKEN` 只读,workflow 内加不了标签) |
 | fork PR 的 AI 审查 | 只走两条合规路:**方案 D** = 维护者评论 `/review` 显式触发(本仓的默认实现,`.github/workflows/review-dispatch.yml`);**方案 C** = workflow_run 两阶段、全程不 checkout PR 代码(本仓未实现,保留为合规替代)。见 [CLAUDE.md](./CLAUDE.md) §0 铁律第 4 条 |
 
 > 本项目**任何 workflow 都不使用 `pull_request_target`**,这是一条不接受个案豁免的安全禁令(J20)。请不要提交「加个 `pull_request_target` 就能给 fork PR 跑 bot 了」的 PR。
@@ -94,6 +94,7 @@ npx --yes markdown-link-check -c .markdown-link-check.json -q CONTRIBUTING.md do
 ## 7. 评审流程与期望响应时间
 
 - 维护者会在几个工作日内首次响应。issue 优先级:P0 24 小时 / P1 3 个工作日 / P2 7 天。
+- 标签由维护者在分拣时打,外部贡献者不用管。词表见 [.github/labels.json](.github/labels.json),用法见 [CLAUDE.md](./CLAUDE.md) §11。
 - **处理完所有 comment,不止 bot 的。** bot 的意见不必照单全收,但必须回应。
 - 子 PR(base = `feature/<名字>`)在评论全部处理完、CI 全绿、review 干净后可以合进所属主支线,维护者的 AI agent 也可以合;squash 的提交正文要带 `Signed-off-by:`。进 `dev` 的 PR(含 fork PR)与之后的发版晋升由维护者人工审核并亲自合并。都不用 auto-merge。
 - 安全问题**不要**开公开 issue,走 [SECURITY.md](./SECURITY.md)。

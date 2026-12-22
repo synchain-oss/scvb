@@ -13,8 +13,8 @@ name: Build macOS (reusable)
 #   全档(true)  ctest 十二条全跑,含 host 四片与 scvb_host_sched_tests(这五条合计约 32.5 分钟,见步骤 8);
 #   快档(false) 那五条照样核「恰好登记一次」与用例数下限,登记的命令行也原样加 `--list-tests` 空跑一遍
 #               (只列不跑),只是不执行;其余七条照跑。
-#   只有 build-vst3.yml 的 macos-build 在 pull_request 上、且 PR 没带 `ci:mac-full` 标签时传 false;push→dev、
-#   dispatch、带 `ci:mac-full` 的 PR,以及 release.yml 的 build-mac(不传 = 默认 true)都是全档。
+#   只有 build-vst3.yml 的 macos-build 在 pull_request 上、且 PR 没带 `ci/mac-full` 标签时传 false;push→dev、
+#   dispatch、带 `ci/mac-full` 的 PR,以及 release.yml 的 build-mac(不传 = 默认 true)都是全档。
 #   release 档在步骤 0 另核 host-tests 必须是 true:发版的 mac 包不许跳过 host 五条。
 # 写者链(严格串行):M01 → M06a → M06b → M04(只在 ctest 那一步的 want 清单里加 scvb_seqlock_stress)→ M08 → M12a(只动 ctest 那一步:want 清单加 scvb_ipc_tests / scvb_monitor_tests + 用例数下限)→ M10 → M16 → M12b(只动 ctest 那一步:want 清单加 scvb_host_tests / scvb_host_sched_tests + 用例数下限)→ Z1(加 pageZoom 探针与它的判决两步、11i 原生缩放接线门,并给 11g 加 id)。
 # 只用 run: 步骤 + build-vst3.yml 已 pin 的 GitHub 官方 action(同一个 40 位 SHA);
@@ -70,7 +70,7 @@ on:
         required: false
         default: ""
       # [mac 快档] 默认 true = 全档:release.yml 的 build-mac 与任何没传它的调用方不用改就是全档。
-      # 只有 build-vst3.yml 的 macos-build 在不带 `ci:mac-full` 的 PR 上传 false(见本文件头注)。
+      # 只有 build-vst3.yml 的 macos-build 在不带 `ci/mac-full` 的 PR 上传 false(见本文件头注)。
       host-tests:
         description: "true = 全档(ctest 十二条全跑,含 host 四片与 scvb_host_sched_tests);false = 快档(那五条只核登记、命令行空跑 --list-tests 与用例数下限,不跑)。默认 true"
         type: boolean
@@ -256,7 +256,7 @@ jobs:
             if [ "$HOST_TESTS" = "true" ]; then
               echo "| mac CI tier | full: ctest runs every listed entry, host shards 1-4 and scvb_host_sched_tests included |"
             else
-              echo "| mac CI tier | **fast**: host shards 1-4 and scvb_host_sched_tests are checked (registered once, cases listed) but **not run**; add PR label \`ci:mac-full\` for the full tier |"
+              echo "| mac CI tier | **fast**: host shards 1-4 and scvb_host_sched_tests are checked (registered once, cases listed) but **not run**; add PR label \`ci/mac-full\` for the full tier |"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -511,7 +511,7 @@ jobs:
       #    [mac 快档] 十二条分成 want_fast(七条,约 70 s)与 want_host(host 四片 + sched,约 32.5 分钟,占 ctest 的 96%)。
       #    十二条的「恰好登记一次」与四个用例数下限**两档都做**(登记查询与 `--list-tests` 合计只要几秒,不建段、
       #    不取锁),所以 host 的登记或二进制坏了,快档 PR 上照样当场红;快档只是不**执行** want_host。
-      #    全档 = `host-tests` 为 true(push→dev、dispatch、tag 的 release 档、带 `ci:mac-full` 标签的 PR);
+      #    全档 = `host-tests` 为 true(push→dev、dispatch、tag 的 release 档、带 `ci/mac-full` 标签的 PR);
       #    快档 = 不带该标签的 PR。两档都在日志里出一条 ::notice::(title 分别是 `mac CI full tier` /
       #    `mac CI fast tier`)并写一行 step summary;快档那条另列没跑哪几条、怎么换全档。
       #    Windows 的 build-and-validate 不受这个输入影响:它的 ctest 不带 -R,每个 native PR 上照跑不分片的
@@ -604,7 +604,7 @@ jobs:
           case "$HOST_TESTS" in
             true)
               run=("${want[@]}")
-              echo "::notice title=mac CI full tier::ctest runs all ${#want[@]} listed entries, host shards 1-4 and scvb_host_sched_tests included (host-tests=true: push to dev, workflow_dispatch, release tags and PRs labelled ci:mac-full)."
+              echo "::notice title=mac CI full tier::ctest runs all ${#want[@]} listed entries, host shards 1-4 and scvb_host_sched_tests included (host-tests=true: push to dev, workflow_dispatch, release tags and PRs labelled ci/mac-full)."
               echo "- mac CI tier: **full** - ctest runs all ${#want[@]} listed entries" >> "$GITHUB_STEP_SUMMARY" ;;
             false)
               run=("${want_fast[@]}")
@@ -612,10 +612,10 @@ jobs:
               # skipped `build-and-validate`(dev 的 required check),可能盖住 Windows 的红。提示里照实说。
               hint=""
               if [ "${GITHUB_BASE_REF:-}" = "dev" ]; then
-                hint="On a PR to dev every label run, ci:mac-full included, also adds a skipped build-and-validate (a required check on dev) to this commit, which can hide a red Windows result; if Windows is red, dispatch build-vst3 instead of labelling."
+                hint="On a PR to dev every label run, ci/mac-full included, also adds a skipped build-and-validate (a required check on dev) to this commit, which can hide a red Windows result; if Windows is red, dispatch build-vst3 instead of labelling."
               fi
-              echo "::notice title=mac CI fast tier::ctest runs ${#run[@]} of ${#want[@]} entries. Not run (registration, case counts and a --list-tests dry run of each registered command checked above): ${want_host[*]}. They run on push to dev, workflow_dispatch, release tags and PRs labelled ci:mac-full; add that label to this PR to start a full mac run. $hint"
-              echo "- mac CI tier: **fast** - ctest runs ${#run[@]} of ${#want[@]} listed entries; **not run**: \`${want_host[*]}\` (registration, case counts and a \`--list-tests\` dry run of each registered command checked above). Add PR label \`ci:mac-full\` (or dispatch build-vst3) for the full tier. $hint" >> "$GITHUB_STEP_SUMMARY" ;;
+              echo "::notice title=mac CI fast tier::ctest runs ${#run[@]} of ${#want[@]} entries. Not run (registration, case counts and a --list-tests dry run of each registered command checked above): ${want_host[*]}. They run on push to dev, workflow_dispatch, release tags and PRs labelled ci/mac-full; add that label to this PR to start a full mac run. $hint"
+              echo "- mac CI tier: **fast** - ctest runs ${#run[@]} of ${#want[@]} listed entries; **not run**: \`${want_host[*]}\` (registration, case counts and a \`--list-tests\` dry run of each registered command checked above). Add PR label \`ci/mac-full\` (or dispatch build-vst3) for the full tier. $hint" >> "$GITHUB_STEP_SUMMARY" ;;
             *) echo "::error::HOST_TESTS is '$HOST_TESTS', expected true or false"; exit 1 ;;
           esac
           re="^($(IFS='|'; echo "${run[*]}"))\$"

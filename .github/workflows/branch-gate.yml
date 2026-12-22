@@ -69,7 +69,7 @@ jobs:
                 exit 1 ;;
             esac
             echo "External (fork) PR from $HEAD_REPO:'$HEAD' -> '$BASE' — naming rule skipped."
-            echo "Maintainer: please add the 'external' label manually (fork PRs get a read-only token)."
+            echo "Maintainer: please add the 'source/external' label manually (fork PRs get a read-only token)."
             exit 0
           fi
 
@@ -192,7 +192,7 @@ jobs:
               | grep -E '^docs/contract-changes/[0-9]{8}-.+\.md$' || true)
             if [ -z "$doc" ]; then
               echo "::error::本 PR 触碰了冻结契约文件:"; printf '  %s\n' $touched
-              echo "::error::必须在同一个 PR 里新增 docs/contract-changes/<YYYYMMDD>-<slug>.md(模板见 docs/contract-changes/TEMPLATE.md),并挂 status/frozen-contract 标签由用户批准。"
+              echo "::error::必须在同一个 PR 里新增 docs/contract-changes/<YYYYMMDD>-<slug>.md(模板见 docs/contract-changes/TEMPLATE.md),并挂 flag/frozen-contract 标签由用户批准。"
               exit 1
             fi
           fi

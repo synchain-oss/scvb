@@ -23,6 +23,8 @@
 - **Claude 评审改用 Opus 5.6**:`claude-review` 由调用方显式传 `model: claude-opus-5-6`,不再用中央默认值,workflow 名改为 `Claude PR Review (Opus 5.6)`;`review-dispatch`(`/review`)用同一个模型,`claude-code-action` 从 main 上的提交(Claude Code 2.1.280)改钉 tag `v1.0.253`(Claude Code 2.1.303,与中央 workflow 相同),模型工具拒绝清单补上 `Read(//github/**)`,与中央一致。触发面与检查名不变。
 - **`/review` 用的 `claude-code-action` 升到 v1.0.298(安全修复)**:`review-dispatch.yml` 从 `v1.0.253` 改钉 `v1.0.298`(Claude Code 2.1.345),见[公告 GHSA-3p87-cmgv-85j2](https://github.com/anthropics/claude-code-action/security/advisories/GHSA-3p87-cmgv-85j2)。新版默认跳过 fork PR,而这条通道就是给 fork PR 用的,所以显式设 `allow_fork_prs: "true"`;触发条件、模型、工具清单都不变,仍不签出 PR 代码。(#470)
 - **中央 review workflow 升级到 v2.2.0**:四个调用方改钉中央 `v2.2.0`(commit SHA),中央的 `claude-code-action` 随之升到 `v1.0.298`(安全修复,GHSA-3p87-cmgv-85j2)。调用方的输入都不变;`pr-agent` 的 `review_labels` 默认值在中央改为 `false`,DeepSeek 那一路不再自动打 Review effort / Possible security concern 标签。每个评审多一个 `route` 检查,默认 skipped,原有检查名不变。`review-dispatch` 的工具黑名单随中央补上 `DesignSync`、`EnterWorktree`、`ExitWorktree`。(#475)
+- **issue 与 PR 标签改用组织统一的标准**:词表登记在 `.github/labels.json`。`ci:full` / `ci:mac-full` 改名为 `ci/full` / `ci/mac-full`,`status/frozen-contract` 改名为 `flag/frozen-contract`,workflow、issue 模板、Dependabot 与文档里的引用同步改名;判定逻辑不变。发版清单加一步:有未关闭的 `flag/release-blocker` 或 `prio/P0` 就暂停发版。(#495)
+
 ### 修复
 
 - **Output 面板快速切换标签页时不再闪回上一页**:点了新标签页之后,如果点击之前发出的旧状态这时才到,页面会短暂跳回旧标签页。现在先留在用户点的那一页,等宿主确认;宿主应答后 1 秒内仍没有确认(或 10 秒内没有应答)就重新以宿主状态为准。宿主自己切换标签页(如载入工程)不受影响。这个闪回在模拟后端上复现并验证,没有在真实宿主里实测。(#485)

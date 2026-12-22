@@ -4,4 +4,5 @@ updates:
     directory: "/"
     schedule: { interval: "monthly" }
     open-pull-requests-limit: 3
+    labels: ["type/deps", "prio/P3"]
     commit-message: { prefix: "ci" }

@@ -236,18 +236,18 @@ cmake --build build-pagezoom --parallel
 
 | job | 在哪 | 什么时候跑 |
 | --- | --- | --- |
-| `macos-build`(→ `build-macos.yml` 的 `build-and-validate-macos`) | `build-vst3.yml` 的 caller | PR 碰了 native 路径:**快档**;PR 带着 `ci:mac-full`:**全档**(不看路径);打上 `ci:mac-full` 的那次标签事件:全档;push→`dev`、dispatch:全档;**tag 上一律跳过** |
+| `macos-build`(→ `build-macos.yml` 的 `build-and-validate-macos`) | `build-vst3.yml` 的 caller | PR 碰了 native 路径:**快档**;PR 带着 `ci/mac-full`:**全档**(不看路径);打上 `ci/mac-full` 的那次标签事件:全档;push→`dev`、dispatch:全档;**tag 上一律跳过** |
 | `macos-oop`(→ `macos-oop.yml` 的 `scvb-auhost`) | `build-vst3.yml` 的 caller,`needs` `macos-build` | `macos-build` 跑了(成功或失败)就跑,两档一样;`macos-26` 只在 dispatch |
 | `build-mac`(→ `build-macos.yml` 的 release 档) | `release.yml` | 推 `v*` tag;全档 |
 
 两档只差 ctest 执行哪几条(`build-macos.yml` 的输入 `host-tests`,默认 `true` = 全档):**全档**十二条全跑;**快档**不执行 host 四片与 `scvb_host_sched_tests`,但照样核它们恰好注册一次与用例数下限,并把登记的命令行原样加 `--list-tests` 空跑一遍,其余各步(pageZoom 探针、构建、零警告、其余七条 ctest、auval、pluginval、原生缩放接线门、残段门、打包冒烟、上传、`macos-oop`)一样不少。哪一档写在 job summary 的工具链表(`mac CI tier` 一行)、ctest 那一步的步骤名和日志的 `::notice::` 里(两档各出一条,title 是 `mac CI full tier` / `mac CI fast tier`)。
 
-PR 上要全档就打 `ci:mac-full` 标签:打上即起一次 mac 全档,不看路径、不起 Windows,base 是 `dev` 还是 `feature/**` 都认(到 `staging` / `prod` 的晋升 PR 不触发 `build-vst3`,那里要 mac 全档用 dispatch),之后每次推送都是全档;摘掉不起任何 job,别的标签永远不起 mac。打上和摘掉它的 run 单独占一个 concurrency 组(组名多一段 `-mac-full`),与 PR 的 run 并行、互不取消、互不顶替:PR 正有 run 在跑时打上它,mac 全档立刻起,不用等那个 run 跑完,也不会被别的标签事件顶掉;推完提交马上打上或摘掉,也不会顶掉推提交那个还在排队的 run。还有几处要留意:
+PR 上要全档就打 `ci/mac-full` 标签:打上即起一次 mac 全档,不看路径、不起 Windows,base 是 `dev` 还是 `feature/**` 都认(到 `staging` / `prod` 的晋升 PR 不触发 `build-vst3`,那里要 mac 全档用 dispatch),之后每次推送都是全档;摘掉不起任何 job,别的标签永远不起 mac。打上和摘掉它的 run 单独占一个 concurrency 组(组名多一段 `-mac-full`),与 PR 的 run 并行、互不取消、互不顶替:PR 正有 run 在跑时打上它,mac 全档立刻起,不用等那个 run 跑完,也不会被别的标签事件顶掉;推完提交马上打上或摘掉,也不会顶掉推提交那个还在排队的 run。还有几处要留意:
 
 - **标签 run 起了就不会被自动取消。** 之后推提交只取消 PR 自己那一组的 run,摘掉标签也不取消它(只顶掉 `-mac-full` 组里还在排队、没起跑的那个);它跑完起跑时的那个 commit。旧 commit 的结果不要了,就用 `gh run cancel <run id>` 手动取消。
 - **别靠反复打标签「刷新」。** 标签事件不取消在跑的 run,重打一次就多跑一遍全档:前一个标签 run 还在跑时,后一个在自己的组里排队;再打一次,更新的那个顶掉排着的那个(顶上来的同样是全档)。
 - **建 PR 时就带上它也不丢全档,但 mac 可能多跑一份。** `gh pr create --label` 的 opened 与 labeled 不在一组,谁也不取消谁:标签 run 一定是全档;opened 的 run 也照自己的规则跑 mac,它的 payload 多半还没有这个标签(gh 建完 PR 才另调接口加标签),native PR 就多跑一份快档,payload 已带上则多跑一份全档。想省这一份就 PR 开好之后再打。打完看 job summary 的 `mac CI tier` 一行是不是 full。
-- **dev PR 上任何标签事件都有副作用。** 标签 run 里 Windows 的 `build-and-validate` 被跳过,同一个 head SHA 上就多出一条 skipped 的 `build-and-validate`。打上、摘掉 `ci:mac-full` 的 run 不等 PR 组里在跑的 run 跑完,这条可能在 Windows 还没跑完时就出现;别的标签的 run 排在 PR 组里,要等在跑的那个结束。它是 `dev` 的 required check,GitHub 把 skipped 当作通过,可能盖住 Windows 的红(按 GitHub 的规则推断,本仓尚未实测到)。合并 dev PR 前看最近一次跑过的 Windows 结论;Windows 红着时要 mac 全档,用 dispatch 而不是打标签。
+- **dev PR 上任何标签事件都有副作用。** 标签 run 里 Windows 的 `build-and-validate` 被跳过,同一个 head SHA 上就多出一条 skipped 的 `build-and-validate`。打上、摘掉 `ci/mac-full` 的 run 不等 PR 组里在跑的 run 跑完,这条可能在 Windows 还没跑完时就出现;别的标签的 run 排在 PR 组里,要等在跑的那个结束。它是 `dev` 的 required check,GitHub 把 skipped 当作通过,可能盖住 Windows 的红(按 GitHub 的规则推断,本仓尚未实测到)。合并 dev PR 前看最近一次跑过的 Windows 结论;Windows 红着时要 mac 全档,用 dispatch 而不是打标签。
 
 完整的事件规则见 `build-vst3.yml` 里 mac caller 与 concurrency 的注释。
 

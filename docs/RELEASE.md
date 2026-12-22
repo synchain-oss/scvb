@@ -117,7 +117,15 @@ mac 这一路(`build-mac` / `release-macos`,表格见上)和 Windows 平行、�
 **上线前必做:界面字体换成 Source Sans 3 + DM Mono(#454、#455)**:发版前确认界面字体已改用 Source Sans 3(词语)+ DM Mono(数值),即这两个 issue 的改动已在本次要发布的内容里;**未完成不得发版**。怎么查:CHANGELOG 里有「界面字体换成 Source Sans 3 与 DM Mono」那一条且已带 PR 号;`web/fonts/README.md` 开头的表里 `ScvbSans.woff2` 来源是 Source Sans 3、`ScvbMono.woff2` 来源是 DM Mono;第 4 步的全量门禁里 3h(字体覆盖与度量)、3k(字体保留名)全绿。这一条不编号,免得挪动下面各步在 `CLAUDE.md` 与其他文档里的「第 N 步」引用。
 
 0. **(首次,或改过 `release.yml` / `build-vst3.yml` / `build-macos.yml` / `scripts/package.ps1` / `scripts/package-macos.sh` 之后)演练一次**:`git tag v0.0.0-test <要验的提交> && git push origin v0.0.0-test`。tag push 跑的是**被打 tag 那个提交里**的 `release.yml`,所以要验的提交必须已含 T40(T40 早已进 `dev`,现在的 `dev` 与从它开出的分支都满足;演练 tag 是「不在 feature 分支打 tag」的唯一例外,用完即删)。等 Release workflow 全绿,在 Releases 页打开标着 `[pipeline test - delete me]` 的草稿,下载 zip 与 `.sha256`,核对第 7 步那几项。演练完**删草稿再删 tag**:`gh release delete v0.0.0-test --yes` 然后 `git push origin :refs/tags/v0.0.0-test && git tag -d v0.0.0-test`。要再演练一次就用 `v0.0.0-test.2` 之类的新名字,或先删干净再推。
-1. **确认 CHANGELOG**:`## [Unreleased]` 的内容完整(每条带 PR 号),契约变更条目齐全且各自有 `docs/contract-changes/` 文档。
+1. **确认 CHANGELOG**:`## [Unreleased]` 的内容完整(每条带 PR 号),契约变更条目齐全且各自有 `docs/contract-changes/` 文档。同时查未关闭的阻塞项,**后两条命令任一列出 issue 就暂停发版**,关掉再继续。前两条只确认标签在线上存在(各打印一个标签名);标签不存在时它们报 404,而后两条只会返回空,看起来像没有阻塞项。命令报错不算通过:
+
+   ```bash
+   gh api repos/synchain-oss/scvb/labels/flag%2Frelease-blocker --jq .name
+   gh api repos/synchain-oss/scvb/labels/prio%2FP0 --jq .name
+   gh issue list -R synchain-oss/scvb --search "is:issue is:open label:flag/release-blocker"
+   gh issue list -R synchain-oss/scvb --search "is:issue is:open label:prio/P0"
+   ```
+
 2. **下移版本节**:把 Unreleased 内容改写成 `## [X.Y.Z] - YYYY-MM-DD`,补底部对比链接,留一个空的 Unreleased。新的对比链接指向第 6 步才推的 tag,推之前 GitHub 回 404,CI 的死链检查会红 —— 同一个 PR 在 `.markdown-link-check.json` 里给这两个确切地址加一条临时放行,tag 推上去之后删掉。
 3. **改版本号**:改 `CMakeLists.txt` 的 `project(SCVB VERSION X.Y.Z)`。这是唯一一处(rc、beta 与正式版用同一个 X.Y.Z)。
 4. **跑全量门禁**:`pwsh scripts/gates.ps1`(含真机 GUI pluginval),必须全绿;并按 `CLAUDE.md` 的出包硬规对目标 ref dispatch 一次 `build-vst3` 并全绿。v1 这一次按 J142(2026-09-28):维护者本机长期可用内存不够跑整套 `gates.ps1`,本地全量门禁由 PR head 上 CI 的 `build-and-validate`(构建 + ctest + pluginval)全绿代替;CI 的 pluginval 带 `--skip-gui-tests`,GUI pluginval 那一半由出包前在本机的自测补(见发版验证清单 B6)。
@@ -182,7 +190,7 @@ git log -1 --format='%(trailers:key=Landed-PRs)'           # 必须非空
    ```
 
    最后一条读的是 `origin/dev..HEAD` 上的尾注(这时它还只在本地这个提交上),输出里有一行 `[BASE] Landed-PRs 尾注 <sha>(只在 HEAD 上)`。
-3. 推这条临时分支,开 PR 到 `dev`(`dev` 要求走 PR,不能直推;分支名要符合 `branch-gate` 的 `feat/*` / `feature/*`)。这个 PR 只有一个提交,DCO 与冻结契约守卫照常判。它会碰到冻结契约文件(`feature/<名字>` 期间对它们的改动),按 `CLAUDE.md` §5 挂 `status/frozen-contract` 标签;对应的变更文档已随 `feature/<名字>` 一起进来,不另写。
+3. 推这条临时分支,开 PR 到 `dev`(`dev` 要求走 PR,不能直推;分支名要符合 `branch-gate` 的 `feat/*` / `feature/*`)。这个 PR 只有一个提交,DCO 与冻结契约守卫照常判。它会碰到冻结契约文件(`feature/<名字>` 期间对它们的改动),按 `CLAUDE.md` §5 挂 `flag/frozen-contract` 标签;对应的变更文档已随 `feature/<名字>` 一起进来,不另写。
 4. CI 绿了、PR 上的讨论全部解决(`dev` 开着 `required_conversation_resolution`)之后,用 squash 合并,**标题与正文显式给出**(不显式给时,正文由 GitHub 按仓库设置生成,不保证带签名)。正文用第 1 步那个提交的正文原样带过去 —— 末段就是 `Landed-PRs` 尾注加 `Signed-off-by`,不要手抄:
 
    ```bash
@@ -227,7 +235,7 @@ git diff --quiet origin/feature/<名字> HEAD; echo "diff-exit=$?"   # 必须是
 | `prod` | 最新一个**已发布**的版本,**含预发布**(rc) | 每次发布(含 rc),`staging` 的全量 CI 绿了之后、打 tag 之前,经 `staging` → `prod` 的 PR |
 
 - 两个 PR 都用「Create a merge commit」合并(`gh pr merge --merge`),**不要 squash / rebase**:squash 之后 `staging` / `prod` 的历史里没有 `dev` 上的那些提交,下一次晋升会把已经发布过的改动再带一遍。合并提交只在 `staging` / `prod` 上,不在 `dev` 的历史里,这是有意的,`dev` 不回收它们(里程碑的前置检查只看 `dev` 与 `feature/<名字>`,不受影响)。所以 `prod` 与 tag 指向的是合并提交:sha 与里程碑提交不同,树逐字相同。
-- `branch-gate` 管这两个 PR 的来源:base = `staging` 只收本仓的 `dev`,base = `prod` 只收本仓的 `staging`;别的分支、fork、机器人开到这两个分支的 PR 一律红。DCO 与冻结契约守卫照常跑:DCO 跳过合并提交(上一次晋升留下的合并提交也会出现在提交列表里),其余提交逐个查签名;这批改动碰了冻结契约文件时,对应的变更文档已随 `feature/<名字>` 一起进来,守卫在 PR 的文件列表里看得到它(与里程碑 PR 同理),PR 照样挂 `status/frozen-contract`。
+- `branch-gate` 管这两个 PR 的来源:base = `staging` 只收本仓的 `dev`,base = `prod` 只收本仓的 `staging`;别的分支、fork、机器人开到这两个分支的 PR 一律红。DCO 与冻结契约守卫照常跑:DCO 跳过合并提交(上一次晋升留下的合并提交也会出现在提交列表里),其余提交逐个查签名;这批改动碰了冻结契约文件时,对应的变更文档已随 `feature/<名字>` 一起进来,守卫在 PR 的文件列表里看得到它(与里程碑 PR 同理),PR 照样挂 `flag/frozen-contract`。
 - 这两个 PR 上**不跑** `build-vst3` / `format` / `compliance`(它们的 PR 触发面只有 `dev` 与 `feature/**`):同一棵树进 `dev` 时都跑过,`staging` 上的全量构建由下面第 3 步的 dispatch 补,打 tag 之后 `release.yml` 还会完整构建一次。这两个 PR 上也不跑任何 AI review:中央 `claude-review` 与 `pr-agent-claude` 跳过晋升 PR(`dev` → `staging`、`staging` → `prod`),`pr-agent` 只在 PR → `dev` 时运行,`deepseek-review` 只能手动触发;内容已在子 PR 与里程碑 PR 上审过。`staging` / `prod` 都开着「合并前必须解决所有讨论」(`required_conversation_resolution`),PR 上若有人留了讨论,要逐条处理、解决之后才能合。
 - `staging` / `prod` 的分支保护(要求走 PR、0 个审批、`enforce_admins`、禁止 force push 与删除、合并前解决讨论)**原样不动**。两个分支目前都没有必需检查,`branch-gate` 红了 GitHub 也不会拦下合并,所以合并之前自己确认它是绿的。
 

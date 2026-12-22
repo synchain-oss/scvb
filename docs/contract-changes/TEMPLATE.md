@@ -4,7 +4,7 @@
      docs/PARAMETERS.md / docs/IPC_CONTRACT.md / docs/STATE_SCHEMA.md /
      docs/SCVB_CONTRACT.md / tests/golden/*
      时,必须在同一 PR 里新增 docs/contract-changes/<YYYYMMDD>-<slug>.md,
-     并挂 status/frozen-contract 标签由用户批准(06 §3.7)。 -->
+     并挂 flag/frozen-contract 标签由用户批准(06 §3.7)。 -->
 
 ## 变更了哪个冻结契约
 
@@ -24,4 +24,4 @@
 
 ## 审批
 
-<!-- 挂 status/frozen-contract 标签;用户明确批准后合入 -->
+<!-- 挂 flag/frozen-contract 标签;用户明确批准后合入 -->

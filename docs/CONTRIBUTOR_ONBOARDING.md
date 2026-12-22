@@ -97,7 +97,7 @@ pwsh web-preview/serve.ps1 -Open      # 固定端口 8823,起服并打开导航�
 
 - `good first issue` —— 范围清楚、不碰冻结契约、有明确验收。建议从这里起步。
 - `help wanted` —— 需要一点上下文,但欢迎外部接手。
-- `status/frozen-contract` —— **不要碰**,这类改动需要用户批准 + 变更文档,见 [CONTRIBUTING.md](../CONTRIBUTING.md) §8。
+- `flag/frozen-contract` —— **不要碰**,这类改动需要用户批准 + 变更文档,见 [CONTRIBUTING.md](../CONTRIBUTING.md) §8。
 
 社区最需要的低门槛贡献是 **DAW 兼容性报告**:开一个 issue,写清 DAW + 版本、Windows 版本、实时与离线渲染下各自的实测结果(时间线对齐 / 静音通路 / 自动化 write 录制 / state 往返四项),附截图。这类报告直接进 `docs/DAW_COMPATIBILITY.md` 的兼容性矩阵。
 

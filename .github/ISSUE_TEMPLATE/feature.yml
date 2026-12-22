@@ -1,7 +1,7 @@
 name: 功能建议
 description: 建议一个新功能或改进
 title: "[Feature] "
-labels: ["type/feat"]
+labels: ["type/feature", "status/needs-triage"]
 body:
   - type: checkboxes
     id: frozen-contract
