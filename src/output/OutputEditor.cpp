@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <optional>
 #include <string>
 
 #include <ScvbOutputWebData.h> // juce_add_binary_data 生成:嵌入的 web/output UI 资源
@@ -1898,8 +1899,9 @@ void OutputEditor::handleSetPanCurve(const ArgList& a, Completion c)
     }
 
     // [#272 / SL-451] 版本比对**不在这里做**:比对与写入必须在同一次持锁里,见 processor 侧。
-    // 没传 v ⇒ 取当前激活版本(老调用形态)。
-    const int version = args.version != 0 ? args.version : processor_.versionActive();
+    // 没传 v(老调用形态)原样交下去,由 processor 在锁内取当前激活版本 —— 在这里先读,进锁之前
+    // 版本可能已经被换掉,没传 v 的调用也会被判成 staleVersion(§1.17:只有传了 v 才会)。
+    const std::optional<int> version = args.version != 0 ? std::optional<int>(args.version) : std::nullopt;
     if (!processor_.setPanCurve(version, args.points)) // 持锁事务(PR#55 重要1)
     {
         c(staleVersionResp());

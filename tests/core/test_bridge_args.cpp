@@ -914,7 +914,7 @@ TEST_CASE("parseSetPanCurveArgs:setPanCurve(points, v?) 的版本号形态", "[o
         return scvb::output::parseSetPanCurveArgs(*v.getArray());
     };
 
-    // 不传 v = 老调用形态:受理,version 0(handler 取当前激活版本)。
+    // 不传 v = 老调用形态:受理,version 0(processor 在锁内取当前激活版本)。
     auto r = args(R"([[{"angle":0,"gain_db":-6,"shape":"bell"}]])");
     CHECK(r.ok);
     CHECK(r.version == 0);

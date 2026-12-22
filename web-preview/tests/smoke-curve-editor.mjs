@@ -721,6 +721,10 @@ console.log(
         "handleSetPanCurve:processor 拒掉旧版本号 ⇒ 回 staleVersion(§1.17 / §5.6)",
     );
     check(
+        setBody.includes("std::nullopt") && !setBody.includes("versionActive("),
+        "handleSetPanCurve:没传 v 时不在锁外读激活版本(交给 processor 在锁内取)",
+    );
+    check(
         pvBody.includes("parsePanCurvePreviewArgs(a)"),
         "handlePreviewPanCurve 走 parsePanCurvePreviewArgs",
     );

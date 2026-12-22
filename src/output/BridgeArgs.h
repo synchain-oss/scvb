@@ -648,7 +648,7 @@ inline bool parsePanCurveVersionArg(const juce::var& v, int& out)
 
 // [#272 / SL-451] `setPanCurve(points, v?)`(§1.17)的参数形态。
 //   · points:点表(缺参 / 解析失败 ⇒ 不 ok);
-//   · v:点表**捕获时**的版本号。不传 ⇒ version = 0,由 handler 取当前激活版本(老调用形态逐字不变);
+//   · v:点表**捕获时**的版本号。不传 ⇒ version = 0,由 processor 在锁内取当前激活版本(老调用形态);
 //     **传了**就必须合法,`null` / `undefined` 也算传歪 ⇒ 不 ok —— 调用方丢了版本号时宁可整次拒掉,
 //     也不悄悄退回「写当前版本」。
 struct SetPanCurveArgs

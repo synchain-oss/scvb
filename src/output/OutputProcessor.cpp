@@ -4075,18 +4075,19 @@ bool ScvbOutputAudioProcessor::setTrackManual(int ch, bool isPan, float value, i
     return true;
 }
 
-bool ScvbOutputAudioProcessor::setPanCurve(int version, const std::vector<scvb::PanCurvePoint>& points)
+bool ScvbOutputAudioProcessor::setPanCurve(std::optional<int> version, const std::vector<scvb::PanCurvePoint>& points)
 {
     const juce::ScopedLock lock(lifecycleMutex_);
+    const int target = version.value_or(versionActive_); // 没给版本 = 写此刻的激活版本,必须在锁内取
     // [#272 / SL-451] 过期提交在这里拦:切版本是同步的,而 UI 要等 scvb.state 回声才知道,这之间
     // 送来的点表属于旧版本,照写就是整表覆盖新版本。必须与下面的写入同一次持锁 —— 放锁再写,
     // 中间插进一次切版本,比对就白做。versionActive_ 恒在 1..kNumVersions 内,越界也由这一行挡下
     // (public API 防 UB,PR#55 建议②)。
-    if (version != versionActive_)
+    if (target != versionActive_)
         return false;
     scvb::output::commitCrvsTransaction(
         authority_.undoManager(), crvsData_, "Set pan curve",
-        [&] { crvsData_.versions[static_cast<std::size_t>(version - 1)].panCurve = points; },
+        [&] { crvsData_.versions[static_cast<std::size_t>(target - 1)].panCurve = points; },
         // pan_curve 确实不参与 CurveEvaluator(它不是时间线上的段,是 P→dB 的静态映射),但它
         // **要进实时链**(02 §8.1 步骤 5)。所以这里要 rebuild:`rebuildAllCurves` 里的
         // `authority_.setPanCurve` 会把新点列表烘成 LUT 并发快照。

@@ -17186,6 +17186,12 @@ TEST_CASE("HOST SL-451:setPanCurve 带旧版本号 —— 拒绝且什么都不�
     CHECK(samePanPoints(panCurveOf(2), wideBell(-12.0f)));
     CHECK(samePanPoints(panCurveOf(1), wideBell(-3.0f)));
     CHECK(r.out.authority().undoManager().getUndoDescriptions().size() == stepsBefore + 1);
+
+    // 没给版本(桥面不传 v 的老调用形态)⇒ 写激活版本,跟着切换走,不回 false。
+    REQUIRE(r.out.setVersionActive(1));
+    CHECK(r.out.setPanCurve(std::nullopt, wideBell(-15.0f)));
+    CHECK(samePanPoints(panCurveOf(1), wideBell(-15.0f)));
+    CHECK(samePanPoints(panCurveOf(2), wideBell(-12.0f)));
 }
 
 // ---------------------------------------------------------------------------
