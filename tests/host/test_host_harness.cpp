@@ -11369,6 +11369,88 @@ TEST_CASE("HOST SL-254:导出中途一笔缺口,下一块读到就回来", "[hos
     CHECK(sched.worstDiff <= kBusTransparentTolerance);
 }
 
+// #473 的一种触发:宿主让 Input 先跑出去几块,主线程这时停够 2 秒,缓过来之后 Output 的两拍挨着跑完,Input 的定时器
+//    还没轮到。那几块 Input 是静音着写进环里的,Output 不读就没有声音。测试进程里两边共用一个定时器线程,这个先后
+//    排不出来,所以直接把心跳拨旧:钉的是心跳陈旧之后文件里的结果,不是触发条件。
+//    反向 = 心跳陈旧就把轨撤出离线判定 ⇒ 各轨都陈旧时,先跑出去的那几块全零,再往后是原声,心跳回来才接上;只有 ch1
+//    陈旧时,总线被另外两轨替换,这段文件里没有 ch1。两档都红。
+TEST_CASE("HOST #473:导出中途心跳陈旧了,文件里照样全程是混音", "[host][SL254][473]")
+{
+    const int staleCount = GENERATE(MonoMultiRig::kCount, 1); // ch1 起的几条轨陈旧
+    const scvb::u32 staleBits = (1u << staleCount) - 1u;
+    MonoMultiRig r;
+    const ExportLevel level = settleForExport(r);
+    startExport(r, ExportStart::kOutputFirst);
+    ExportScheduler sched(r);
+
+    std::string pattern; // 每块一个字:M 混音,0 全零,R 没处理的原声,? 都不是(比如少了一轨)
+    const auto runOutputs = [&](int blocks) {
+        for (int b = 0; b < blocks; ++b)
+        {
+            sched.runOutputAndCompare(level);
+            const auto matches = [&](const ExportLevel& want) {
+                return blockDiff(sched.bus, want) <= kBusTransparentTolerance;
+            };
+            pattern += matches(level)                      ? 'M'
+                       : matches({0.0f, 0.0f})             ? '0'
+                       : matches({kExportDry, kExportDry}) ? 'R'
+                                                           : '?';
+        }
+    };
+
+    constexpr int kLockstep = 16;
+    constexpr int kAhead = 7;
+    for (int b = 0; b < kLockstep; ++b)
+    {
+        sched.runInputs(1);
+        runOutputs(1);
+    }
+    REQUIRE(sched.worstDiff <= kBusTransparentTolerance);
+
+    sched.runInputs(kAhead);
+    for (int b = kLockstep; b < kLockstep + kAhead; ++b)
+    {
+        INFO("块 " << b);
+        REQUIRE(sched.dry[static_cast<std::size_t>(b)] == 0.0f); // 前置:这几块 Input 是静音着写的
+    }
+
+    scvb::PlatformSegmentBackend backend;
+    scvb::Registry probe(backend, static_cast<scvb::u32>(MonoMultiRig::kGroup));
+    REQUIRE(probe.open() == scvb::Registry::ClaimResult::kClaimed);
+    REQUIRE(probe.connectedMask() == (1u << MonoMultiRig::kCount) - 1u);
+    // Input 每 250 ms 把自己的心跳刷新一次,所以每轮都重新拨旧;连着两拍 Output 都看到旧的,位就撤了。
+    for (int waited = 0; waited < 2000 && (probe.connectedMask() & staleBits) != 0; waited += 5)
+    {
+        // 只拨到刚好陈旧:Output 这次 prepare 时它还是新的。拨成远古,就成了导出之前就没了的 Input,那种轨本来就该退出。
+        const scvb::u64 justStale = scvb::steadyNowMs() - scvb::kStaleDisplayMs - 1;
+        for (int ch = 1; ch <= staleCount; ++ch)
+        {
+            scvb::InputSlot* slot = probe.inputSlot(static_cast<scvb::u32>(ch));
+            REQUIRE(slot != nullptr);
+            slot->heartbeat_ms.store(justStale);
+        }
+        MonoMultiRig::pump(5);
+    }
+    REQUIRE((probe.connectedMask() & staleBits) == 0);
+
+    // 主线程又被占住:这一段一拍 [M] 都没有。
+    runOutputs(kAhead);
+    for (int b = 0; b < 40; ++b)
+    {
+        sched.runInputs(1);
+        runOutputs(1);
+    }
+    MonoMultiRig::pump(300); // Input 的心跳回来
+    for (int b = 0; b < 8; ++b)
+    {
+        sched.runInputs(1);
+        runOutputs(1);
+    }
+    INFO("陈旧轨数=" << staleCount << " 逐块=" << pattern << " 最大差=" << sched.worstDiff << " @块"
+                     << sched.worstBlock);
+    CHECK(sched.worstDiff <= kBusTransparentTolerance);
+}
+
 // ⑱ 接线错误:Output 排在 Input 前面,一块都读不到。没有东西替换总线,Input 不能静音,否则全程无声。
 //    反向 = [M] 离线下照旧置 connected_mask ⇒ 第一拍之后 Input 静音,本条红。
 TEST_CASE("HOST SL-254:导出时 Output 读不到的 Input 一直直通", "[host][SL254]")

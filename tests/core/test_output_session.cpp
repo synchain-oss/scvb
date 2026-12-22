@@ -2229,6 +2229,141 @@ TEST_CASE("SL-254:离线下心跳只陈旧一拍不撤轨", "[output][session][S
     CHECK(r.out.offlineInjectMask() == kBoth);
 }
 
+// #473 的一种触发:宿主让 Input 先跑出去几块,主线程这时停够 2 秒,缓过来之后 Output 的两拍挨着跑完,Input 的定时器
+// 还没轮到。那几块 Input 是静音着写进环里的,只有 Output 读它们才有声音:这一轨退出读取,文件里就先是一段全零,再是
+// 一段没处理的原声。位照撤(Input 回直通),读取不停,读到了再把位补回来。
+TEST_CASE("#473:离线下心跳连续两拍陈旧,撤位但不停读", "[output][session][SL254][473]")
+{
+    scvb::SegmentBackendInProcess::resetAll();
+    OfflineStartRig r;
+    REQUIRE(r.out.offlineInjectMask() == kCh3Bit);
+    r.out.offlineConfirmInjected(kCh3Bit);
+    r.out.bumpBlockCounter();
+
+    // Input 每块开头看这一位:在就静音着写。
+    const scvb::u32 mutedAhead = r.probe.connectedMask();
+    REQUIRE(mutedAhead == kCh3Bit);
+    std::fill(std::begin(r.buf), std::end(r.buf), 0.25f);
+    scvb::AudioRing::write(r.in.audioRing().acquire(), 16, r.buf, 16);
+    r.out.bumpBlockCounter();
+    r.out.tick(1100 + scvb::kStaleDisplayMs + 1);
+    scvb::AudioRing::write(r.in.audioRing().acquire(), 32, r.buf, 16);
+    r.out.bumpBlockCounter();
+    r.out.tick(1100 + scvb::kStaleDisplayMs + 3);
+    REQUIRE(r.probe.connectedMask() == 0);
+
+    // 静音着写的那一块就在环里,读得到。
+    std::array<float, 16> rd{};
+    REQUIRE(r.out.mixSource(3).read(16, rd.data(), 16, 1, 32));
+    REQUIRE(rd[0] == 0.25f);
+    CHECK((mutedAhead & ~r.out.offlineInjectMask()) == 0);
+    r.out.offlineConfirmInjected(kCh3Bit);
+    CHECK(r.probe.connectedMask() == kCh3Bit);
+
+    // Input 的定时器跟上之后照旧。
+    r.in.heartbeat(1100 + scvb::kStaleDisplayMs + 10);
+    r.out.tick(1100 + scvb::kStaleDisplayMs + 43);
+    CHECK(r.out.offlineInjectMask() == kCh3Bit);
+}
+
+// 几条轨里只有一条陈旧:别的轨照样替换总线,退出读取的那一条不是变成原声,是从文件里直接没了,比整段静音更难发现。
+TEST_CASE("#473:离线下只有一轨心跳陈旧,照样读这一轨", "[output][session][SL254][473]")
+{
+    scvb::SegmentBackendInProcess::resetAll();
+    OfflineStartRig r;
+    InputSession second(r.backend, 1002);
+    second.setChannelId(5);
+    REQUIRE(second.prepare(48000, 512, 1, 1050) == InputClaimState::kActive);
+    r.out.release(1190);
+    REQUIRE(r.out.prepare(48000, 512, 1200) == OutputClaimState::kActive);
+    constexpr scvb::u32 kBoth = kCh3Bit | kCh5Bit;
+    REQUIRE(r.out.offlineInjectMask() == kBoth);
+    r.out.offlineConfirmInjected(kBoth);
+    r.out.bumpBlockCounter();
+
+    const scvb::u64 stall = 1100 + scvb::kStaleDisplayMs + 1;
+    second.heartbeat(stall);
+    r.out.tick(stall);
+    r.out.tick(stall + 2);
+    REQUIRE(r.probe.connectedMask() == kCh5Bit); // 前置:ch3 的位撤了,ch5 不受影响
+    CHECK(r.out.offlineInjectMask() == kBoth);
+}
+
+// 上面两条的边界:心跳陈旧时还读着的轨,Input 真的走了(或者采样率对不上了)就不读,位也不留。
+TEST_CASE("#473:离线下心跳陈旧的轨,Input 走了就退出读取", "[output][session][SL254][473]")
+{
+    scvb::SegmentBackendInProcess::resetAll();
+    OfflineStartRig r;
+    REQUIRE(r.out.offlineInjectMask() == kCh3Bit);
+    r.out.bumpBlockCounter();
+    constexpr scvb::u64 kStale = 1100 + scvb::kStaleDisplayMs + 1;
+    r.out.tick(kStale);
+    r.out.tick(kStale + 2);
+    r.out.offlineConfirmInjected(r.out.offlineInjectMask());
+
+    SECTION("槽释放了")
+    {
+        r.in.release(kStale + 10);
+        r.out.tick(kStale + 42);
+        CHECK(r.probe.connectedMask() == 0);
+        // 判定里也没有它了:槽又回来,[M] 判过之前不读。
+        REQUIRE(r.in.prepare(48000, 512, 1, kStale + 50) == InputClaimState::kActive);
+    }
+    SECTION("采样率对不上了")
+    {
+        r.probe.inputSlot(3)->sample_rate = 44100;
+        r.out.tick(kStale + 42);
+        CHECK(r.probe.connectedMask() == 0);
+    }
+    CHECK(r.out.offlineInjectMask() == 0);
+}
+
+// 另一头的边界:Input 在导出之前就没了、槽又没释放(进程崩了),它环里还留着上次放的声音。这样的轨照旧两拍就退出读取,
+// 旧声音不能混进文件。
+TEST_CASE("#473:导出之前就没了的 Input,两拍之后不读", "[output][session][SL254][473]")
+{
+    scvb::SegmentBackendInProcess::resetAll();
+    OfflineStartRig r;
+    InputSession dead(r.backend, 1002);
+    dead.setChannelId(5);
+    REQUIRE(dead.prepare(48000, 512, 1, 1050) == InputClaimState::kActive);
+    scvb::AudioRing::write(dead.audioRing().acquire(), 0, r.buf, 16);
+    r.out.setNonRealtime(false);
+    r.out.release(1190);
+    REQUIRE(r.out.prepare(48000, 512, 1200) == OutputClaimState::kActive);
+    scvb::u64 now = 1200;
+    const auto run = [&] {
+        now += 40;
+        r.in.heartbeat(now);
+        r.out.bumpBlockCounter();
+        r.out.tick(now);
+    };
+    run();
+    REQUIRE(r.out.offlineInjectMask() == (kCh3Bit | kCh5Bit)); // 前置:放着的时候它还在
+
+    SECTION("重新 prepare 再导出,之前很久没有实时的拍子")
+    {
+        r.out.release(now);
+        now = 5000;
+        r.in.heartbeat(now);
+        r.out.setNonRealtime(true);
+        REQUIRE(r.out.prepare(48000, 512, now) == OutputClaimState::kActive);
+    }
+    SECTION("不重新 prepare 就切离线")
+    {
+        while (now < 5000)
+        {
+            run();
+        }
+        r.out.setNonRealtime(true);
+    }
+    for (int tick = 0; tick < 5; ++tick)
+    {
+        run();
+    }
+    CHECK(r.out.offlineInjectMask() == kCh3Bit);
+}
+
 TEST_CASE("SL-254:实时下心跳陈旧当拍就撤", "[output][session][SL254]")
 {
     scvb::SegmentBackendInProcess::resetAll();
@@ -2505,6 +2640,154 @@ TEST_CASE("SL-254:离线下看门狗跳闸当拍就不读", "[output][session][S
         out.tick(now);
     }
     CHECK(out.offlineInjectMask() == 0);
+}
+
+namespace
+{
+// 一条 ch3 的 Input、一个 Output,每 20 ms 一块一拍:先都跑着,再只有 Input 在写,直到看门狗跳闸。
+struct WatchdogTripRig
+{
+    scvb::SegmentBackendInProcess backend;
+    InputSession in{backend, 1001};
+    OutputSession out{backend, 2001};
+    scvb::Registry probe{backend, 1};
+    float buf[16] = {};
+    scvb::u64 now = 1000;
+    std::int64_t pos = 0;
+
+    explicit WatchdogTripRig(bool offline)
+    {
+        std::fill(std::begin(buf), std::end(buf), 0.25f);
+        in.setChannelId(3);
+        REQUIRE(in.prepare(48000, 512, 1, now) == InputClaimState::kActive);
+        out.setNonRealtime(offline);
+        out.setTransportPlaying(true);
+        REQUIRE(out.prepare(48000, 512, now) == OutputClaimState::kActive);
+        REQUIRE(probe.open() == scvb::Registry::ClaimResult::kClaimed);
+        for (; now < 1300; now += 20)
+        {
+            inputRuns();
+            out.bumpBlockCounter();
+            out.tick(now);
+        }
+    }
+
+    void inputRuns()
+    {
+        scvb::AudioRing::write(in.audioRing().acquire(), pos, buf, 16);
+        pos += 16;
+        in.heartbeat(now);
+        out.heartbeat(now);
+    }
+
+    // 返回 Input 写最后一块之前看到的 connected 位。心跳一直是新的,位只能是看门狗清的。
+    scvb::u32 inputAloneUntilTrip()
+    {
+        const scvb::u64 stopped = now;
+        scvb::u32 seen = 0;
+        while (probe.connectedMask() != 0)
+        {
+            REQUIRE(now < 10000);
+            now += 20;
+            seen = probe.connectedMask();
+            inputRuns();
+            out.tick(now);
+        }
+        REQUIRE(now - stopped >= 400); // 停够了才跳,不是一上来就没有位
+        return seen;
+    }
+};
+} // namespace
+
+// #473 的另一种触发:Input 先跑出去一段,Output 停调超过 500 ms,看门狗跳闸。Input 静音着写下的那几块同样只有 Output
+// 读它们才有声音。位照清,读取不停;Output 又被调用时从停下的地方接着读。
+TEST_CASE("#473:离线下看门狗跳闸,清位但不停读", "[output][session][SL254][473]")
+{
+    scvb::SegmentBackendInProcess::resetAll();
+    WatchdogTripRig r(/*offline=*/true);
+    REQUIRE(r.out.offlineInjectMask() == kCh3Bit);
+    r.out.offlineConfirmInjected(kCh3Bit);
+    REQUIRE(r.probe.connectedMask() == kCh3Bit);
+
+    const scvb::u32 mutedAhead = r.inputAloneUntilTrip();
+    REQUIRE(mutedAhead == kCh3Bit);
+    REQUIRE(r.probe.connectedMask() == 0);
+
+    r.out.bumpBlockCounter(); // 宿主又调 Output 了
+    std::array<float, 16> rd{};
+    REQUIRE(r.out.mixSource(3).read(r.pos - 16, rd.data(), 16, 1, r.pos));
+    REQUIRE(rd[0] == 0.25f);
+    CHECK((mutedAhead & ~r.out.offlineInjectMask()) == 0);
+    r.out.offlineConfirmInjected(kCh3Bit);
+    CHECK(r.probe.connectedMask() == kCh3Bit);
+
+    r.out.tick(r.now + 40);
+    CHECK(r.out.offlineInjectMask() == kCh3Bit);
+}
+
+// 跳闸那一刻 Output 还有一块没跑完,它读到了,随后把位补上;宿主从此不再调 Output。判定留着,这一位不会自己撤回去,
+// 得靠 [M] 下一拍清掉,否则 Input 一直静音。Output 又跑起来之后照常补位,不再被清。
+TEST_CASE("#473:离线下看门狗跳闸之后才补上的位,下一拍就清", "[output][session][SL254][473]")
+{
+    scvb::SegmentBackendInProcess::resetAll();
+    WatchdogTripRig r(/*offline=*/true);
+    r.out.offlineConfirmInjected(kCh3Bit);
+    REQUIRE(r.inputAloneUntilTrip() == kCh3Bit);
+    const auto inputAndTick = [&r] {
+        r.now += 20;
+        r.inputRuns();
+        r.out.tick(r.now);
+    };
+
+    r.out.offlineConfirmInjected(kCh3Bit);
+    inputAndTick();
+    CHECK(r.probe.connectedMask() == 0);
+
+    r.out.bumpBlockCounter();
+    REQUIRE(r.out.offlineInjectMask() == kCh3Bit);
+    r.out.offlineConfirmInjected(kCh3Bit);
+    inputAndTick();
+    CHECK(r.probe.connectedMask() == kCh3Bit);
+}
+
+// #473 只改离线。实时照旧:心跳陈旧一拍、看门狗跳闸,都是当拍撤位、当拍退出注入。判定那一份也一起看:宿主不重新
+// prepare 就切离线时,第一块用的是它。
+TEST_CASE("#473:实时下心跳陈旧一拍、看门狗跳闸,当拍就不读", "[output][session][SL254][473]")
+{
+    scvb::SegmentBackendInProcess::resetAll();
+    SECTION("心跳陈旧一拍")
+    {
+        OfflineStartRig r;
+        r.out.setNonRealtime(false);
+        r.out.bumpBlockCounter();
+        r.out.tick(1300);
+        r.out.tick(1510);
+        REQUIRE(r.probe.connectedMask() == kCh3Bit);
+        REQUIRE(r.out.injectMask() == kCh3Bit);
+        REQUIRE(r.out.offlineInjectMask() == kCh3Bit);
+        r.out.tick(1100 + scvb::kStaleDisplayMs + 1);
+        CHECK(r.probe.connectedMask() == 0);
+        CHECK(r.out.injectMask() == 0);
+        CHECK(r.out.offlineInjectMask() == 0);
+    }
+    SECTION("看门狗跳闸")
+    {
+        WatchdogTripRig r(/*offline=*/false);
+        REQUIRE(r.probe.connectedMask() == kCh3Bit);
+        REQUIRE(r.out.injectMask() == kCh3Bit);
+        REQUIRE(r.out.offlineInjectMask() == kCh3Bit);
+        r.inputAloneUntilTrip();
+        CHECK(r.probe.connectedMask() == 0);
+        CHECK(r.out.injectMask() == 0);
+        CHECK(r.out.offlineInjectMask() == 0);
+        // 下一拍是 evaluateChannels 重新发布的判定:停摆期间一直闩着。
+        r.now += 20;
+        r.inputRuns();
+        r.out.tick(r.now);
+        CHECK(r.probe.connectedMask() == 0);
+        CHECK(r.out.injectMask() == 0);
+        CHECK(r.out.offlineInjectMask() == 0);
+    }
 }
 
 TEST_CASE("SL-254:清 mask 的两条路都把离线判定一起清掉", "[output][session][SL254]")
