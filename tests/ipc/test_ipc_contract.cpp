@@ -95,7 +95,7 @@ namespace
 {
 
 // [#31] 本文件的主组 / 第二组。不用 g1 / g2(宿主会话在用,见 support/test_groups.h),也避开本套已有
-// 他用的组:g3(IPC-10 的 abi 异常段、VIZ-3)、g5(REGISTRY-PROBE 的「从不创建」组)、g6(REGISTRY-PROBE)、
+// 他用的组:g3(IPC-9 的 abi 异常段、VIZ-3)、g5(REGISTRY-PROBE 的「从不创建」组)、g6(REGISTRY-PROBE)、
 // g8(IPC-1 / IPC-P)。g7 在本套里只有 VIZ-2 用它的 viz 段,这里用的是 registry / audio 段,互不相干。
 constexpr u32 kMainGroup = 4;
 constexpr u32 kSecondGroup = 7;
@@ -304,10 +304,11 @@ TEST_CASE("Tests refuse to open g1/g2 segments for writing", "[ipc][test-groups]
     for (u32 g = 1; g < scvb::testsupport::kFirstTestGroup; ++g)
     {
         scvb::SegmentView view;
-        CHECK_THROWS_AS(backend.createOrOpen(scvb::segmentRegistryName(g), scvb::kRegistrySegmentSize, view),
-                        std::logic_error);
-        CHECK_THROWS_AS(backend.openExisting(scvb::segmentRegistryName(g), view), std::logic_error);
-        CHECK_THROWS_AS(resetRegistry(backend, g), std::logic_error);
+        // 用 REQUIRE 且先验不建段的 openExisting:守卫若失效,必须在走到 resetRegistry(整段清零)之前中止。
+        REQUIRE_THROWS_AS(backend.openExisting(scvb::segmentRegistryName(g), view), std::logic_error);
+        REQUIRE_THROWS_AS(backend.createOrOpen(scvb::segmentRegistryName(g), scvb::kRegistrySegmentSize, view),
+                          std::logic_error);
+        REQUIRE_THROWS_AS(resetRegistry(backend, g), std::logic_error);
         CHECK(view.base == nullptr);
 
         // 角色名是假的:守卫若失效,对端走到「未知角色」退出,仍然不碰段,只是退出码不同。
