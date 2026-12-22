@@ -54,6 +54,7 @@ param(
 $ErrorActionPreference = 'Continue'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
+. (Join-Path $PSScriptRoot 'lib/vst3-bundles.ps1')
 
 $ClangFormatVersion = '18.1.8'
 $juceVersion = (Get-Content .juce-version -Raw).Trim()
@@ -1508,6 +1509,14 @@ else {
       Write-Host '  check-gates-visibility.ps1:' -ForegroundColor Red
       $gvOut | ForEach-Object { Write-Host ("  " + $_) }
     }
+    # ---- [issue #24] gate 7/8 的 bundle 查找自测(假产物目录,不需要编译)----
+    $global:LASTEXITCODE = 1
+    $vbOut = (& pwsh -NoProfile -File (Join-Path 'scripts' 'check-vst3-bundles.ps1') 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+      $parityOk = $false
+      Write-Host '  check-vst3-bundles.ps1:' -ForegroundColor Red
+      $vbOut | ForEach-Object { Write-Host ("  " + $_) }
+    }
   }
 
   $parityLabel = '3i 桥面/曲线/设计盒/native 路径/冒烟写法/预写条目/源码编码/守卫完备对拍'
@@ -1986,12 +1995,11 @@ else {
   else {
     $logDir = Join-Path $BuildDir 'pluginval-logs'
     New-Item -ItemType Directory -Force $logDir | Out-Null
-    # [issue #24] 只统计正式插件的三个 bundle([J75] 增 Monitor);其它 spike(s2/s3)共享构建目录的产物不再干扰计数。
-    # [issue #24] 再按路径收窄到 src/input、src/output、src/monitor(生产插件目录,同名 bundle 不重复计数)。
-    $bundles = @(Get-ChildItem -Path $BuildDir -Recurse -Filter '*.vst3' -Directory | Where-Object { $_.Name -in @('SCVB Input.vst3', 'SCVB Output.vst3', 'SCVB Monitor.vst3') -and $_.FullName -match '[\\/]src[\\/](input|output|monitor)[\\/]' })
+    # [issue #24] 只数正式插件、且只数 $Config 这一种配置的产物;gate 8 用同一个函数。
+    $bundles = @(Find-ScvbVst3Bundle -BuildDir $BuildDir -Config $Config)
     $pv = $true
-    if ($bundles.Count -ne 3) {
-      Write-Host ("  期望 3 个 .vst3 bundle(SCVB Input / SCVB Output / SCVB Monitor),实际 {0} 个" -f $bundles.Count) -ForegroundColor Red
+    if ($bundles.Count -ne $ScvbVst3BundleCount) {
+      Write-Host ("  期望 {0} 个 {1} 配置的 .vst3 bundle(SCVB Input / SCVB Output / SCVB Monitor),实际 {2} 个" -f $ScvbVst3BundleCount, $Config, $bundles.Count) -ForegroundColor Red
       $pv = $false
     }
     else {
@@ -2051,10 +2059,9 @@ else {
       try {
         $logDir = Join-Path $BuildDir 'pluginval-gui-logs'
         New-Item -ItemType Directory -Force $logDir | Out-Null
-        # [issue #24] 再按路径收窄到 src/input、src/output、src/monitor(生产插件目录,同名 bundle 不重复计数)。
-        $bundles = @(Get-ChildItem -Path $BuildDir -Recurse -Filter '*.vst3' -Directory | Where-Object { $_.Name -in @('SCVB Input.vst3', 'SCVB Output.vst3', 'SCVB Monitor.vst3') -and $_.FullName -match '[\\/]src[\\/](input|output|monitor)[\\/]' })
-        if ($bundles.Count -ne 3) {
-          Write-Host ("  期望 3 个 .vst3 bundle,实际 {0} 个" -f $bundles.Count) -ForegroundColor Red
+        $bundles = @(Find-ScvbVst3Bundle -BuildDir $BuildDir -Config $Config)
+        if ($bundles.Count -ne $ScvbVst3BundleCount) {
+          Write-Host ("  期望 {0} 个 {1} 配置的 .vst3 bundle,实际 {2} 个" -f $ScvbVst3BundleCount, $Config, $bundles.Count) -ForegroundColor Red
           $pv = $false
         }
         else {
