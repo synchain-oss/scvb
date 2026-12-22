@@ -85,6 +85,10 @@ for (const page of ["web/monitor/index.html", "web/output/index.html"]) {
         check(p.length === 0, `${page}「${name}」误红:${p.join(";")}`);
     }
 
+    // HTML 注释里的 `<style>` 与不成对的 `{` 不是样式,不得让后面的规则错位。
+    const pc = distTransitionProblems("<!-- <style> { -->" + html);
+    check(pc.length === 0, `${page} HTML 注释误红:${pc.join(";")}`);
+
     // `var(--ease)` 内联成字面 cubic-bezier:括号里的逗号不得被当成分隔符。
     const inlined = html.replaceAll(
         EASE,

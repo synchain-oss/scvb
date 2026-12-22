@@ -10,8 +10,9 @@
 // 简写 `transition` 与长手 `transition-property` 都查。
 // 反向例子常驻在 smoke-transition-scan.mjs。
 //
-// 边界:只看 CSS 文本。JS 写进内联样式的过渡看不见,那一面由 smoke-monitor-page 与
-// smoke-output-dist-page 量渲染位置兜底。
+// 边界:只看页内 `<style>`,不看外链的 shared/tokens.css 与 base.css(柱体规则都写在页内,
+// 要往共享样式表里加柱体规则时,得先把它们纳入扫描)。JS 写进内联样式的过渡也看不见,
+// 那一面由 smoke-monitor-page 与 smoke-output-dist-page 量渲染位置兜底。
 // =============================================================================
 
 export const DIST_BASES = [".dist-bar", ".dist-span"];
@@ -38,8 +39,11 @@ function topLevelSplit(s) {
 
 /** 取全部规则块:`{ path: 由外到内的选择器 / at-rule, decls: 本层自己的声明 }`。 */
 function cssRules(html) {
-    const css = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)]
-        .map((m) => m[1])
+    // HTML 注释整段认掉:output 页头的说明里有字面的 `<style>`,不认就会从那里开始取。
+    const css = [
+        ...html.matchAll(/<!--[\s\S]*?-->|<style\b[^>]*>([\s\S]*?)<\/style>/gi),
+    ]
+        .map((m) => m[1] ?? "")
         .join("\n")
         // **先剥注释再找花括号**:页面里讲这个坑的注释逐字写着 `transition: all`,
         // 注释里也可能出现 `}`。
