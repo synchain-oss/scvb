@@ -12,6 +12,7 @@
 
 - **IPC 契约和桥面契约补了「实时瞬时失准」的说明,不改布局和 abi**:实时下失准不再等于这一轨掉线,只有缺口之后持续读不到的轨才清 `connected_mask` 位、移出混音(自 Output 看到缺口之后一块都没读到起满 200 ms、而且读方这时还在计缺口;移出之后到失准窗走完、连续 1 秒没看到新缺口才放回,不等横幅撤下)。`docs/IPC_CONTRACT.md` §4 加「[实时瞬时失准] 注」,`docs/SCVB_CONTRACT.md` §2.3「失准成因与恢复」一行加 [#459] 补充;`misalignCount`、ctrl 段 `gap_count`、「路由失准」横幅的口径都不变,离线不变(变更文档 `docs/contract-changes/20261220-realtime-transient-misalign.md`)(#463)
 - **`setPanCurve` 多一个可选的目标版本号,过期的曲线提交由引擎拒掉**:切换 V1 / V2 时引擎立刻生效,界面要晚一拍才知道。这一拍里送到的曲线提交属于旧版本,以前会整条覆盖新版本的 pan 曲线。现在界面提交时带上这条曲线属于哪一版,和引擎当前版本不符就回 `staleVersion`,两版的曲线和撤销记录都不动。桥面 `docs/SCVB_CONTRACT.md` §1.17 加尾部可选参数 `v`(不传时行为不变),`contractVersion` 仍为 1.0,state、IPC、参数面不变(变更文档 `docs/contract-changes/20261221-set-pan-curve-target-version.md`)(#469)
+- **IPC 契约和 ADR-002 改了离线交接的说明,不改布局和 abi**:离线渲染时,Input 心跳陈旧、停摆看门狗跳闸都只清 `connected_mask` 位,不再让 Output 停读;导出之前就没了的 Input 照旧退出读取。`docs/IPC_CONTRACT.md` §4「[J95①] `connected_mask` 注」改写两条、新增「清位不等于停读」,`docs/adr/0002-routing-architecture.md` 的第一块交接补注加一条。Input 判断 Output 是否健康的条件不变,实时路径不变。宪法原件还没同步(变更文档 `docs/contract-changes/20261222-offline-stay-readable.md`)(#488)
 
 ### 变更
 
@@ -29,6 +30,7 @@
 - **mac 版插件不再受环境变量 `SCVB_IPC_LOCK_DIR` 影响**:这个变量原本只是测试用来隔离共享内存锁目录的开关,但发布版里同样会读它,宿主和进程外的 AU 托管服务只有一边设了它,就可能互相把对方的活段清掉。现在插件的锁目录不再受这个变量影响,一律用默认位置;测试仍能隔离锁目录。段名、布局和 abi 不变。(#448)
 - **macOS 安装说明补上 LUNA 找 VST3 的位置**:LUNA 只在系统目录 `/Library/Audio/Plug-Ins/VST3` 里找 VST3,按默认步骤装到 `~/Library/Audio/Plug-Ins/VST3` 的 `.vst3` 它扫不出来;AU 装在 `~/Library` 能用(用户 2026-11-07 在 LUNA 上用 Synchain 的另一个插件实测)。
   macOS zip 的 `INSTALL.txt`、两份 README、用户手册 FAQ、DAW_COMPATIBILITY 的 LUNA 节与 LUNA 验收包都改成:在 LUNA 里用 AU,一定要用 VST3 就给这台 Mac 的所有用户安装到系统目录,并删掉 `~/Library` 下的旧副本。安装命令本身不变(#447)
+- **离线导出中途主线程停顿,不再让文件中间变成静音和没处理的原声**:从 REAPER 窗口离线导出时,测试者碰到过几次文件中间先是不到 0.1 秒的静音,再是几秒没经过 SCVB 的原声,然后恢复;只有一条轨受影响时没有静音,只是少了这一条人声。起因是 Input 的心跳过期(主线程停够 2 秒),或 Output 约 0.5 秒没被调用时,Output 停止读取,而 Input 已经静音着把声音交给了它。现在 Output 接着读,文件全程都是混音。两种起因在测试里都覆盖了,真实导出里是哪一种还没确认,修复之后也还没在 REAPER 上复测。心跳过期的那段时间,接在 Input 之后的发送会听到很短的原声。实时播放不变。(#473,#488)
 
 ## [0.11.0-beta.1] - 2026-11-05
 
