@@ -372,8 +372,8 @@ export function historyAfterSegments(prev, seg) {
  * `setPanCurve` 回执 → 新可用性(证据③,[rc-misc g])。
  *
  * C++ 对每次受理的 setPanCurve 都压一条事务(不做「点没变」短路),故 `{ok:true}` ⇒
- * undo 置亮、redo 置灰(新事务清空重做栈)。其余回执(`badArg` / `observer` / 桥没接上的 null)
- * 都不是「入栈」的证据,原样返回。
+ * undo 置亮、redo 置灰(新事务清空重做栈)。其余回执(`badArg` / `staleVersion` / `observer` /
+ * 桥没接上的 null)都不是「入栈」的证据,原样返回。
  * @param {{undo:boolean,redo:boolean}|null|undefined} prev
  * @param {object|null} res `setPanCurve` 的回执
  */

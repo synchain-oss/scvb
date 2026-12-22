@@ -499,10 +499,17 @@ try {
     );
 
     // ---- 红 toast:文案逐字等于词条 ch.occupied 填上 {n:3,g:"A"} ----
+    // 场景 occupied 一打开就自带一条「通道 4」的冲突 toast,还没消失;只等「有 toast」会读到它。
+    // 所以等到文案就是这次点击的那一条;等不到时下面逐字比对照常判红。
+    const wantToast = String(T.zh["ch.occupied"])
+        .replace("{n}", "3")
+        .replace("{g}", "A");
     check(
         await waitFor(
             IN(`const t = gb("input.toast.occupied");
-                return !!t && t.hidden === false;`),
+                const x = gb("input.toast.occupied.text");
+                return !!t && t.hidden === false &&
+                    !!x && x.textContent === ${JSON.stringify(wantToast)};`),
             6000,
         ),
         "红 toast 在 6s 内上屏(旧代码这里永远等不到:异常挡在 showOccupiedToast 之前)",
@@ -511,9 +518,6 @@ try {
         IN(`const t = gb("input.toast.occupied.text");
             return t ? t.textContent : null;`),
     );
-    const wantToast = String(T.zh["ch.occupied"])
-        .replace("{n}", "3")
-        .replace("{g}", "A");
     eq(toastText, wantToast, "toast 文案逐字等于词条 ch.occupied(n=3, g=A)");
 
     // ---- 卡片抖动:闩锁曾经合过一次,不读此刻的属性值(见上方挂闩锁的注释) ----

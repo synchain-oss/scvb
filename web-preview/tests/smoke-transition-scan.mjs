@@ -55,9 +55,18 @@ const RED = [
     ["省略尾分号", ".dist-span{transition:left .3s}"],
     ["选择器列表的后一项", ".x,\n.dist-span { transition: left .3s; }"],
     ["CSS 嵌套", ".dist-bar { &:hover { transition: left .3s; } }"],
+    ["从容器选子元素", ".dist-bars > * { transition: left .3s; }"],
+    ["从容器选后代", ".dist-bars:hover div { transition: left .3s; }"],
+    ["容器里嵌套子代", ".dist-bars { > * { transition: left .3s; } }"],
+    ["容器里嵌套后代", ".dist-bars { & div { transition: left .3s; } }"],
 ];
 const GREEN = [
     ["容器 .dist-bars 不在扫描面里", ".dist-bars { transition: left .3s; }"],
+    [
+        "容器自己的派生规则",
+        ".dist-bars { &:not(.a .b):hover { transition: left .3s; } }",
+    ],
+    ["容器的兄弟元素", ".dist-bars + .x { transition: left .3s; }"],
     ["注释里的 transition: all", "/* .dist-bar { transition: all .3s; } */"],
     [
         "减弱动效时关掉过渡",
