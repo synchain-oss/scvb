@@ -55,7 +55,7 @@
 
 ## 3. 评审规则
 
-- 处理完所有 comment,不止 bot 的(D2);**子 PR(base 为主支线)在评论全部处理完、review 干净后由统筹合并,统筹可以是 AI agent(J190);进 `dev` 的 PR 由用户人工审核并亲自执行**。squash 合并时正文要带 `Signed-off-by:`,GitHub 不会自动加。分支保护按精确分支名配置,目前只有 `feature/v1` 有;新开的 `feature/<名字>` 没有必需检查,有红叉或未解决的讨论 GitHub 也不拦,合并的人要自己确认两个 review bot 与 CI 都绿、讨论全部解决,碰了冻结契约的另按 §5 核。实施 agent 把 PR 做到「可以合」就汇报,不自己合并、不推主支线或别人的分支。
+- 处理完所有 comment,不止 bot 的(D2);**子 PR(base 为主支线)在评论全部处理完、review 干净后由统筹合并,统筹可以是 AI agent(J190);进 `dev` 的 PR 由用户人工审核并亲自执行**。squash 合并时正文要带 `Signed-off-by:`,GitHub 不会自动加。分支保护按精确分支名配置,主支线里目前只有 `feature/v1` 有(`dev` / `staging` / `prod` 另有各自的保护);新开的 `feature/<名字>` 没有必需检查,有红叉或未解决的讨论 GitHub 也不拦,合并的人要自己确认两个 review bot 与 CI 都绿、讨论全部解决,碰了冻结契约的另按 §5 核。实施 agent 把 PR 做到「可以合」就汇报,不自己合并、不推主支线或别人的分支。
 
 ## 4. CI 三档与各 Workflow 触发范围
 

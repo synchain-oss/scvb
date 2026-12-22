@@ -95,7 +95,7 @@ npx --yes markdown-link-check -c .markdown-link-check.json -q CONTRIBUTING.md do
 
 - 维护者会在几个工作日内首次响应。issue 优先级:P0 24 小时 / P1 3 个工作日 / P2 7 天。
 - **处理完所有 comment,不止 bot 的。** bot 的意见不必照单全收,但必须回应。
-- 子 PR(base = `feature/<名字>`)在评论全部处理完、review 干净后可以合进所属主支线,维护者的 AI agent 也可以合;squash 的提交正文要带 `Signed-off-by:`。进 `dev` 的 PR(含 fork PR)与之后的发版晋升由维护者人工审核并亲自合并。都不用 auto-merge。
+- 子 PR(base = `feature/<名字>`)在评论全部处理完、CI 全绿、review 干净后可以合进所属主支线,维护者的 AI agent 也可以合;squash 的提交正文要带 `Signed-off-by:`。进 `dev` 的 PR(含 fork PR)与之后的发版晋升由维护者人工审核并亲自合并。都不用 auto-merge。
 - 安全问题**不要**开公开 issue,走 [SECURITY.md](./SECURITY.md)。
 
 ## 8. ★ 冻结契约:哪些 PR 一定不会被接受

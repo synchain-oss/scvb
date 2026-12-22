@@ -145,9 +145,9 @@ git fetch origin
 git merge-base --is-ancestor origin/dev origin/feature/<名字>; echo "ancestor-exit=$?"   # 必须是 0
 ```
 
-不是 0 就先开一个 PR 把 `dev` 合进 `feature/<名字>`:从 `feature/<名字>` 拉分支,`git merge --signoff origin/dev`,逐个文件解冲突并在提交说明里写清取舍(原则:本主支线的功能以它自己为准;`dev` 上已有的都保留,包括别的主支线带进来的功能、钉版与依赖升级),**用「Create a merge commit」合并(`gh pr merge --merge`),不要 squash** —— squash 不会把 `dev` 记成祖先,上面的检查仍然过不了。
+不是 0 就先开一个 PR 把 `dev` 合进 `feature/<名字>`:从 `feature/<名字>` 拉分支,用下面的命令合并 `origin/dev`,逐个文件解冲突并在提交说明里写清取舍(原则:本主支线的功能以它自己为准;`dev` 上已有的都保留,包括别的主支线带进来的功能、钉版与依赖升级),**用「Create a merge commit」合并(`gh pr merge --merge`),不要 squash** —— squash 不会把 `dev` 记成祖先,上面的检查仍然过不了。
 
-这次合并的提交说明也要带 `dev` 的 `Landed-PRs` 尾注:直接进 `dev` 的 PR 号会随 CHANGELOG 合进来,而主支线的历史里还没有它们的落地记录,不带尾注时 docs-truth 可能对这些号判红。
+这次合并的提交说明要带 `dev` 的 `Landed-PRs` 尾注:直接进 `dev` 的 PR 号会随 CHANGELOG 合进来,而主支线的历史里还没有它们的落地记录,不带尾注时 docs-truth 可能对这些号判红。
 
 ```bash
 { cat <提交说明文件>; printf '\n\n'; node scripts/check-changelog-drafts.mjs --landed-trailer origin/dev; } > <带尾注的说明文件>
