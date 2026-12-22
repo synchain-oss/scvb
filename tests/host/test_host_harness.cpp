@@ -17148,7 +17148,7 @@ TEST_CASE("HOST J157:撤回预览 / 旧版本号 / 点表没变的松手 —— 
     //    processor 的松手路径必须自己撤预览 —— 否则最后那份预览会一直留在音频里。
     REQUIRE(r.out.previewPanCurve(v, wideBell(-12.0f)) == Req::accepted);
     REQUIRE(pumpUntil(r, 200, [&] { return !r.out.panCurvePreviewPending() && outPeak(r) < base * 0.5f; }));
-    r.out.setPanCurve(v, {}); // 已提交的就是空表(从没画过)
+    REQUIRE(r.out.setPanCurve(v, {})); // 已提交的就是空表(从没画过)
     CHECK_FALSE(r.out.authority().panCurvePreviewLive());
     CHECK(blocksUntil(r, 6, [&](float p) { return p > base * 0.9f; }) > 0);
 }
@@ -17277,7 +17277,7 @@ TEST_CASE("HOST 曲线不进分析:换曲线重新分析,段表逐位相同(全�
     INFO("各段 pan 上曲线增益的跨度 = " << (gMax - gMin) << " dB");
     REQUIRE(gMax - gMin > 3.0);
 
-    r.out.setPanCurve(v1, curve);
+    REQUIRE(r.out.setPanCurve(v1, curve));
     const SegTables curvedFull = analyze(win.startS, win.endS);
     INFO("全量:volDb 最大差 = " << maxVolDiff(flatFull, curvedFull));
     CHECK((curvedFull == flatFull)); // 把曲线接回 startAnalysis ⇒ 这里红
@@ -17287,11 +17287,11 @@ TEST_CASE("HOST 曲线不进分析:换曲线重新分析,段表逐位相同(全�
     const double len = win.endS - win.startS;
     const double rangeStartS = win.startS + len * 0.25;
     const double rangeEndS = win.startS + len * 0.75;
-    r.out.setPanCurve(v1, {});
+    REQUIRE(r.out.setPanCurve(v1, {}));
     (void)analyze(win.startS, win.endS);
     const SegTables flatRange = analyze(rangeStartS, rangeEndS);
     (void)analyze(win.startS, win.endS);
-    r.out.setPanCurve(v1, curve);
+    REQUIRE(r.out.setPanCurve(v1, curve));
     const SegTables curvedRange = analyze(rangeStartS, rangeEndS);
     INFO("范围:volDb 最大差 = " << maxVolDiff(flatRange, curvedRange));
     CHECK((curvedRange == flatRange));
@@ -17301,7 +17301,7 @@ TEST_CASE("HOST 曲线不进分析:换曲线重新分析,段表逐位相同(全�
     const int v2 = r.out.versionActive();
     REQUIRE(v2 == 2);
     const SegTables flatV2 = analyze(win.startS, win.endS);
-    r.out.setPanCurve(v2, rightShelf(-6.0f));
+    REQUIRE(r.out.setPanCurve(v2, rightShelf(-6.0f)));
     const SegTables curvedV2 = analyze(win.startS, win.endS);
     INFO("V2:volDb 最大差 = " << maxVolDiff(flatV2, curvedV2));
     CHECK((curvedV2 == flatV2));
@@ -17339,7 +17339,7 @@ TEST_CASE("HOST 曲线不进写入:改曲线不改打印器读的值,写进宿�
         return s;
     };
     const auto before = sampleCurves();
-    r.out.setPanCurve(v, curve);
+    REQUIRE(r.out.setPanCurve(v, curve));
     CHECK(sampleCurves() == before);
 
     // 找一条落在曲线压低区的轨:在那里 G 最大,混进打印值就看得出来。
@@ -17431,7 +17431,7 @@ TEST_CASE("HOST 曲线仍在播放时叠加:输出按 G(P_eff) 变,宿主参数�
         setPan(60.0f);
         const LR flatRight = measure();
         REQUIRE(flatRight.r > 0.05);
-        r.out.setPanCurve(v, curve);
+        REQUIRE(r.out.setPanCurve(v, curve));
         const LR curvedRight = measure();
 
         const LR e0 = expected({}, 60.0f);
