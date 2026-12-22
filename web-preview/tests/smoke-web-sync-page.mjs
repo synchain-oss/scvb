@@ -559,19 +559,22 @@ try {
         const COLLAR = '[data-gb="tracks-row-1-vol-collar"]';
         const f0 = await focusEl(COLLAR);
         check(f0 === "ok", `(t0)焦点落到轨 1 音量卡箍上(实得 ${f0})`);
-        // 本会话首写会弹「手动首写」确认条(未冻结通道,§1.16 / 05 §2.2 R3)——点掉它。
+        // 本会话首写必弹「手动首写」确认条(未冻结通道,§1.16 / 05 §2.2 R3)——等到它、点掉它。
+        // [#486] 不能「睡一个定长、看一眼、没有就跳过」:条子由渲染帧画出来,晚于那一眼时
+        // 就没人点它,之后每一次 setTrackManual 都被它拦住,红在一串无关的格子上。
         await arrowUp();
-        await sleep(150);
-        const confirmShown = await evaluate(
-            IN(`const c = gb("tracks-row-1-manual-overwrite-confirm");
-                return !!c && !c.hidden;`),
+        check(
+            await waitFor(
+                IN(`const c = gb("tracks-row-1-manual-overwrite-confirm");
+                    return !!c && !c.hidden;`),
+                3000,
+            ),
+            "(t0a)手动首写确认条出现",
         );
-        if (confirmShown) {
-            check(
-                await clickGb("tracks-row-1-manual-overwrite-ok"),
-                "(t0b)点掉手动首写确认条",
-            );
-        }
+        check(
+            await clickGb("tracks-row-1-manual-overwrite-ok"),
+            "(t0b)点掉手动首写确认条",
+        );
         await sleep(600);
 
         // ---- 对照臂:按一下方向键、不按 Ctrl+Z ⇒ 300ms 后 setTrackManual 恰一次 ----
