@@ -796,9 +796,14 @@ try {
                 `const n = gb("master-output-toggle-switch"); if (n) n.click(); return true;`,
             ),
         );
-        await sleep(400);
+        // [#486] 板子由渲染帧画出来(空闲机器上实测约 265ms),等到为止,不睡定长只看一眼。
         check(
-            (await confirmHidden()) === false,
+            await waitFor(
+                IN(
+                    `const n = gb("master-write-confirm"); return !!n && !n.hidden;`,
+                ),
+                3000,
+            ),
             "★ 开引擎 ⇒ 确认板真的出现在 DOM 上(守行为;分辨不了单判与门那一版,见档头)",
         );
 
