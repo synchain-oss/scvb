@@ -371,6 +371,11 @@ jobs:
         # 显式传 `-Path`,理由同上面那条:让读的人一眼看见被检对象是谁。
         shell: pwsh
         run: pwsh -NoProfile -File scripts/check-gates-visibility.ps1 -Path scripts/gates.ps1
+      - name: VST3 bundle lookup self-test (gate 7/8 只数当前配置的产物)
+        # [issue #24] gate 7/8 只在本地跑,CI 看不见它们;查找判据单独在这里自测。
+        # 与 scripts/gates.ps1 的 Gate 3i 跑同一个脚本。
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/check-vst3-bundles.ps1
       - name: Changelog drafts gate self-test
         # [SL-295] 先自测再实跑,口径同 compliance.yml 的隐私门禁:实跑绿有两种可能 ——
         # 「块里真没有漏搬」和「判据被改坏了」。自测拿 `d8ef5b9` 的**真标题**做删除式
