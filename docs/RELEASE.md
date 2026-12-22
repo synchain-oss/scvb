@@ -135,6 +135,9 @@ mac 这一路(`build-mac` / `release-macos`,表格见上)和 Windows 平行、�
 
 本节的 `<名字>` 换成这条主支线的名字。`feature/v1` 停用之前,它的里程碑同样照这一节做,`<名字>` 填 `v1`。一次发版含几条主支线时,逐条合进 `dev`,每合一条,下一条都要重新过下面的前置检查;发版清单第 1–5 步放在最后合的那一条上。
 
+- **功能进 `dev` 但不随即发版**:同样照这一节做,分支名与提交说明里的版本号省去,本版内容指向 CHANGELOG 的 `[Unreleased]`。
+- **发版时各功能都已在 `dev`、没有主支线可压**:从最新的 `dev` 拉 `feat/release-<版本>` 做发版清单第 1–5 步,PR 直接进 `dev`,合并后的 `dev` 提交就是下面「每次发布的顺序」里的 `$M`。
+
 **前置:`dev` 必须是 `feature/<名字>` 的祖先。** `dev` 上可能有主支线没有的提交(dependabot 的依赖升级、直接修在 `dev` 上的 CI 配置)。不是祖先时,下面第 1 步的 `git merge --squash` 就得当场解冲突,而那一步没有 PR 复审。所以先查:
 
 ```bash
@@ -194,7 +197,7 @@ git merge-base --is-ancestor origin/dev origin/feature/<名字>; echo "ancestor-
 
    push→`dev` 会自动跑一次全量 `build-vst3`;它绿了才进发版清单第 6 步的后半(开 `dev` → `staging` 的 PR)。
 
-**这条主支线进 `dev` 之后就不再用的,到这里为止,不用回合。** 还要继续用的(停用之前的 `feature/v1` 就是):`dev` 上的这个提交不在 `feature/<名字>` 的历史里,下次里程碑的前置检查会不过。所以**里程碑 PR 一合完就**把它以 `-s ours` 合回 `feature/<名字>` —— 它的内容 `feature/<名字>` 全有,这一步只记一笔「已合并」,不改任何文件:
+**这条主支线进 `dev` 之后就不再用的,到这里为止,不用合回。** 还要继续用的(停用之前的 `feature/v1` 就是):`dev` 上的这个提交不在 `feature/<名字>` 的历史里,下次里程碑的前置检查会不过。所以**里程碑 PR 一合完就**把它以 `-s ours` 合回 `feature/<名字>` —— 它的内容 `feature/<名字>` 全有,这一步只记一笔「已合并」,不改任何文件:
 
 ```bash
 git fetch origin
@@ -254,7 +257,7 @@ git diff --quiet origin/feature/<名字> HEAD; echo "diff-exit=$?"   # 必须是
    # 等它 completed / success,且 headSha == $S
    ```
 
-   push→`staging` 不触发任何 workflow,这一次 dispatch 就是 `staging` 上的全量 CI(`--ref` 与 `-f ref=` 同值,理由见 `CLAUDE.md` §4)。不绿就停:修复是新的提交,经 `feature/<名字>` → `dev` → `staging` 再走一遍,不在 `staging` 上直接改。
+   push→`staging` 不触发任何 workflow,这一次 dispatch 就是 `staging` 上的全量 CI(`--ref` 与 `-f ref=` 同值,理由见 `CLAUDE.md` §4)。不绿就停:修复是新的提交,先进 `dev` 再到 `staging` 走一遍,不在 `staging` 上直接改。原主支线没有以 `-s ours` 合回过的,不要回到它上面改,从最新的 `dev` 新开分支(`feat/<slug>` 直接进 `dev`,或新的 `feature/<名字>`)。
 
    第 1 步与这一步的「completed / success」都按 `CLAUDE.md` §4「全绿管到哪几个 job」的口径读:`build-vst3` 的 run 里还有两路 mac job(`macos-build` / `macos-oop`,dispatch 时 `scvb-auhost` 另加 macos-26),mac 一红,run 级的 `conclusion` 就是 `failure`。这时改看 job 级:`gh run view <databaseId> --repo synchain-oss/scvb --json jobs --jq '.jobs[] | select(.name == "detect-native" or .name == "build-and-validate") | "\(.name) \(.conclusion)"'`(第 1 步的 `--json` 里加上 `databaseId` 就能取到 run 号),Windows 的这两个 job 都是 `success` 就算绿。按名字**完全相等**筛:mac 那一路在 `--json jobs` 里显示为 `macos-build / build-and-validate-macos`,名字里也带 `build-and-validate`,用子串匹配会把它一起筛进来。要看 mac 的结论,用不带 `select` 的同一条命令(否则「mac 红要记进清单」照命令看不到)。mac 红不挡 Windows 发版,但要记进发版验证清单(见上「macOS 包」一节的「发布前的 mac 额外检查」)。
 

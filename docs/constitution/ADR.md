@@ -237,7 +237,7 @@ scvb/
 - **[J190→ADR-013 改写]** 分支条由「feature 主支线:`feature/v1`;子支线:`feat/<TASK-ID>-<slug>`」一条改为「主支线 / 子支线 / 谁来合」三条:
   每个功能从最新的 `dev` 各开一条 `feature/<名字>`,可以几条并行;子支线 `feat/<slug>` 从所属主支线拉出、PR 合回同一条,review 干净后可以合,AI agent 也可以合;
   `feature/<名字>` → `dev` 与之后的晋升、打 tag、改仓库设置只由维护者做。标题追加「v2.5/J190 改写分支条」。
-- **[J190 取代 J13、J42]** 上文 v1 修订节的 [J13→ADR-013](SCVB=`feature/v1`,Bridge/CLI=`feature/extraction`)与 v1.1 补充的 [J42→ADR-013](B/C 线后续任务都 base 于 `feature/extraction`)
+- **[J190 取代 J13、J42]** 上文 v1 修订节的 [J13→ADR-013] 一条(SCVB=`feature/v1`,Bridge/CLI=`feature/extraction`)与 v1.1 补充的 [J42→ADR-013] 一条(B/C 线后续任务都 base 于 `feature/extraction`)
   不再是现行规则;两条原文按「不改历史」保留。ADR-014 标题里的「全部在 feature/v1 下」说的是当时的 spike,同样保留。
 - **过渡**:scvb 现有的 `feature/v1` 继续用到手上的工作合进 `dev` 为止,之后停用;新功能不再从它拉分支。
 - **零变动面**:ADR-013 的任务编号与 commit 规范两条、[J17] 命名空间、[J39] / [J49] 的 required checks 与人审口径、ADR-001 … ADR-012、ADR-014 与既有各历史修订节一字未动;

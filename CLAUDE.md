@@ -24,7 +24,7 @@
 ## 1. 分支模型与工作流程
 
 - 默认主干 = `dev`。每个功能从最新的 `dev` 新开一条主支线 `feature/<名字>`,几个功能可以同时各有一条,不设唯一的长期主支线(ADR-013 v2.5 / J190)。子支线 `feat/<slug>` 从所属的主支线拉出(slug 可带任务编号,如 `feat/T03-ipc-ring`),PR 合回同一条;一张卡一条子支线一个 PR。
-- `feature/v1` 是改规则之前的主支线,用到手上的工作合进 `dev` 为止,之后停用;新功能不从它开。脚本与 workflow 里写死的 `feature/v1` 到停用时再改,在那之前,在别的主支线上跑本地门禁(`gates.ps1` / `check-changelog-drafts.mjs`)要设环境变量 `SCVB_CHANGELOG_BASE=origin/feature/<名字>`,否则比的是 `origin/feature/v1`。
+- `feature/v1` 是改规则之前的主支线,用到手上的工作合进 `dev` 为止,之后停用;新功能不从它开。脚本与 workflow 里写死的 `feature/v1` 到停用时再改,在那之前,跑本地门禁(`gates.ps1` / `check-changelog-drafts.mjs`)要设环境变量 `SCVB_CHANGELOG_BASE=origin/<PR 的 base 分支>`(子 PR 是所属的 `feature/<名字>`,直接进 `dev` 的是 `dev`),否则比的是 `origin/feature/v1`。
 - 合并:子 PR 见 §3;主支线 → `dev`、`dev` → `staging` → `prod`、打 tag、改仓库设置只由维护者做。
 - same-repo 只收 `feat/*` / `feature/*`(以及 `dependabot/*`)到 `dev`;子 PR(base=`feature/<名字>`)跑 review bot + **轻档 CI**(2026-09-02 [J96] 起默认不跑 `build-vst3`;**[SL-283] 起碰了 native 路径的子 PR 照跑全量**,纯文档 / 脚本 PR 才真的跳过,见 §4)。
 - `branch-gate` 除分支命名外还承担两条断言:**DCO**(每个 commit 必须有 `Signed-off-by:`,内联 `gh api` 实现,不引第三方 action)与**冻结契约 path guard**(见 §5)。
@@ -55,7 +55,7 @@
 
 ## 3. 评审规则
 
-- 处理完所有 comment,不止 bot 的(D2);**子 PR(base 为主支线)在评论全部处理完、review 干净后由统筹合并,统筹可以是 AI agent(J190);进 `dev` 的 PR 由用户人工审核并亲自执行**。squash 合并时正文要带 `Signed-off-by:`,GitHub 不会自动加。实施 agent 把 PR 做到「可以合」就汇报,不自己合并、不推主支线或别人的分支。
+- 处理完所有 comment,不止 bot 的(D2);**子 PR(base 为主支线)在评论全部处理完、review 干净后由统筹合并,统筹可以是 AI agent(J190);进 `dev` 的 PR 由用户人工审核并亲自执行**。squash 合并时正文要带 `Signed-off-by:`,GitHub 不会自动加。分支保护按精确分支名配置,目前只有 `feature/v1` 有;新开的 `feature/<名字>` 没有必需检查,有红叉或未解决的讨论 GitHub 也不拦,合并的人要自己确认两个 review bot 与 CI 都绿、讨论全部解决,碰了冻结契约的另按 §5 核。实施 agent 把 PR 做到「可以合」就汇报,不自己合并、不推主支线或别人的分支。
 
 ## 4. CI 三档与各 Workflow 触发范围
 
