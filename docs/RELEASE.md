@@ -114,7 +114,7 @@ mac 这一路(`build-mac` / `release-macos`,表格见上)和 Windows 平行、�
 
 ## 发版清单
 
-**上线前必做:界面字体换成 Source Sans 3 + DM Mono(#454、#455)**:发版前确认界面字体已改用 Source Sans 3(词语)+ DM Mono(数值),即这两个 issue 的改动已合入主支线;**未完成不得发版**。怎么查:CHANGELOG 里有「界面字体换成 Source Sans 3 与 DM Mono」那一条且已带 PR 号;`web/fonts/README.md` 开头的表里 `ScvbSans.woff2` 来源是 Source Sans 3、`ScvbMono.woff2` 来源是 DM Mono;第 4 步的全量门禁里 3h(字体覆盖与度量)、3k(字体保留名)全绿。这一条不编号,免得挪动下面各步在 `CLAUDE.md` 与其他文档里的「第 N 步」引用。
+**上线前必做:界面字体换成 Source Sans 3 + DM Mono(#454、#455)**:发版前确认界面字体已改用 Source Sans 3(词语)+ DM Mono(数值),即这两个 issue 的改动已在本次要发布的内容里;**未完成不得发版**。怎么查:CHANGELOG 里有「界面字体换成 Source Sans 3 与 DM Mono」那一条且已带 PR 号;`web/fonts/README.md` 开头的表里 `ScvbSans.woff2` 来源是 Source Sans 3、`ScvbMono.woff2` 来源是 DM Mono;第 4 步的全量门禁里 3h(字体覆盖与度量)、3k(字体保留名)全绿。这一条不编号,免得挪动下面各步在 `CLAUDE.md` 与其他文档里的「第 N 步」引用。
 
 0. **(首次,或改过 `release.yml` / `build-vst3.yml` / `build-macos.yml` / `scripts/package.ps1` / `scripts/package-macos.sh` 之后)演练一次**:`git tag v0.0.0-test <要验的提交> && git push origin v0.0.0-test`。tag push 跑的是**被打 tag 那个提交里**的 `release.yml`,所以要验的提交必须已含 T40(T40 早已进 `dev`,现在的 `dev` 与从它开出的分支都满足;演练 tag 是「不在 feature 分支打 tag」的唯一例外,用完即删)。等 Release workflow 全绿,在 Releases 页打开标着 `[pipeline test - delete me]` 的草稿,下载 zip 与 `.sha256`,核对第 7 步那几项。演练完**删草稿再删 tag**:`gh release delete v0.0.0-test --yes` 然后 `git push origin :refs/tags/v0.0.0-test && git tag -d v0.0.0-test`。要再演练一次就用 `v0.0.0-test.2` 之类的新名字,或先删干净再推。
 1. **确认 CHANGELOG**:`## [Unreleased]` 的内容完整(每条带 PR 号),契约变更条目齐全且各自有 `docs/contract-changes/` 文档。
@@ -146,6 +146,14 @@ git merge-base --is-ancestor origin/dev origin/feature/<名字>; echo "ancestor-
 ```
 
 不是 0 就先开一个 PR 把 `dev` 合进 `feature/<名字>`:从 `feature/<名字>` 拉分支,`git merge --signoff origin/dev`,逐个文件解冲突并在提交说明里写清取舍(原则:本主支线的功能以它自己为准;`dev` 上已有的都保留,包括别的主支线带进来的功能、钉版与依赖升级),**用「Create a merge commit」合并(`gh pr merge --merge`),不要 squash** —— squash 不会把 `dev` 记成祖先,上面的检查仍然过不了。
+
+这次合并的提交说明也要带 `dev` 的 `Landed-PRs` 尾注:直接进 `dev` 的 PR 号会随 CHANGELOG 合进来,而主支线的历史里还没有它们的落地记录,不带尾注时 docs-truth 可能对这些号判红。
+
+```bash
+{ cat <提交说明文件>; printf '\n\n'; node scripts/check-changelog-drafts.mjs --landed-trailer origin/dev; } > <带尾注的说明文件>
+git merge --signoff -F <带尾注的说明文件> origin/dev       # 有冲突时,解完用 git commit -s -F <带尾注的说明文件> 收尾
+git log -1 --format='%(trailers:key=Landed-PRs)'           # 必须非空
+```
 
 前置满足后,由维护者执行:
 
