@@ -26,7 +26,7 @@ README 的配图(`docs/images/readme/`)同样不带版本号:它们是用官网�
 - **`-beta.N` 与 `-rc.N` 走同一条判据**(B 线 M15 起):X.Y.Z 必须等于 CMake 版本,`N` 是一段数字(按 semver 不带前导零,写 `beta.1` 不写 `beta.01`;判据与 rc 一样不拦前导零,打 tag 时自己注意);`-beta`(不带序号)、`-beta.1.2`、大写的 `-BETA.1` 都拒,`v0.0.0-beta.N` 也不享受演练 tag 的「不比对版本」。按 semver,同一个 X.Y.Z 的先后是 `-beta.N` < `-rc.N` < 正式版。beta 与 rc 同属预发布,发版走同一条链(J184):下面发版清单第 6 步、第 9 步与「`staging` 与 `prod` 两个分支」里对 rc 的规定同样适用于 beta,tag 同样打在 `prod` 上那个 `staging` → `prod` 的合并提交上。
 - 演练专用 **`v0.0.0-test`**(可加 `.N`):只用来走通「构建 → 打包 → 草稿 Release」全程,不比对 CMake 版本;限死 `0.0.0` 是为了让它不可能冒充真版本。用完删掉 tag 与草稿(见下方发版清单第 0 步)。
 - 其他形态(`v1.2.3-alpha.1`、`v1.2.3-beta`、`v1.2` 等)一律被拒。
-- tag 只由维护者打在 **`prod`** 上,**不在 `dev` / `staging` / feature 分支上打 tag**(唯一例外是演练 tag,见发版清单第 0 步)。每次发布(含 rc)都走同一条链:主支线 `feature/v1` →(里程碑 squash)`dev` →(PR)`staging` →(PR)`prod`,tag 打在 `prod` 上那个 `staging` → `prod` 的合并提交上(J184;取代 J170 的「tag 打在 `dev` 上」,里程碑合并那一半不变)。步骤见下方发版清单第 6 步与「`staging` 与 `prod` 两个分支」。
+- tag 只由维护者打在 **`prod`** 上,**不在 `dev` / `staging` / feature 分支上打 tag**(唯一例外是演练 tag,见发版清单第 0 步)。每次发布(含 rc)都走同一条链:主支线 `feature/<名字>` →(里程碑 squash)`dev` →(PR)`staging` →(PR)`prod`,tag 打在 `prod` 上那个 `staging` → `prod` 的合并提交上(J184;取代 J170 的「tag 打在 `dev` 上」,里程碑合并那一半不变)。步骤见下方发版清单第 6 步与「`staging` 与 `prod` 两个分支」。
 - tag push 时,`.github/workflows/release.yml` 的 `verify-tag` job 先比对 tag 与 `CMakeLists.txt` 的 `project(SCVB VERSION X.Y.Z)`(判据 `scripts/check-release-tag.ps1`,带自测),不一致即 fail,不会进入 20 分钟的构建。
 
 semver 语义(音频插件特化):
@@ -114,62 +114,75 @@ mac 这一路(`build-mac` / `release-macos`,表格见上)和 Windows 平行、�
 
 ## 发版清单
 
-**上线前必做:界面字体换成 Source Sans 3 + DM Mono(#454、#455)**:发版前确认界面字体已改用 Source Sans 3(词语)+ DM Mono(数值),即这两个 issue 的改动已合入主支线;**未完成不得发版**。怎么查:CHANGELOG 里有「界面字体换成 Source Sans 3 与 DM Mono」那一条且已带 PR 号;`web/fonts/README.md` 开头的表里 `ScvbSans.woff2` 来源是 Source Sans 3、`ScvbMono.woff2` 来源是 DM Mono;第 4 步的全量门禁里 3h(字体覆盖与度量)、3k(字体保留名)全绿。这一条不编号,免得挪动下面各步在 `CLAUDE.md` 与其他文档里的「第 N 步」引用。
+**上线前必做:界面字体换成 Source Sans 3 + DM Mono(#454、#455)**:发版前确认界面字体已改用 Source Sans 3(词语)+ DM Mono(数值),即这两个 issue 的改动已在本次要发布的内容里;**未完成不得发版**。怎么查:CHANGELOG 里有「界面字体换成 Source Sans 3 与 DM Mono」那一条且已带 PR 号;`web/fonts/README.md` 开头的表里 `ScvbSans.woff2` 来源是 Source Sans 3、`ScvbMono.woff2` 来源是 DM Mono;第 4 步的全量门禁里 3h(字体覆盖与度量)、3k(字体保留名)全绿。这一条不编号,免得挪动下面各步在 `CLAUDE.md` 与其他文档里的「第 N 步」引用。
 
-0. **(首次,或改过 `release.yml` / `build-vst3.yml` / `build-macos.yml` / `scripts/package.ps1` / `scripts/package-macos.sh` 之后)演练一次**:`git tag v0.0.0-test <要验的提交> && git push origin v0.0.0-test`。tag push 跑的是**被打 tag 那个提交里**的 `release.yml`,所以要验的提交必须已含 T40(`feature/v1` 上 T40 合并之后的任一提交即可;演练 tag 是「不在 feature 分支打 tag」的唯一例外,用完即删)。等 Release workflow 全绿,在 Releases 页打开标着 `[pipeline test - delete me]` 的草稿,下载 zip 与 `.sha256`,核对第 7 步那几项。演练完**删草稿再删 tag**:`gh release delete v0.0.0-test --yes` 然后 `git push origin :refs/tags/v0.0.0-test && git tag -d v0.0.0-test`。要再演练一次就用 `v0.0.0-test.2` 之类的新名字,或先删干净再推。
+0. **(首次,或改过 `release.yml` / `build-vst3.yml` / `build-macos.yml` / `scripts/package.ps1` / `scripts/package-macos.sh` 之后)演练一次**:`git tag v0.0.0-test <要验的提交> && git push origin v0.0.0-test`。tag push 跑的是**被打 tag 那个提交里**的 `release.yml`,所以要验的提交必须已含 T40(T40 早已进 `dev`,现在的 `dev` 与从它开出的分支都满足;演练 tag 是「不在 feature 分支打 tag」的唯一例外,用完即删)。等 Release workflow 全绿,在 Releases 页打开标着 `[pipeline test - delete me]` 的草稿,下载 zip 与 `.sha256`,核对第 7 步那几项。演练完**删草稿再删 tag**:`gh release delete v0.0.0-test --yes` 然后 `git push origin :refs/tags/v0.0.0-test && git tag -d v0.0.0-test`。要再演练一次就用 `v0.0.0-test.2` 之类的新名字,或先删干净再推。
 1. **确认 CHANGELOG**:`## [Unreleased]` 的内容完整(每条带 PR 号),契约变更条目齐全且各自有 `docs/contract-changes/` 文档。
 2. **下移版本节**:把 Unreleased 内容改写成 `## [X.Y.Z] - YYYY-MM-DD`,补底部对比链接,留一个空的 Unreleased。新的对比链接指向第 6 步才推的 tag,推之前 GitHub 回 404,CI 的死链检查会红 —— 同一个 PR 在 `.markdown-link-check.json` 里给这两个确切地址加一条临时放行,tag 推上去之后删掉。
 3. **改版本号**:改 `CMakeLists.txt` 的 `project(SCVB VERSION X.Y.Z)`。这是唯一一处(rc、beta 与正式版用同一个 X.Y.Z)。
 4. **跑全量门禁**:`pwsh scripts/gates.ps1`(含真机 GUI pluginval),必须全绿;并按 `CLAUDE.md` 的出包硬规对目标 ref dispatch 一次 `build-vst3` 并全绿。v1 这一次按 J142(2026-09-28):维护者本机长期可用内存不够跑整套 `gates.ps1`,本地全量门禁由 PR head 上 CI 的 `build-and-validate`(构建 + ctest + pluginval)全绿代替;CI 的 pluginval 带 `--skip-gui-tests`,GUI pluginval 那一半由出包前在本机的自测补(见发版验证清单 B6)。
 5. **红字真源自检**:`node scripts/gen-hard-rules.mjs --check` 退出码 0;`docs/hard-rules.i18n.json` 的 `frReview.status` 必须是 `reviewed` —— **fr 红字未经审校不得发版**(05 §5:未经审校的机翻安全警告发到公开产品是明确禁止项)。审校可以是人工,也可以是经用户授权的 AI 三语交叉核对(以中文为准核 en 与 fr 的意思):v1 这一次按 J127(2026-09-28)由后者代替人工抽检。zh 真源或 en/fr 译文此后再改,`frReview.status` 要改回 `pending` 并重新审校。
-6. **合进 `dev` → `staging` → `prod`,在 `prod` 上打 tag 并推送**:先按下方「里程碑合并:`feature/v1` → `dev`」把第 1–5 步所在的主支线提交压成一个提交合进 `dev`(J170 / J171),等 push→`dev` 触发的那次 `build-vst3` 全绿;再按下方「`staging` 与 `prod` 两个分支」里的「每次发布的顺序」:开 `dev` → `staging` 的 PR 并合并,对 `staging` dispatch 一次 `build-vst3` 全绿,开 `staging` → `prod` 的 PR 并合并,回读之后在 `prod` 的这个合并提交上打 tag(预发布用 `vX.Y.Z-rc.N` 或 `vX.Y.Z-beta.N`)。`release.yml` 随之触发,`verify-tag` 先卡版本号。**rc 与正式版走同一条链**(J184:`v0.9.0-rc.1` 那一次按 J180 先前移 `staging` / `prod` 再打 tag 的顺序,从此是常规;不同的是两个分支都改为经 PR 前移)。
+6. **合进 `dev` → `staging` → `prod`,在 `prod` 上打 tag 并推送**:先按下方「里程碑合并:`feature/<名字>` → `dev`」把第 1–5 步所在的主支线提交压成一个提交合进 `dev`(J170 / J171),等 push→`dev` 触发的那次 `build-vst3` 全绿;再按下方「`staging` 与 `prod` 两个分支」里的「每次发布的顺序」:开 `dev` → `staging` 的 PR 并合并,对 `staging` dispatch 一次 `build-vst3` 全绿,开 `staging` → `prod` 的 PR 并合并,回读之后在 `prod` 的这个合并提交上打 tag(预发布用 `vX.Y.Z-rc.N` 或 `vX.Y.Z-beta.N`)。`release.yml` 随之触发,`verify-tag` 先卡版本号。**rc 与正式版走同一条链**(J184:`v0.9.0-rc.1` 那一次按 J180 先前移 `staging` / `prod` 再打 tag 的顺序,从此是常规;不同的是两个分支都改为经 PR 前移)。
 7. **核对产物**(草稿 Release 的资产):zip 里两个必装 bundle `SCVB Input.vst3` / `SCVB Output.vst3` 加可选的 `SCVB Monitor.vst3`,三个完整 bundle 都要在 —— Monitor 对用户是可选安装,但 zip 里少了它同样不能发(`package.ps1` 断言恰好三个);合规文件组齐全(见下),`INSTALL.txt` 里的源码链接指向本 tag;`.sha256` 与 zip 实际哈希一致(`sha256sum -c` 或 `Get-FileHash`)。
 8. **填发布说明**:用下面的模板改写草稿正文,SHA-256 **直接从 `package-summary.md`(草稿正文 / 资产 / job summary 三处同一份)复制,不要手抄**。核对无误后在网页上点发布。
 9. **发布后**:**不再前移任何分支** —— `staging` 与 `prod` 在推 tag 之前就已经到位(J184),发布后只按「每次发布的顺序」第 6 步再回读一次:`prod` 等于 tag 指向的提交,`staging` 是它的祖先且树相同。插件里的文档链接都指向 `prod`(见下「文档链接」),所以本版(rc 也一样)一发布,用户在插件里打开的就是本版的手册。然后:若本次含契约变更,确认 KNOWN_ISSUES 与 DAW_COMPATIBILITY 的相关条目已同步。再更新官网下载页(见下「分发渠道」):它必须发布**同一份** zip 与 `.sha256`,并与 Release 正文里的 SHA-256 逐字一致。
 
-## 里程碑合并:`feature/v1` → `dev`(J170 / J171)
+## 里程碑合并:`feature/<名字>` → `dev`(J170 / J171)
 
-v1 的改动先逐张合进主支线 `feature/v1`,发版前再整体合进 `dev`(J170);tag 不打在 `dev` 上,而是打在 `prod` 的合并提交上(J184,见下「`staging` 与 `prod` 两个分支」)。做法是:**把 `feature/v1` 压成一个带 `Signed-off-by` 的提交合进 `dev`,完整历史留在 `feature/v1`**;不改写历史,不 force-push(J171)。
+每个功能的改动先逐张合进它自己的主支线 `feature/<名字>`(J190),再整体合进 `dev`(J170);tag 不打在 `dev` 上,而是打在 `prod` 的合并提交上(J184,见下「`staging` 与 `prod` 两个分支」)。做法是:**把 `feature/<名字>` 压成一个带 `Signed-off-by` 的提交合进 `dev`,完整历史留在 `feature/<名字>`**;不改写历史,不 force-push(J171)。
 
-为什么不把 `feature/v1` 直接开 PR 合进 `dev`:主支线累积了几百个提交,`branch-gate` 的 DCO 步读 PR 提交列表的接口最多返回 250 条,所以到 250 条就直接判红(见 `branch-gate.yml` 里的注释);历史里也有少数提交缺 `Signed-off-by`,不改写历史补不上。压成一个提交之后,DCO 只看这一个提交。
+为什么不把 `feature/<名字>` 直接开 PR 合进 `dev`:主支线可能累积几百个提交(`feature/v1` 就是),`branch-gate` 的 DCO 步读 PR 提交列表的接口最多返回 250 条,所以到 250 条就直接判红(见 `branch-gate.yml` 里的注释);历史里也可能有提交缺 `Signed-off-by`,不改写历史补不上。压成一个提交之后,DCO 只看这一个提交。
 
-**前置:`dev` 必须是 `feature/v1` 的祖先。** `dev` 上可能有主支线没有的提交(dependabot 的依赖升级、直接修在 `dev` 上的 CI 配置)。不是祖先时,下面第 1 步的 `git merge --squash` 就得当场解冲突,而那一步没有 PR 复审。所以先查:
+本节的 `<名字>` 换成这条主支线的名字。`feature/v1` 停用之前,它的里程碑同样照这一节做,`<名字>` 填 `v1`。一次发版含几条主支线时,逐条合进 `dev`,每合一条,下一条都要重新过下面的前置检查;发版清单第 1–5 步放在最后合的那一条上。
+
+- **功能进 `dev` 但不随即发版**:同样照这一节做,分支名与提交说明里的版本号省去,本版内容指向 CHANGELOG 的 `[Unreleased]`。
+- **发版时各功能都已在 `dev`、没有主支线可压**:从最新的 `dev` 拉 `feat/release-<版本>` 做发版清单第 1–5 步,PR 直接进 `dev`,合并后的 `dev` 提交就是下面「每次发布的顺序」里的 `$M`。
+
+**前置:`dev` 必须是 `feature/<名字>` 的祖先。** `dev` 上可能有主支线没有的提交(dependabot 的依赖升级、直接修在 `dev` 上的 CI 配置)。不是祖先时,下面第 1 步的 `git merge --squash` 就得当场解冲突,而那一步没有 PR 复审。所以先查:
 
 ```bash
 git fetch origin
-git merge-base --is-ancestor origin/dev origin/feature/v1; echo "ancestor-exit=$?"   # 必须是 0
+git merge-base --is-ancestor origin/dev origin/feature/<名字>; echo "ancestor-exit=$?"   # 必须是 0
 ```
 
-不是 0 就先开一个 PR 把 `dev` 合进 `feature/v1`:从 `feature/v1` 拉分支,`git merge --signoff origin/dev`,逐个文件解冲突并在提交说明里写清取舍(原则:功能与发版流水线以 `feature/v1` 为准,`dev` 上的钉版与依赖升级保留),**用「Create a merge commit」合并(`gh pr merge --merge`),不要 squash** —— squash 不会把 `dev` 记成祖先,上面的检查仍然过不了。
+不是 0 就先开一个 PR 把 `dev` 合进 `feature/<名字>`:从 `feature/<名字>` 拉分支,用下面的命令合并 `origin/dev`,逐个文件解冲突并在提交说明里写清取舍(原则:本主支线的功能以它自己为准;`dev` 上已有的都保留,包括别的主支线带进来的功能、钉版与依赖升级),**用「Create a merge commit」合并(`gh pr merge --merge`),不要 squash** —— squash 不会把 `dev` 记成祖先,上面的检查仍然过不了。
+
+这次合并的提交说明要带 `dev` 的 `Landed-PRs` 尾注:直接进 `dev` 的 PR 号会随 CHANGELOG 合进来,而主支线的历史里还没有它们的落地记录,不带尾注时 docs-truth 可能对这些号判红。
+
+```bash
+{ cat <提交说明文件>; printf '\n\n'; node scripts/check-changelog-drafts.mjs --landed-trailer origin/dev; } > <带尾注的说明文件>
+git merge --signoff -F <带尾注的说明文件> origin/dev       # 有冲突时,解完用 git commit -s -F <带尾注的说明文件> 收尾
+git log -1 --format='%(trailers:key=Landed-PRs)'           # 必须非空
+```
 
 前置满足后,由维护者执行:
 
-1. 记下这次要压的 `feature/v1` 提交,从 `dev` 拉一条临时分支,把它压进来(前置满足时是快进形态,没有冲突),提交说明末段带上 `Landed-PRs` 尾注:
+1. 记下这次要压的 `feature/<名字>` 提交,从 `dev` 拉一条临时分支,把它压进来(前置满足时是快进形态,没有冲突),提交说明末段带上 `Landed-PRs` 尾注:
 
    ```bash
    git fetch origin
-   FV1=$(git rev-parse origin/feature/v1)
-   git switch -c feat/v1-milestone-<版本> origin/dev
-   git merge --squash "$FV1"
-   { cat <提交说明文件>; printf '\n\n'; node scripts/check-changelog-drafts.mjs --landed-trailer "$FV1"; } > <带尾注的说明文件>
+   FB=$(git rev-parse origin/feature/<名字>)
+   git switch -c feat/<名字>-milestone-<版本> origin/dev
+   git merge --squash "$FB"
+   { cat <提交说明文件>; printf '\n\n'; node scripts/check-changelog-drafts.mjs --landed-trailer "$FB"; } > <带尾注的说明文件>
    git commit -s -F <带尾注的说明文件>
    ```
 
-   提交说明写:本次版本号、压的是 `feature/v1` 的哪个提交(完整 sha)、完整历史见 `feature/v1`、本版内容见 CHANGELOG 对应版本节。说明文件里**不要**自己写 `Signed-off-by`:`-s` 会把它加在尾注下面,与尾注同在最后一段。
+   提交说明写:本次版本号、压的是 `feature/<名字>` 的哪个提交(完整 sha)、完整历史见 `feature/<名字>`、本版内容见 CHANGELOG 对应版本节。说明文件里**不要**自己写 `Signed-off-by`:`-s` 会把它加在尾注下面,与尾注同在最后一段。
 
-   为什么要尾注:docs-truth 的「Changelog drafts not stranded」一步要求 CHANGELOG 里每个 `(#N)` 都在 base 分支上落过地,它原本只认提交标题尾部的 `(#N)`。压成一个提交之后,`dev` 的历史里没有 `feature/v1` 上那几百个合并提交的标题,这一步会对正文里几乎每个号判红。上面第五行生成一行 `Landed-PRs: #… #…`,列的是 `$FV1` 历史里提交标题上的全部落地 PR 号(与机检同一套抽取,只读本地 git 历史,不联网;`$FV1` 历史里已有的尾注不转手,只在尾注里出现的号会在屏幕上点名);它进了 `dev` 的历史之后,机检把它列出的号也算已落地,与 `feature/v1` 这个分支还在不在无关。git 只把正文**最后一段**当尾注读,所以它必须与 `Signed-off-by` 同在最后一段,中间不空行。
-2. 推之前核五件事 —— 树与 `$FV1` 逐字相同、恰好一个提交、带签名、尾注被 git 认出且与生成的一致、CHANGELOG 机检在 `dev` 上是绿的:
+   为什么要尾注:docs-truth 的「Changelog drafts not stranded」一步要求 CHANGELOG 里每个 `(#N)` 都在 base 分支上落过地,它原本只认提交标题尾部的 `(#N)`。压成一个提交之后,`dev` 的历史里没有 `feature/<名字>` 上那几百个合并提交的标题,这一步会对正文里几乎每个号判红。上面第五行生成一行 `Landed-PRs: #… #…`,列的是 `$FB` 历史里提交标题上的全部落地 PR 号(与机检同一套抽取,只读本地 git 历史,不联网;`$FB` 历史里已有的尾注不转手,只在尾注里出现的号会在屏幕上点名);它进了 `dev` 的历史之后,机检把它列出的号也算已落地,与 `feature/<名字>` 这个分支还在不在无关。git 只把正文**最后一段**当尾注读,所以它必须与 `Signed-off-by` 同在最后一段,中间不空行。
+2. 推之前核五件事 —— 树与 `$FB` 逐字相同、恰好一个提交、带签名、尾注被 git 认出且与生成的一致、CHANGELOG 机检在 `dev` 上是绿的:
 
    ```bash
-   git diff --quiet "$FV1" HEAD; echo "diff-exit=$?"          # 必须是 0
+   git diff --quiet "$FB" HEAD; echo "diff-exit=$?"          # 必须是 0
    git rev-list --count origin/dev..HEAD                      # 必须是 1
    git log -1 --format=%B | grep -c '^Signed-off-by:'         # 必须 >= 1
-   test "$(git log -1 --format='%(trailers:key=Landed-PRs)')" = "$(node scripts/check-changelog-drafts.mjs --landed-trailer "$FV1")"; echo "trailer-exit=$?"   # 必须是 0
+   test "$(git log -1 --format='%(trailers:key=Landed-PRs)')" = "$(node scripts/check-changelog-drafts.mjs --landed-trailer "$FB")"; echo "trailer-exit=$?"   # 必须是 0
    node scripts/check-changelog-drafts.mjs --base origin/dev; echo "drafts-exit=$?"   # 必须是 0
    ```
 
    最后一条读的是 `origin/dev..HEAD` 上的尾注(这时它还只在本地这个提交上),输出里有一行 `[BASE] Landed-PRs 尾注 <sha>(只在 HEAD 上)`。
-3. 推这条临时分支,开 PR 到 `dev`(`dev` 要求走 PR,不能直推;分支名要符合 `branch-gate` 的 `feat/*` / `feature/*`)。这个 PR 只有一个提交,DCO 与冻结契约守卫照常判。它会碰到冻结契约文件(`feature/v1` 期间对它们的改动),按 `CLAUDE.md` §5 挂 `status/frozen-contract` 标签;对应的变更文档已随 `feature/v1` 一起进来,不另写。
+3. 推这条临时分支,开 PR 到 `dev`(`dev` 要求走 PR,不能直推;分支名要符合 `branch-gate` 的 `feat/*` / `feature/*`)。这个 PR 只有一个提交,DCO 与冻结契约守卫照常判。它会碰到冻结契约文件(`feature/<名字>` 期间对它们的改动),按 `CLAUDE.md` §5 挂 `status/frozen-contract` 标签;对应的变更文档已随 `feature/<名字>` 一起进来,不另写。
 4. CI 绿了、PR 上的讨论全部解决(`dev` 开着 `required_conversation_resolution`)之后,用 squash 合并,**标题与正文显式给出**(不显式给时,正文由 GitHub 按仓库设置生成,不保证带签名)。正文用第 1 步那个提交的正文原样带过去 —— 末段就是 `Landed-PRs` 尾注加 `Signed-off-by`,不要手抄:
 
    ```bash
@@ -178,11 +191,11 @@ git merge-base --is-ancestor origin/dev origin/feature/v1; echo "ancestor-exit=$
    ```
 
    正文里漏了尾注,这个 PR 上的 CI 看不出来(它读的是 PR 自己那个提交上的尾注),要到合进 `dev` 之后 docs-truth 才成片判红 —— 所以第 5 步要在 `dev` 上再跑一次。
-5. 合后回读:`dev` 上的新提交与 `$FV1` 的树逐字相同、带签名、CHANGELOG 机检在 `dev` 上是绿的:
+5. 合后回读:`dev` 上的新提交与 `$FB` 的树逐字相同、带签名、CHANGELOG 机检在 `dev` 上是绿的:
 
    ```bash
    git fetch origin
-   git diff --quiet "$FV1" origin/dev; echo "diff-exit=$?"     # 必须是 0
+   git diff --quiet "$FB" origin/dev; echo "diff-exit=$?"     # 必须是 0
    git log -1 --format=%B origin/dev | grep -c '^Signed-off-by:'   # 必须 >= 1
    git switch --detach origin/dev
    node scripts/check-changelog-drafts.mjs --base origin/dev; echo "drafts-exit=$?"   # 必须是 0
@@ -192,35 +205,35 @@ git merge-base --is-ancestor origin/dev origin/feature/v1; echo "ancestor-exit=$
 
    push→`dev` 会自动跑一次全量 `build-vst3`;它绿了才进发版清单第 6 步的后半(开 `dev` → `staging` 的 PR)。
 
-合完之后,`dev` 上的这个提交不在 `feature/v1` 的历史里,下次里程碑的前置检查会不过。所以**里程碑 PR 一合完就**把它以 `-s ours` 合回 `feature/v1` —— 它的内容 `feature/v1` 全有,这一步只记一笔「已合并」,不改任何文件:
+**这条主支线进 `dev` 之后就不再用的,到这里为止,不用合回。** 还要继续用的(停用之前的 `feature/v1` 就是):`dev` 上的这个提交不在 `feature/<名字>` 的历史里,下次里程碑的前置检查会不过。所以**里程碑 PR 一合完就**把它以 `-s ours` 合回 `feature/<名字>` —— 它的内容 `feature/<名字>` 全有,这一步只记一笔「已合并」,不改任何文件:
 
 ```bash
 git fetch origin
 git rev-list --count <里程碑提交>..origin/dev                   # 必须是 0:dev 上还没有别的新提交
-git switch -c feat/v1-milestone-<版本>-backmerge origin/feature/v1
+git switch -c feat/<名字>-milestone-<版本>-backmerge origin/feature/<名字>
 git merge -s ours --signoff -m "<说明>" origin/dev
-git diff --quiet origin/feature/v1 HEAD; echo "diff-exit=$?"   # 必须是 0:一个文件都不改
+git diff --quiet origin/feature/<名字> HEAD; echo "diff-exit=$?"   # 必须是 0:一个文件都不改
 ```
 
-然后开 PR 到 `feature/v1`,它的 Files changed 应当是 0(不是 0 就停下),用「Create a merge commit」合并(`gh pr merge --merge`)。第二条命令不是 0(`dev` 上已经有了别的新提交)就**不要**用 `-s ours` —— 它会把那些提交的改动一起丢掉;改走上面「前置」那条正常合并。那时 `dev` 上的里程碑提交会与 `$FV1` 之后 `feature/v1` 改过的每一处冲突,要逐个文件对照 `$FV1` 解,量可能很大 —— 这正是要「一合完就做」的原因。
+然后开 PR 到 `feature/<名字>`,它的 Files changed 应当是 0(不是 0 就停下),用「Create a merge commit」合并(`gh pr merge --merge`)。第二条命令不是 0(`dev` 上已经有了别的新提交)就**不要**用 `-s ours` —— 它会把那些提交的改动一起丢掉;改走上面「前置」那条正常合并。那时 `dev` 上的里程碑提交会与 `$FB` 之后 `feature/<名字>` 改过的每一处冲突,要逐个文件对照 `$FB` 解,量可能很大 —— 这正是要「一合完就做」的原因。
 
 ## `staging` 与 `prod` 两个分支(J184)
 
-所有者 2026-10-09 裁定(J184,覆盖 J163;`staging` 保留):**每次发布(含 rc)都是 `feature/v1` →(里程碑 squash)`dev` →(PR)`staging` →(PR)`prod` → 在 `prod` 的合并提交上打 tag → CI 建草稿 → 发布**。两个分支都**只经 PR 前移**:不直推快进,也不临时放开分支保护。
+所有者 2026-10-09 裁定(J184,覆盖 J163;`staging` 保留):**每次发布(含 rc)都是 `feature/<名字>` →(里程碑 squash)`dev` →(PR)`staging` →(PR)`prod` → 在 `prod` 的合并提交上打 tag → CI 建草稿 → 发布**。两个分支都**只经 PR 前移**:不直推快进,也不临时放开分支保护。
 
 | 分支 | 指向 | 什么时候前移 |
 |---|---|---|
 | `staging` | `prod` 之前的预演一级:即将发布的那一版,全量 CI 在这里再跑一遍。发布之后与 `prod` 的内容相同 | 每次发布(含 rc),里程碑进 `dev` 之后,经 `dev` → `staging` 的 PR |
 | `prod` | 最新一个**已发布**的版本,**含预发布**(rc) | 每次发布(含 rc),`staging` 的全量 CI 绿了之后、打 tag 之前,经 `staging` → `prod` 的 PR |
 
-- 两个 PR 都用「Create a merge commit」合并(`gh pr merge --merge`),**不要 squash / rebase**:squash 之后 `staging` / `prod` 的历史里没有 `dev` 上的那些提交,下一次晋升会把已经发布过的改动再带一遍。合并提交只在 `staging` / `prod` 上,不在 `dev` 的历史里,这是有意的,`dev` 不回收它们(里程碑的前置检查只看 `dev` 与 `feature/v1`,不受影响)。所以 `prod` 与 tag 指向的是合并提交:sha 与里程碑提交不同,树逐字相同。
-- `branch-gate` 管这两个 PR 的来源:base = `staging` 只收本仓的 `dev`,base = `prod` 只收本仓的 `staging`;别的分支、fork、机器人开到这两个分支的 PR 一律红。DCO 与冻结契约守卫照常跑:DCO 跳过合并提交(上一次晋升留下的合并提交也会出现在提交列表里),其余提交逐个查签名;这批改动碰了冻结契约文件时,对应的变更文档已随 `feature/v1` 一起进来,守卫在 PR 的文件列表里看得到它(与里程碑 PR 同理),PR 照样挂 `status/frozen-contract`。
+- 两个 PR 都用「Create a merge commit」合并(`gh pr merge --merge`),**不要 squash / rebase**:squash 之后 `staging` / `prod` 的历史里没有 `dev` 上的那些提交,下一次晋升会把已经发布过的改动再带一遍。合并提交只在 `staging` / `prod` 上,不在 `dev` 的历史里,这是有意的,`dev` 不回收它们(里程碑的前置检查只看 `dev` 与 `feature/<名字>`,不受影响)。所以 `prod` 与 tag 指向的是合并提交:sha 与里程碑提交不同,树逐字相同。
+- `branch-gate` 管这两个 PR 的来源:base = `staging` 只收本仓的 `dev`,base = `prod` 只收本仓的 `staging`;别的分支、fork、机器人开到这两个分支的 PR 一律红。DCO 与冻结契约守卫照常跑:DCO 跳过合并提交(上一次晋升留下的合并提交也会出现在提交列表里),其余提交逐个查签名;这批改动碰了冻结契约文件时,对应的变更文档已随 `feature/<名字>` 一起进来,守卫在 PR 的文件列表里看得到它(与里程碑 PR 同理),PR 照样挂 `status/frozen-contract`。
 - 这两个 PR 上**不跑** `build-vst3` / `format` / `compliance`(它们的 PR 触发面只有 `dev` 与 `feature/**`):同一棵树进 `dev` 时都跑过,`staging` 上的全量构建由下面第 3 步的 dispatch 补,打 tag 之后 `release.yml` 还会完整构建一次。这两个 PR 上也不跑任何 AI review:中央 `claude-review` 与 `pr-agent-claude` 跳过晋升 PR(`dev` → `staging`、`staging` → `prod`),`pr-agent` 只在 PR → `dev` 时运行,`deepseek-review` 只能手动触发;内容已在子 PR 与里程碑 PR 上审过。`staging` / `prod` 都开着「合并前必须解决所有讨论」(`required_conversation_resolution`),PR 上若有人留了讨论,要逐条处理、解决之后才能合。
 - `staging` / `prod` 的分支保护(要求走 PR、0 个审批、`enforce_admins`、禁止 force push 与删除、合并前解决讨论)**原样不动**。两个分支目前都没有必需检查,`branch-gate` 红了 GitHub 也不会拦下合并,所以合并之前自己确认它是绿的。
 
 ### 每次发布的顺序
 
-前置:里程碑已按上方「里程碑合并」进了 `dev`,并已以 `-s ours` 合回 `feature/v1`;push→`dev` 的那次 `build-vst3` 全绿(发版清单第 6 步前半)。下面的命令在 synchain-oss/scvb 的 clone 里执行,每一步做完都回读;版本号以 rc 为例,正式版把 `vX.Y.Z-rc.N` 换成 `vX.Y.Z`。
+前置:里程碑已按上方「里程碑合并」进了 `dev`,主支线还要继续用的,已以 `-s ours` 合回;push→`dev` 的那次 `build-vst3` 全绿(发版清单第 6 步前半)。下面的命令在 synchain-oss/scvb 的 clone 里执行,每一步做完都回读;版本号以 rc 为例,正式版把 `vX.Y.Z-rc.N` 换成 `vX.Y.Z`。
 
 1. **记下里程碑提交**,确认 `dev` 上没有别的新提交,而且它的 `build-vst3` 是绿的:
 
@@ -252,7 +265,7 @@ git diff --quiet origin/feature/v1 HEAD; echo "diff-exit=$?"   # 必须是 0:一
    # 等它 completed / success,且 headSha == $S
    ```
 
-   push→`staging` 不触发任何 workflow,这一次 dispatch 就是 `staging` 上的全量 CI(`--ref` 与 `-f ref=` 同值,理由见 `CLAUDE.md` §4)。不绿就停:修复是新的提交,经 `feature/v1` → `dev` → `staging` 再走一遍,不在 `staging` 上直接改。
+   push→`staging` 不触发任何 workflow,这一次 dispatch 就是 `staging` 上的全量 CI(`--ref` 与 `-f ref=` 同值,理由见 `CLAUDE.md` §4)。不绿就停:修复是新的提交,先进 `dev` 再到 `staging` 走一遍,不在 `staging` 上直接改。原主支线没有以 `-s ours` 合回过的,不要回到它上面改,从最新的 `dev` 新开分支(`feat/<slug>` 直接进 `dev`,或新的 `feature/<名字>`)。
 
    第 1 步与这一步的「completed / success」都按 `CLAUDE.md` §4「全绿管到哪几个 job」的口径读:`build-vst3` 的 run 里还有两路 mac job(`macos-build` / `macos-oop`,dispatch 时 `scvb-auhost` 另加 macos-26),mac 一红,run 级的 `conclusion` 就是 `failure`。这时改看 job 级:`gh run view <databaseId> --repo synchain-oss/scvb --json jobs --jq '.jobs[] | select(.name == "detect-native" or .name == "build-and-validate") | "\(.name) \(.conclusion)"'`(第 1 步的 `--json` 里加上 `databaseId` 就能取到 run 号),Windows 的这两个 job 都是 `success` 就算绿。按名字**完全相等**筛:mac 那一路在 `--json jobs` 里显示为 `macos-build / build-and-validate-macos`,名字里也带 `build-and-validate`,用子串匹配会把它一起筛进来。要看 mac 的结论,用不带 `select` 的同一条命令(否则「mac 红要记进清单」照命令看不到)。mac 红不挡 Windows 发版,但要记进发版验证清单(见上「macOS 包」一节的「发布前的 mac 额外检查」)。
 
