@@ -17168,6 +17168,8 @@ TEST_CASE("HOST SL-451:setPanCurve 带旧版本号 —— 拒绝且什么都不�
     using Req = scvb::output::OutputAuthority::PanCurvePreviewRequest;
     REQUIRE(r.out.previewPanCurve(2, wideBell(-9.0f)) == Req::accepted);
     const auto previewBefore = r.out.authority().panCurvePreviewLut();
+    REQUIRE(previewBefore != nullptr); // 预览已经发布出去,下面「预览没被动过」才有东西可比
+    REQUIRE(r.out.authority().panCurvePreviewLive());
 
     // 「切版本已生效、UI 还没收到回声」时送来的 V1 点表;越界的版本号同一口径。
     for (const int stale : {1, 0, 3, -1})
@@ -17178,6 +17180,7 @@ TEST_CASE("HOST SL-451:setPanCurve 带旧版本号 —— 拒绝且什么都不�
         CHECK(samePanPoints(panCurveOf(2), wideBell(-6.0f)));
         CHECK(r.out.authority().undoManager().getUndoDescriptions().size() == stepsBefore);
         CHECK(r.out.authority().panCurvePreviewLut() == previewBefore);
+        CHECK(r.out.authority().panCurvePreviewLive());
     }
     r.out.cancelPanCurvePreview();
     CHECK(r.out.authority().activePanCurveLut() == lutBefore);
