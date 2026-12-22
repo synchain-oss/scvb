@@ -20,6 +20,7 @@
 - **界面字体换成 Source Sans 3 与 DM Mono(英文、法文界面;中文不变)**:英文和法文界面里的词语和句子(正文、标签、小标、状态词、按钮、说明、标题)改用 Source Sans 3,数字和紧跟的单位(读数、刻度、采样率、版本号)改用 DM Mono;词和数字写在同一句里时,只有数字和单位是等宽字体。英文、法文的小标不再全大写,改为字重 600、字距略收,原本词条里就写成大写的小标一并改成正常大小写;缩写(如 D/R、dBTP)保持原样。中文界面不变:汉字仍是 Noto Sans SC,小标、行高与布局和以前一致,只有其中拉丁字母和数字的字形随新字体改变。字体文件与字体名仍是 SCVB Sans / SCVB Mono,来源、版本与许可见 `THIRD-PARTY-NOTICES.md`。(#458)
 - **Claude 评审改用 Opus 5.6**:`claude-review` 由调用方显式传 `model: claude-opus-5-6`,不再用中央默认值,workflow 名改为 `Claude PR Review (Opus 5.6)`;`review-dispatch`(`/review`)用同一个模型,`claude-code-action` 从 main 上的提交(Claude Code 2.1.280)改钉 tag `v1.0.253`(Claude Code 2.1.303,与中央 workflow 相同),模型工具拒绝清单补上 `Read(//github/**)`,与中央一致。触发面与检查名不变。
 - **`/review` 用的 `claude-code-action` 升到 v1.0.298(安全修复)**:`review-dispatch.yml` 从 `v1.0.253` 改钉 `v1.0.298`(Claude Code 2.1.345),见[公告 GHSA-3p87-cmgv-85j2](https://github.com/anthropics/claude-code-action/security/advisories/GHSA-3p87-cmgv-85j2)。新版默认跳过 fork PR,而这条通道就是给 fork PR 用的,所以显式设 `allow_fork_prs: "true"`;触发条件、模型、工具清单都不变,仍不签出 PR 代码。(#471)
+- **中央 review workflow 升级到 v2.2.0**:四个调用方改钉中央 `v2.2.0`(commit SHA),中央的 `claude-code-action` 随之升到 `v1.0.298`(安全修复,GHSA-3p87-cmgv-85j2)。调用方的输入都不变;`pr-agent` 的 `review_labels` 默认值在中央改为 `false`,DeepSeek 那一路不再自动打 Review effort / Possible security concern 标签。每个评审多一个 `route` 检查,默认 skipped,原有检查名不变。`review-dispatch` 的工具黑名单随中央补上 `DesignSync`、`EnterWorktree`、`ExitWorktree`。(#476)
 ### 修复
 
 - **循环回跳、播放中定位之后偶尔读不到一块,不再让这条人声轨整整约 1 秒没声**:REAPER 7 开着 anticipative FX 实时循环播放时,测试者 135 圈里有 13 圈出现。现在只少读不到的那一块(512 / 48 kHz 约 10 毫秒),读回来那一块约 5 毫秒淡入;「路由失准」横幅照旧亮约 1 秒后自行撤下。缺口之后持续读不到的轨(人声轨没送进这条总线、宿主先算总线一类)照旧移出混音,只是晚约 0.2 秒。离线导出不变。读不到的根因(推测是循环回跳那一刻写方和读方真并发,还没在真宿主上确认)还没修,见 KI-11 第 8 条。「只少一块、约 5 毫秒淡入」来自测试台架,修复之后还没在 REAPER 上复测。(#463)
@@ -80,7 +81,6 @@
 - **中央 review workflow 升级到 v1.3.2**:三个调用方改钉中央 `v1.3.2`(commit SHA)。调用方无输入与行为变化;中央侧变化:`claude-review` / `deepseek-review` 的模型工具拒绝清单新增 `Read(//github/**)`,`claude-review` 与 `pr-agent` 在 step summary 里记录实际运行的中央 commit。(#417)
 - **中央 review workflow 升级到 v1.3.3**:三个调用方改钉中央 `v1.3.3`(commit SHA)。调用方无输入与行为变化;中央侧变化:`pr-agent` 的输入预算 `max_model_tokens` 随 provider 取默认值(`anthropic` 为 500000,原 800000;`opencode-go` / `deepseek-api` 仍为 800000),因为 pr-agent 用 OpenAI 分词器计数、会低估 Claude token,大 PR 上 800000 预算的 prompt 实测 1001327 个 Haiku token、超出 1M 窗口而无审查产出;step summary 同时列出输入预算。本仓 `pr-agent` 调用方用 `opencode-go`,行为不变。(#419)
 - **中央 review workflow 升级到 v1.3.4**:三个调用方改钉中央 `v1.3.4`(commit SHA)。本仓三个调用方的输入都不变;中央侧变化只在 `pr-agent`:镜像从 0.48.0 升到 0.51.0,一次运行只发一条 review 评论(`/improve` 并入 `/review`,不再单独发代码建议),并新增输入 `reasoning_effort` 可取 `xhigh`(本仓 `pr-agent` 调用方用 `opencode-go`,不传这个输入)。`claude-review` / `deepseek-review` 在 v1.3.4 里没有改动,随另一个一起改钉。(#451)
-- **中央 review workflow 升级到 v2.2.0**:四个调用方改钉中央 `v2.2.0`(commit SHA),中央的 `claude-code-action` 随之升到 `v1.0.298`(安全修复,GHSA-3p87-cmgv-85j2)。调用方的输入都不变;`pr-agent` 的 `review_labels` 默认值在中央改为 `false`,DeepSeek 那一路不再自动打 Review effort / Possible security concern 标签。每个评审多一个 `route` 检查,默认 skipped,原有检查名不变。`review-dispatch` 的工具黑名单随中央补上 `DesignSync`、`EnterWorktree`、`ExitWorktree`。
 
 ### 修复
 
