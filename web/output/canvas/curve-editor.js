@@ -532,7 +532,7 @@ export function createCurveEditor(opts) {
         );
     }
 
-    /** 当前激活版本号(§1.17:setPanCurve 写的就是它,载荷里不带版本号)。 */
+    /** 当前激活版本号(UI 所知的那一份:引擎切版本之后要等 `scvb.state` 回声才跟上)。 */
     function activeVersion() {
         const s = getStore().state || {};
         return (s.global && s.global.version_active) || 1;
@@ -763,8 +763,8 @@ export function createCurveEditor(opts) {
         // =====================================================================
         // [SL-450 复审轮 1] **跨版本落地守卫 —— 最后一道,不是唯一一道**
         // ---------------------------------------------------------------------
-        // §1.17 的 setPanCurve 写「当前激活版本」、载荷里**不带版本号**,所以一份从 V1
-        // 推出来的点表落到 V2 上就是**整表覆盖 V2**(丢的是另一个版本的整条曲线)。
+        // §1.17 的 setPanCurve 写「当前激活版本」,一份从 V1 推出来的点表落到 V2 上就是
+        // **整表覆盖 V2**(丢的是另一个版本的整条曲线)。
         //
         // ⚠ 闸放在**消费点**而不是各个**触发点**,这是本轮改的:第一版把闸放在
         // `render()` 里(理由是「一个钩子盖住全部触发路径」),结果它只盖住了
@@ -780,13 +780,11 @@ export function createCurveEditor(opts) {
         // 两句都要说清楚,别让后人以为它是主力:
         //   · **挡不住哪一档**:引擎切版本是**同步**的,而 `scvb.state` 回声**异步**。
         //     在「切换已发出、回声还没到」这一窗口里,UI 的 `activeVersion()` 仍是旧值,
-        //     本守卫比出来相等、照样放行,而引擎已经在新版本上 —— 这一发就落错了版本。
+        //     本守卫比出来相等、照样放行,而引擎已经在新版本上。
         //     **任何基于 UI 版本号的判据在这一窗口里都失灵**,补第三处触发点也没用。
         //     实测证据:滚轮 / Q 滑杆两臂曾在此处把 V1 的值写进 V2,而本计数器为 0。
-        //     根因在契约:§1.17 的 `setPanCurve` **不带版本号**,UI 没有办法指定目标版本。
-        //     已记为已知负债(SL-451)。⚠ [J157] 做 SL-447 时**只给新增的 `previewPanCurve`
-        //     (§1.37)带了版本号**、由引擎比对(预览因此不会串版本);`setPanCurve` 本身的签名
-        //     没动 —— 这一档仍在,不在 J157 的裁定范围内。
+        //     这一档由**引擎**挡(#272 / SL-451):下面提交时带上 `srcVersion`,引擎与自己的
+        //     当前版本不符就回 `staleVersion`、什么都不写(§1.17,与 §1.37 预览同一口径)。
         //   · **为什么还留着**:真正关死那两路的是 `switchVersion()` 的发前冲刷 / 中止(本地)
         //     与 `render()` 的回声中止(远端)—— 两者都**依赖 UI 状态与时序**。本守卫
         //     在唯一的落地点上再核一次,是它们失效时的最后一道。删掉它今天不会有用例变红
@@ -810,7 +808,7 @@ export function createCurveEditor(opts) {
         }
         let accepted = false;
         try {
-            const res = await bridge.setPanCurve(next);
+            const res = await bridge.setPanCurve(next, srcVersion);
             // [rc-misc g] 回执交给外壳点亮撤销钮(判据在 tab-master.js 的 historyAfterPanCurve)。
             onPanCurveCommitted(res);
             accepted = !!(res && res.ok === true); // [J157] 见 finally:没受理就补发 null
@@ -819,7 +817,7 @@ export function createCurveEditor(opts) {
                 "SCVB curve-editor:setPanCurve() 调用失败 —— " + e.message,
             );
         } finally {
-            // [J157] 提交没被受理(只读观察 `{observer:true}` / badArg / 桥抛错)⇒ 引擎那边不会替我们
+            // [J157] 提交没被受理(只读观察 `{observer:true}` / badArg / staleVersion / 桥抛错)⇒ 引擎那边不会替我们
             // 撤预览,补发 null:否则那份预览会一直留在音频里,而界面与存盘是已提交的曲线。
             if (!accepted && hadLivePreview)
                 sendPreviewClear(livePreviewVersion);
@@ -1150,9 +1148,9 @@ export function createCurveEditor(opts) {
             local.dragIndex = i;
             local.dragPoints = points().slice();
             // [SL-450] 抄本属于**哪个版本**要一起记下来:§1.17 的 setPanCurve 写的是
-            // 「当前激活版本」、载荷里不带版本号,拖到一半换了版本再提交 = 把 V1 的
-            // 点集整表写进 V2。
-            // ⚠ 判据**不在这一处、也不只一处** —— 今天由**三层**挡,删掉任意一层都不等价:
+            // 「当前激活版本」,拖到一半换了版本再提交 = 把 V1 的点集整表写进 V2。
+            // ⚠ 判据**不在这一处、也不只一处** —— UI 侧由下面**三层**挡,删掉任意一层都不等价;
+            //   三层都看不见的那一档(引擎已切、回声未到)由引擎比对提交所带的版本号挡(SL-451):
             //   ① `app.js::switchVersion()` 在**发出切换之前** settlePendingEdits()
             //      → flushPending() 中止拖动(本地那一路,用户点 chip 是最常见的路径,
             //      在源头关死);

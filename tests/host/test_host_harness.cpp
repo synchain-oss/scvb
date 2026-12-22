@@ -17107,7 +17107,7 @@ TEST_CASE("HOST J157:拖动 pan 曲线 —— 音频在限速窗内跟随预览,
     REQUIRE(r.out.authority().arbiter().panCurveXfadeRemaining() == 0);
     const auto previewLut = r.out.authority().panCurvePreviewLut();
     REQUIRE(previewLut != nullptr);
-    r.out.setPanCurve(v, wideBell(-12.0f));
+    REQUIRE(r.out.setPanCurve(v, wideBell(-12.0f)));
     CHECK(r.out.authority().activePanCurveLut() == previewLut);
     CHECK_FALSE(r.out.authority().panCurvePreviewLive());
     r.runBlocks(1, 0.5f, /*pumpEveryN=*/0);
@@ -17148,9 +17148,50 @@ TEST_CASE("HOST J157:撤回预览 / 旧版本号 / 点表没变的松手 —— 
     //    processor 的松手路径必须自己撤预览 —— 否则最后那份预览会一直留在音频里。
     REQUIRE(r.out.previewPanCurve(v, wideBell(-12.0f)) == Req::accepted);
     REQUIRE(pumpUntil(r, 200, [&] { return !r.out.panCurvePreviewPending() && outPeak(r) < base * 0.5f; }));
-    r.out.setPanCurve(v, {}); // 已提交的就是空表(从没画过)
+    REQUIRE(r.out.setPanCurve(v, {})); // 已提交的就是空表(从没画过)
     CHECK_FALSE(r.out.authority().panCurvePreviewLive());
     CHECK(blocksUntil(r, 6, [&](float p) { return p > base * 0.9f; }) > 0);
+}
+
+TEST_CASE("HOST SL-451:setPanCurve 带旧版本号 —— 拒绝且什么都不写;版本相符照常写入", "[host][sl451][pancurve]")
+{
+    Rig r;
+    REQUIRE(r.out.versionActive() == 1);
+    REQUIRE(r.out.setPanCurve(1, wideBell(-3.0f)));
+    REQUIRE(r.out.setVersionActive(2));
+    REQUIRE(r.out.setPanCurve(2, wideBell(-6.0f)));
+    const auto panCurveOf = [&](int v) {
+        return r.out.crvsSnapshot().versions[static_cast<std::size_t>(v - 1)].panCurve;
+    };
+    const auto lutBefore = r.out.authority().activePanCurveLut();
+    const int stepsBefore = r.out.authority().undoManager().getUndoDescriptions().size();
+    using Req = scvb::output::OutputAuthority::PanCurvePreviewRequest;
+    REQUIRE(r.out.previewPanCurve(2, wideBell(-9.0f)) == Req::accepted);
+    const auto previewBefore = r.out.authority().panCurvePreviewLut();
+
+    // 「切版本已生效、UI 还没收到回声」时送来的 V1 点表;越界的版本号同一口径。
+    for (const int stale : {1, 0, 3, -1})
+    {
+        INFO("stale = " << stale);
+        CHECK_FALSE(r.out.setPanCurve(stale, wideBell(-12.0f)));
+        CHECK(samePanPoints(panCurveOf(1), wideBell(-3.0f)));
+        CHECK(samePanPoints(panCurveOf(2), wideBell(-6.0f)));
+        CHECK(r.out.authority().undoManager().getUndoDescriptions().size() == stepsBefore);
+        CHECK(r.out.authority().panCurvePreviewLut() == previewBefore);
+    }
+    r.out.cancelPanCurvePreview();
+    CHECK(r.out.authority().activePanCurveLut() == lutBefore);
+
+    CHECK(r.out.setPanCurve(2, wideBell(-12.0f)));
+    CHECK(samePanPoints(panCurveOf(2), wideBell(-12.0f)));
+    CHECK(samePanPoints(panCurveOf(1), wideBell(-3.0f)));
+    CHECK(r.out.authority().undoManager().getUndoDescriptions().size() == stepsBefore + 1);
+
+    // 没给版本(桥面不传 v 的老调用形态)⇒ 写激活版本,跟着切换走,不回 false。
+    REQUIRE(r.out.setVersionActive(1));
+    CHECK(r.out.setPanCurve(std::nullopt, wideBell(-15.0f)));
+    CHECK(samePanPoints(panCurveOf(1), wideBell(-15.0f)));
+    CHECK(samePanPoints(panCurveOf(2), wideBell(-12.0f)));
 }
 
 // ---------------------------------------------------------------------------
@@ -17242,7 +17283,7 @@ TEST_CASE("HOST 曲线不进分析:换曲线重新分析,段表逐位相同(全�
     INFO("各段 pan 上曲线增益的跨度 = " << (gMax - gMin) << " dB");
     REQUIRE(gMax - gMin > 3.0);
 
-    r.out.setPanCurve(v1, curve);
+    REQUIRE(r.out.setPanCurve(v1, curve));
     const SegTables curvedFull = analyze(win.startS, win.endS);
     INFO("全量:volDb 最大差 = " << maxVolDiff(flatFull, curvedFull));
     CHECK((curvedFull == flatFull)); // 把曲线接回 startAnalysis ⇒ 这里红
@@ -17252,11 +17293,11 @@ TEST_CASE("HOST 曲线不进分析:换曲线重新分析,段表逐位相同(全�
     const double len = win.endS - win.startS;
     const double rangeStartS = win.startS + len * 0.25;
     const double rangeEndS = win.startS + len * 0.75;
-    r.out.setPanCurve(v1, {});
+    REQUIRE(r.out.setPanCurve(v1, {}));
     (void)analyze(win.startS, win.endS);
     const SegTables flatRange = analyze(rangeStartS, rangeEndS);
     (void)analyze(win.startS, win.endS);
-    r.out.setPanCurve(v1, curve);
+    REQUIRE(r.out.setPanCurve(v1, curve));
     const SegTables curvedRange = analyze(rangeStartS, rangeEndS);
     INFO("范围:volDb 最大差 = " << maxVolDiff(flatRange, curvedRange));
     CHECK((curvedRange == flatRange));
@@ -17266,7 +17307,7 @@ TEST_CASE("HOST 曲线不进分析:换曲线重新分析,段表逐位相同(全�
     const int v2 = r.out.versionActive();
     REQUIRE(v2 == 2);
     const SegTables flatV2 = analyze(win.startS, win.endS);
-    r.out.setPanCurve(v2, rightShelf(-6.0f));
+    REQUIRE(r.out.setPanCurve(v2, rightShelf(-6.0f)));
     const SegTables curvedV2 = analyze(win.startS, win.endS);
     INFO("V2:volDb 最大差 = " << maxVolDiff(flatV2, curvedV2));
     CHECK((curvedV2 == flatV2));
@@ -17304,7 +17345,7 @@ TEST_CASE("HOST 曲线不进写入:改曲线不改打印器读的值,写进宿�
         return s;
     };
     const auto before = sampleCurves();
-    r.out.setPanCurve(v, curve);
+    REQUIRE(r.out.setPanCurve(v, curve));
     CHECK(sampleCurves() == before);
 
     // 找一条落在曲线压低区的轨:在那里 G 最大,混进打印值就看得出来。
@@ -17396,7 +17437,7 @@ TEST_CASE("HOST 曲线仍在播放时叠加:输出按 G(P_eff) 变,宿主参数�
         setPan(60.0f);
         const LR flatRight = measure();
         REQUIRE(flatRight.r > 0.05);
-        r.out.setPanCurve(v, curve);
+        REQUIRE(r.out.setPanCurve(v, curve));
         const LR curvedRight = measure();
 
         const LR e0 = expected({}, 60.0f);
