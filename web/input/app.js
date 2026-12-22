@@ -11,7 +11,13 @@
 // =============================================================================
 
 import { createBridge } from "../shared/bridge.js";
-import { applyI18n, LANGS, dict } from "../shared/i18n.js";
+import {
+    applyI18n,
+    LANGS,
+    dict,
+    fillValues,
+    valueUnitPrefix,
+} from "../shared/i18n.js";
 import { DESIGN } from "../shared/design-box.js";
 import { createLangStart, shouldShowLangStart } from "../shared/lang-start.js";
 import { createInputTour, shouldShowInputGuide } from "./tour-in.js";
@@ -149,16 +155,19 @@ function setLit(node, lit) {
     if (node) node.setAttribute("data-lit", lit ? "1" : "0");
 }
 
-/** 词条 + 占位符 → textContent(先写 key 供切语言重刷,再填占位符)。 */
-function fillKeyed(node, key, vals) {
+/** 词条 + 占位符 → textContent(先写 key 供切语言重刷,再填占位符)。
+ *  传了 valueKeys 时改走 fillValues:那几个占位符的值包 .sc-v(#455,拉丁界面走等宽数字),
+ *  词条仍整句写入。 */
+function fillKeyed(node, key, vals, valueKeys) {
     if (!node) return;
     node.setAttribute("data-t", key);
     if (Object.prototype.hasOwnProperty.call(dictNow, key)) {
-        node.textContent = format(dictNow[key], vals || {});
+        if (valueKeys) fillValues(node, dictNow[key], vals || {}, valueKeys);
+        else node.textContent = format(dictNow[key], vals || {});
     }
 }
-function fill(node, key, vals) {
-    fillKeyed(node, key, vals || {});
+function fill(node, key, vals, valueKeys) {
+    fillKeyed(node, key, vals || {}, valueKeys);
 }
 
 /** 冲突抖动(data-shake="1";animationend 清掉以便重放)。 */
@@ -204,7 +213,7 @@ function showOccupiedToast(channel, group) {
     const text = $("input.toast.occupied.text");
     if (!toast) return;
     if (channel >= 1) {
-        fill(text, "ch.occupied", { n: channel, g: groupLetter(group) });
+        fill(text, "ch.occupied", { n: channel, g: groupLetter(group) }, ["n"]);
     } else {
         // 未选通道(channel=0)时切组冲突不带通道号,避免误导「通道 1」
         fill(text, "ch.occupied.group", { g: groupLetter(group) });
@@ -578,13 +587,21 @@ function scaleOverflows(f) {
 
 function renderScaleConfirm() {
     const raw = dictNow["scale.confirmBody"];
+    // 紧跟 {s} 的拉丁单位(en/fr 的「 s」)挪进倒计时 span,与数字一起走 .sc-v(#455);
+    // 中文的「秒」不挪(中文界面 .sc-v 不改样式)。三页同一写法
+    let unit = "";
     if (typeof raw === "string" && scaleUi.bodyPre && scaleUi.bodyPost) {
-        const [pre, post] = raw.split("{s}");
+        const [pre, post = ""] = raw.split("{s}");
+        unit = valueUnitPrefix(post);
         scaleUi.bodyPre.textContent = pre;
-        scaleUi.bodyPost.textContent = post === undefined ? "" : post;
+        scaleUi.bodyPost.textContent = post.slice(unit.length);
     }
-    if (scaleUi.countdown && scaleLeft > 0) {
-        scaleUi.countdown.textContent = String(scaleLeft);
+    if (scaleUi.countdown) {
+        const n =
+            scaleLeft > 0
+                ? String(scaleLeft)
+                : scaleUi.countdown.textContent.replace(/\D+$/, "");
+        scaleUi.countdown.textContent = n ? n + unit : "";
     }
 }
 
@@ -833,10 +850,15 @@ function renderBanners() {
     const abiMismatch = store.state.claim === "abiMismatch";
     show($("input.banner.abiMismatch"), abiMismatch);
     if (abiMismatch) {
-        fill($("input.banner.abiMismatch.text"), "banner.abiMismatch", {
-            a: store.state.abi_remote,
-            b: store.state.abi,
-        });
+        fill(
+            $("input.banner.abiMismatch.text"),
+            "banner.abiMismatch",
+            {
+                a: store.state.abi_remote,
+                b: store.state.abi,
+            },
+            ["a", "b"],
+        );
     }
 }
 
@@ -862,11 +884,16 @@ function renderGroup() {
     show(confirm, pending !== 0);
     if (pending) {
         const letter = groupLetter(pending);
-        fill($("input.group.confirm.text"), "group.switchConfirm", {
-            x: letter,
-            y: groupLetter(cur),
-            n: store.state.channel_id || 0,
-        });
+        fill(
+            $("input.group.confirm.text"),
+            "group.switchConfirm",
+            {
+                x: letter,
+                y: groupLetter(cur),
+                n: store.state.channel_id || 0,
+            },
+            ["n"],
+        );
         fill($("input.group.confirm.primary"), "group.switchConfirm.primary", {
             x: letter,
         });
@@ -913,9 +940,12 @@ function renderChannels() {
     const release = $("input.channels.releaseConfirm");
     show(release, store.local.pendingRelease);
     if (store.local.pendingRelease) {
-        fill($("input.channels.releaseConfirm.text"), "in.releaseConfirm", {
-            n: cur,
-        });
+        fill(
+            $("input.channels.releaseConfirm.text"),
+            "in.releaseConfirm",
+            { n: cur },
+            ["n"],
+        );
     }
 }
 

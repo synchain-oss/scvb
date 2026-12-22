@@ -29,6 +29,7 @@
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { readFileSync } from "node:fs";
+import { makeValueNode } from "./lib/value-node.mjs";
 
 const ROOT =
     process.argv[2] ||
@@ -787,6 +788,28 @@ log("=== ④ store → 15 行模型 ===");
             `labelPlaceholder(${lang}) 含两位轨号(实得 ${out})`,
         );
         check(!out.includes("{n}"), `labelPlaceholder(${lang}) 占位已替换`);
+        const node = makeValueNode();
+        TT.fillTrackLabel(node, "", 7, T[lang]);
+        eq(node.textContent, out, `fillTrackLabel(${lang}) 空轨名与占位一致`);
+        eq(
+            node.childNodes
+                .filter(
+                    (child) =>
+                        child.nodeType === 1 &&
+                        child.tagName === "SPAN" &&
+                        child.className === "sc-v",
+                )
+                .map((child) => child.textContent),
+            ["07"],
+            `fillTrackLabel(${lang}) 轨号包在 .sc-v 里`,
+        );
+        const label = "Vox <07>";
+        TT.fillTrackLabel(node, label, 7, T[lang]);
+        eq(
+            node.childNodes.map((child) => [child.nodeType, child.data]),
+            [[3, label]],
+            `fillTrackLabel(${lang}) 有轨名时只有一个原文文本节点`,
+        );
     }
     eq(TT.labelPlaceholder(3, null), "Track 03", "无字典回落设计稿原文");
 }

@@ -439,7 +439,7 @@ void OutputSession::evaluateChannels(u64 nowMs)
         }
         // 注意这里**不再**去刷 misalignedSinceMs_:停流有了自己的位,不必再借失准的灯来亮。
 
-        // 失准判定:gapCount 增长 → 记失准时刻(近 1s 内视为 CH_MISALIGNED)。
+        // 失准判定:gapCount 增长 → 记失准时刻(近 1s 内视为 CH_MISALIGNED;实时下它只管告警,掉线另判,见下面 excluded)。
         const u32 gc = sources_[idx].gapCount();
         if (gc != lastGapCount_[idx])
         {
@@ -456,6 +456,55 @@ void OutputSession::evaluateChannels(u64 nowMs)
         const bool misaligned =
             (nowMs - misalignedSinceMs_[idx]) < kMisalignRecoverMs && (!offline || !sources_[idx].readOkSinceLastGap());
 
+        // [#459] 实时:失准(横幅)与掉线分开。失准窗是按 [M] 看到缺口的那一拍起算的 1 s,修前它直接决定在线 —— 循环回跳
+        // 或播放中定位时偶发一块读不到,下一块明明读到了,这一轨也被踢出混音整整 1 s(REAPER anticipative FX 实测)。
+        // 现在只有「缺口之后持续读不到」才掉线,三条同时成立:
+        //   ① 自 [M] 看到「失准 ∧ 缺口之后一块都没读到」那一拍起算,已满 kMisalignExcludeConfirmMs;
+        //   ② 起算以来 readOkCount 没变:读到过一块就重新起算(读一块缺一块的轨不是持续读不到);
+        //   ③ 满 kMisalignExcludeConfirmMs 的那一拍或之后,[M] 又看到 gapCount 涨:读方这时还在判「写方在推进却读不到」。
+        //      只看①②的话,一笔缺口之后接着一段读方有意不计的读失败(换代交接、写方停着)也会被当成持续读不到踢出去,
+        //      循环回跳本身就可能是这个形状;只看「起算以来又涨过」也不够 —— 停下之前可能还多计了几笔。
+        //      H3、接线错误每个推进的块都计缺口:块长不超过一拍时就在满 200 ms 那一拍踢出。
+        //      misalignedSinceMs_ 就是 [M] 最近一次看到缺口增长的时刻,①③合成下面一个比较。加法写在右边:离线切回实时后
+        //      它可能早于起算点,相减会下溢。
+        // 判了就闩到失准窗走完(!misaligned:[M] 连续 kMisalignRecoverMs 没看到新缺口;不等横幅归零 —— 那还要正向在场,
+        // 见下面恢复判定,被移出的轨不读、不可能在场):退出注入集之后 [A] 通常不再读它(上一段没读到,
+        // 没有淡出可续);[M] 判定与发布之间 [A] 恰好读到一块时会进「释放中」、再读 80 ms,那几块读到了也不让它下一拍就
+        // 回来。闩开之后照旧在线、照旧注入,与修前「1 s 窗走完放回」相同;还读不到就等读方再计缺口、再确认一次。
+        // 没掉线的失准轨照旧置位、照旧注入,读不到的块由 [A] 静音(hasData 假),读回来的那一块短淡入接回(renderSpan)。
+        // 离线恒不排除:离线下失准的轨本来就不退出读取(见下面 reachable 与 withdraw)。
+        bool excluded = false;
+        if (!offline)
+        {
+            const ShmRingMixSource& src = sources_[idx];
+            const u32 okNow = src.readOkCount();
+            const bool unreadSinceGap = misaligned && !src.readOkSinceLastGap();
+            if (!misaligned)
+            {
+                excludedLatched_[idx] = false;
+            }
+            if (!unreadSinceGap || (unreadMarked_[idx] && okNow != unreadOkAtMark_[idx]))
+            {
+                unreadMarked_[idx] = false; // 失准窗走完 / 缺口之后读到过 / 起算之后读到过一块:作废
+            }
+            if (unreadSinceGap && !unreadMarked_[idx])
+            {
+                unreadMarked_[idx] = true;
+                unreadSinceMs_[idx] = nowMs;
+                unreadOkAtMark_[idx] = okNow;
+            }
+            if (unreadMarked_[idx] && misalignedSinceMs_[idx] >= unreadSinceMs_[idx] + kMisalignExcludeConfirmMs)
+            {
+                excludedLatched_[idx] = true;
+            }
+            excluded = excludedLatched_[idx];
+        }
+        else
+        {
+            unreadMarked_[idx] = false;
+            excludedLatched_[idx] = false;
+        }
+
         // 恢复判定:必须「该轨数据真的在推进」,**不能只看「不再产生新缺口」**。
         // 反例(v4 实测 B3 假恢复):把 Input bypass 掉 → write_head 停滞 → 本轨转 suspended → 缺口不再增长
         // (走带停住时它掉线、退出 injectMask,read() 根本不再被调;[A-8] 起走带在跑时它保持在线、照读,
@@ -468,9 +517,10 @@ void OutputSession::evaluateChannels(u64 nowMs)
             // 本次失准发作结束 → 上桥的 misalignCount 归零,「路由失准」横幅与逐行 ⚠ 随之撤下
             // (进程累计值仍留在 gapCount 供 ctrl 全局小节/诊断)。
             // [A-6] 还要求正向在场(present):写方在推进(dataAdvancing)不等于读方读得到。H3(读方一直领先写头,
-            // 见 ShmRingMixSource 头注「持续读不到」)里失准把本轨踢出注入集、read() 不再被调、缺口停止增长,1s 后
-            // 「无新缺口 ∧ 数据在推进」照样成立 —— 不加这一条横幅会在实际仍无声时撤下,本轨回到注入集、宽限走完再亮,
-            // 以约 1s 的周期闪(P0-2 的同族假恢复)。
+            // 见 ShmRingMixSource 头注「持续读不到」)里本轨被判持续读不到、踢出注入集(#459 起在告警之后再确认
+            // kMisalignExcludeConfirmMs,见上面 excluded),read() 不再被调、缺口停止增长,1s 后「无新缺口 ∧ 数据在推进」
+            // 照样成立 —— 不加这一条横幅会在实际仍无声时撤下,本轨回到注入集、宽限走完再亮,以约 1s 的周期闪
+            // (P0-2 的同族假恢复)。
             misalignBaseline_[idx] = gc;
         }
 
@@ -481,24 +531,27 @@ void OutputSession::evaluateChannels(u64 nowMs)
         const bool held = !offline && inHold && (tripped || !inputStillMuted);
         // [A-8] E2「挂起 ≠ 掉线」(设计稿 §3.6,用户裁定 U3(a)):走带在跑时写头冻结(宿主在静音段 / 无 region 处
         // 暂停调用 Input,或用户旁路它)**不再让轨掉线** —— 其余条件(槽活跃 ∧ 心跳新鲜 ∧ 采样率一致 ∧ 已绑定 ∧
-        // ¬失准 ∧ 不在 hold 里)全都成立就照旧置 connected_mask 位、照旧注入。修前写头冻结 500ms 即掉线、退出注入集,
-        // Input 那边随之转「不健康」:下一句开头先要等 [M] 发现写头动了(≤40ms)、重新置位、再走 80ms 淡入
-        // (实测句首丢 85–150ms),停得比 5.5s 长时 Input 已切直通,句首还先出一段未平衡原声(E2-a);离线导出里
-        // 这些墙钟量按倍速放大(E2-b)。保持在线之后,写方一恢复,读方同一块就读到。
+        // 没被判持续读不到 ∧ 不在 hold 里)全都成立就照旧置 connected_mask 位、照旧注入。
+        // 修前写头冻结 500ms 即掉线、退出注入集,Input 那边随之转「不健康」:下一句开头先要等 [M] 发现写头动了
+        // (≤40ms)、重新置位、再走 80ms 淡入(实测句首丢 85–150ms),停得比 5.5s 长时 Input 已切直通,句首还先出
+        // 一段未平衡原声(E2-a);离线导出里这些墙钟量按倍速放大(E2-b)。保持在线之后,写方一恢复,读方同一块就读到。
         // · 走带停住时(transportPlaying_ 为假)沿用 500ms 规则掉线 —— 停走带期间所有写头本来就冻着,这条规则
         //   决定的是起播时的接回方式,Cubase / REAPER 停走带的行为不变(LS-15 钉住)。离线导出走同一条规则。
         // · 只看走带、不看 Output 自己被没被调用:Output 与 Input 一起被停调(整链停调、Output 的 playhead 快照停在
         //   「在跑」)时看门狗不会触发(没有在写的写头),这里保持在线,恢复无缝;Output 被停调而 Input 在写,
         //   由看门狗的 hold 闩住(上面 held,本条服从它:被闩的轨不因挂起被保持在线)。两者互为镜像。
-        // · 心跳陈旧照旧掉线(hbFresh);失准的轨照旧掉线(¬misaligned),失准恢复判据(dataHealthy;[A-6] 起另要求
-        //   正向在场,见上)不因挂起放宽。
+        // · 心跳陈旧照旧掉线(hbFresh);缺口之后持续读不到的轨照旧掉线(¬excluded,#459),失准恢复判据(dataHealthy;
+        //   [A-6] 起另要求正向在场,见上)不因挂起放宽。写头停着的读失败不计缺口(被套圈的除外),
+        //   所以缺口之后随即挂起的轨不会被判掉线,挂起前后多计的那几笔不算数,只要 [M] 在满
+        //   kMisalignExcludeConfirmMs 的那一拍及之后没再看到新缺口。
         // · 「挂起」照常上桥(stallEpisode_ → ChannelConnInfo::suspended,中性提示);Input 面板在宿主挂起期间
         //   仍显示「已连接」(用户裁定 U3(c))。
         // · 宿主因总线输入静音而停调 Output(H2)仍走 KI-6 路径,本条不涉及。
         // 离线下写头冻着不说明走带停了:这一拍读到的走带态可能还是渲染开始之前的。
         const bool keepThroughStall = transportPlaying_ || offline;
         // 离线下失准的轨不退出读取:能不能回来看读方下一块读不读得到,读不到它的 Input 就一直直通(下面清位)。
-        const bool reachable = slotActive && !hbGone && srMatch && bound && !held && (offline || !misaligned);
+        // 实时下只有被判持续读不到的轨退出(excluded,#459;离线恒为假)。
+        const bool reachable = slotActive && !hbGone && srMatch && bound && !held && !excluded;
         if (reachable)
         {
             reachableNow |= (1u << (ch - 1));
@@ -1135,6 +1188,8 @@ void OutputSession::resetChannelTracking() noexcept
         lastReadAttempts_[i] = sources_[i].readAttemptCount(); // [A-6] 同理:读方计数也是进程寿命的
     }
     unreadInjectedSinceMs_.fill(0); // 调用方随后都把 injectMask 清零:下一拍按「不在注入集里」从那一拍重新起算
+    unreadMarked_.fill(false); // [#459] 持续读不到的确认与闩:旧组 / 上一轮的证据不带进来
+    excludedLatched_.fill(false);
     stallEpisode_.fill(false);
     starvingSeen_.fill(false);
 }

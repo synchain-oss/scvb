@@ -10,7 +10,9 @@ name: macOS out-of-process host test (reusable)
 #
 # **触发面**:只有 `on: workflow_call`,不新增任何事件触发。由 build-vst3.yml 的 caller job
 # `macos-oop` 调用(needs `macos-build`),所以跑不跑完全继承 build-vst3.yml 的触发规则
-# (pull_request→dev/feature/**、push→dev、workflow_dispatch);被 release.yml 经 build-vst3.yml 调起时,
+# (pull_request→dev/feature/**、PR 打上 `ci:mac-full` 标签的那次 labeled、push→dev、workflow_dispatch;
+# caller 只认 macos-build 跑没跑,见 build-vst3.yml)。mac 的快档 / 全档只影响 macos-build 的 ctest,
+# 本 job 两档一样;被 release.yml 经 build-vst3.yml 调起时,
 # caller 上的 `!startsWith(github.ref, 'refs/tags/')` 让它整个跳过 —— mac 失败绝不挡 Windows 发版。
 # macos-build 红了也照跑(caller 只在它被跳过 / 取消时不跑):build-macos.yml 只要编出来、过了 bundle 断言
 # (步骤 8c)就会在步骤 10 上传 bundle —— 这两步不看 ctest / auval / pluginval 红没红,所以 macos-build 红在

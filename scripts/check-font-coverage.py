@@ -13,14 +13,15 @@
   某字仅拉丁三款没有、Noto 有,是**设计内的逐字回退**(如 `⚠`,见 README),记 [INFO] 不判红。
 
 真源单一:所需字符集直接 import fetch_fonts.build_charsets(),与生成侧同一份代码。
-本脚本另立一档而不并进 fetch_fonts.py,是因为 fetch_fonts.py 刻意零依赖(不需要 fontTools),
-而校验必须读 woff2 的 cmap —— 依赖只压在被校验的这一侧。
+本脚本另立一档而不并进 fetch_fonts.py,以便离线检查既有分发物；校验必须读 woff2 的
+cmap 和度量表。
 
 用法:
     python scripts/check-font-coverage.py            # 缺字即非零退出(gates 3h)
     python scripts/check-font-coverage.py --verbose  # 另打印每款字体的逐字亏空明细
+    python -I scripts/check-font-coverage.py --self-test  # 只验证门禁能否拦住坏样例
 """
-import os, sys
+import io, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
@@ -32,6 +33,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 try:
     from fontTools.ttLib import TTFont
+    from fontTools.pens.boundsPen import BoundsPen
 except ImportError:
     # 硬失败,不是跳过。缺依赖判绿 = 假绿,比判红危险得多(同 gates 3d/3e 的 python/node 守卫)。
     sys.exit(
@@ -48,9 +50,87 @@ LATIN_FONTS = [_fname for _fname, _family in ff.LATIN_OUTPUTS]
 CJK_FONT = ff.CJK_OUTPUT
 ALL_FONTS = LATIN_FONTS + [CJK_FONT]
 
+# 逐款实测锁定版本的上游字体,只允许表中列出的缺字。
+# 逐条反向核对:该字体仍缺这个字,且文案仍需用到它。
+PER_FAMILY = {
+    "ScvbSans.woff2": {"extra": set(ff.FORCED_WHITESPACE), "absent": set("⇕①②④ⓘ⚠✕")},
+    "ScvbMono.woff2": {"extra": set(ff.FORCED_WHITESPACE), "absent": set("←→↔⇒⇕①②④ⓘ⚠✕")},
+}
+
+
+def check_family_coverage(latin, have):
+    problems = []
+    if set(PER_FAMILY) != set(ff.RENAME):
+        problems.append("逐家族缺字表与本地改名字体清单不一致")
+    for fname, rule in PER_FAMILY.items():
+        required_family = set(latin) | rule["extra"]
+        absent = rule["absent"]
+        actual_gaps = {char for char in required_family if ord(char) not in have[fname]}
+        missing = actual_gaps - absent
+        stale_present = absent & {chr(codepoint) for codepoint in have[fname]}
+        stale_unused = absent - set(latin)
+        if missing:
+            problems.append("%s 子集缺字: %s" % (fname, fmt(missing)))
+        if stale_present:
+            problems.append("%s 缺字白名单已过期(已有字形): %s" % (fname, fmt(stale_present)))
+        if stale_unused:
+            problems.append("%s 缺字白名单已过期(已不再需要): %s" % (fname, fmt(stale_unused)))
+    return problems
+
+
+VERTICAL_MVAR_TAGS = {"hasc", "hdsc", "hlgp", "vasc", "vdsc", "vlgp", "hcla", "hcld"}
+
+
+def font_invariant_problems(font, fname):
+    """检查生成的本地替代字体,返回发现的结构问题。"""
+    problems = []
+    hhea = font["hhea"]
+    os2 = font["OS/2"]
+    if (hhea.ascent, hhea.descent, hhea.lineGap) != (1025, -275, 0):
+        problems.append("%s hhea 度量应为 1025/-275/0" % fname)
+    if (os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap) != (1025, -275, 0):
+        problems.append("%s OS/2 排版度量应为 1025/-275/0" % fname)
+    if not os2.fsSelection & (1 << 7):
+        problems.append("%s 未设置 USE_TYPO_METRICS" % fname)
+    glyph_y_min, glyph_y_max = None, None
+    glyph_set = font.getGlyphSet()
+    for glyph in glyph_set.values():
+        pen = BoundsPen(glyph_set)
+        glyph.draw(pen)
+        if pen.bounds is None:
+            continue
+        _x_min, y_min, _x_max, y_max = pen.bounds
+        glyph_y_min = y_min if glyph_y_min is None else min(glyph_y_min, y_min)
+        glyph_y_max = y_max if glyph_y_max is None else max(glyph_y_max, y_max)
+    if glyph_y_min is None or glyph_y_max is None:
+        problems.append("%s 未找到可绘制字形的边界" % fname)
+        glyph_y_min, glyph_y_max = 0, 0
+    if os2.usWinAscent < glyph_y_max or os2.usWinDescent < -glyph_y_min:
+        problems.append("%s Win 度量未覆盖字形的纵向范围" % fname)
+    if "MVAR" in font:
+        tags = {record.ValueTag for record in font["MVAR"].table.ValueRecord}
+        bad_tags = tags & VERTICAL_MVAR_TAGS
+        if bad_tags:
+            problems.append("%s MVAR 仍含纵向度量 %s" % (fname, sorted(bad_tags)))
+    cmap = font.getBestCmap()
+    for codepoint in (0x00A0, 0x202F):
+        if codepoint not in cmap:
+            problems.append("%s cmap 缺少 U+%04X" % (fname, codepoint))
+    if fname == "ScvbMono.woff2" and {0x00A0, 0x202F}.issubset(cmap) and cmap[0x00A0] != cmap[0x202F]:
+        problems.append("ScvbMono.woff2 U+202F 与 U+00A0 未映射到同一字形")
+    if fname == "ScvbSans.woff2":
+        if "fvar" not in font:
+            problems.append("ScvbSans.woff2 缺少 fvar 表")
+        else:
+            axes = {axis.axisTag: axis for axis in font["fvar"].axes}
+            axis = axes.get("wght")
+            if axis is None or (axis.minValue, axis.defaultValue, axis.maxValue) != (400, 400, 700):
+                problems.append("ScvbSans.woff2 fvar 中 wght 轴的最小值/默认值/最大值应为 400/400/700")
+    return problems
+
 # ---- 四款上游家族本身就没有的字形 ------------------------------------------------
-# 只放**重跑 fetch_fonts.py 也不可能补上**的字:实测 Space Grotesk 2.000 / IBM Plex Sans
-# 3.201 / IBM Plex Mono 2.3 / Noto Sans SC 2.004 的全量字体 cmap 里都没有这两个码位。
+# 只放**重跑 fetch_fonts.py 也不可能补上**的字:实测 Space Grotesk 2.000 / Source Sans 3
+# 3.052 / DM Mono 1.000 / Noto Sans SC 2.004 的上游 cmap 里都没有这两个码位。
 # 它们现在靠宿主系统字体上屏(Windows/WebView2 = Segoe UI Symbol,画得出,但不是我们的字面),
 # 真正的修法是把词条换成四款都有的字形(`✕`→`×` U+00D7,`⇕`→`↕` U+2195),属 UI 侧改动。
 #
@@ -59,10 +139,15 @@ ALL_FONTS = LATIN_FONTS + [CJK_FONT]
 #   · 条目已不再被任何文案用到 → 必须删条目。
 KNOWN_ABSENT_UPSTREAM = {
     "⇕": "纵向缩放读数(tab-wave.js 的「⇕ 34」);建议换 ↕ U+2195",
-    # [SL-373] 原文逐条列了它出现在哪几处 —— 那是会漂的记账(本卡又给横幅 ⑧⑨⑩ 添了三处),
-    # 改成指路:出处一律 `grep -n "✕" web/output/index.html`。
+    # 出处一律 `grep -n "✕" web/output/index.html`，避免在此维护会漂移的逐条记账。
     "✕": "output/index.html 里各处关闭键;建议换 × U+00D7",
 }
+
+
+def format_problem(stream, fname):
+    if stream.read(4) != b"wOF2":
+        return "%s 文件头缺少 wOF2 标记" % fname
+    return None
 
 
 def font_charset(path):
@@ -76,23 +161,128 @@ def fmt(chars):
     return " ".join("%s(U+%04X)" % (c, ord(c)) for c in sorted(chars))
 
 
+def run_self_test():
+    """逐项改坏样例,验证格式、度量和单款覆盖断言都能判红。"""
+    failures = []
+    fonts_dir = os.path.join(ROOT, "web", "fonts")
+
+    sans = "ScvbSans.woff2"
+    with TTFont(os.path.join(fonts_dir, sans)) as font:
+        raw = io.BytesIO()
+        font.flavor = None
+        font.save(raw)
+        raw.seek(0)
+        if format_problem(raw, sans) != "ScvbSans.woff2 文件头缺少 wOF2 标记":
+            failures.append("误将原始 TrueType 字体判为 WOFF2")
+
+    def must_reject(label, fname, mutate, expected):
+        font = TTFont(os.path.join(fonts_dir, fname))
+        mutate(font)
+        if fname + " " + expected not in font_invariant_problems(font, fname):
+            failures.append(label + " 未报出预期错误: " + expected)
+
+    for table, fields, expected in (
+        ("hhea", ("ascent", "descent", "lineGap"), "hhea 度量应为 1025/-275/0"),
+        ("OS/2", ("sTypoAscender", "sTypoDescender", "sTypoLineGap"), "OS/2 排版度量应为 1025/-275/0"),
+        ("OS/2", ("usWinAscent", "usWinDescent"), "Win 度量未覆盖字形的纵向范围"),
+    ):
+        for field in fields:
+            must_reject(table + "." + field, sans, lambda font: setattr(font[table], field, 1), expected)
+    must_reject("USE_TYPO_METRICS", sans,
+                lambda font: setattr(font["OS/2"], "fsSelection", font["OS/2"].fsSelection & ~(1 << 7)),
+                "未设置 USE_TYPO_METRICS")
+    must_reject("wght 轴", sans, lambda font: setattr(font["fvar"].axes[0], "maxValue", 701),
+                "fvar 中 wght 轴的最小值/默认值/最大值应为 400/400/700")
+
+    def remove_codepoint(codepoint):
+        def mutate(font):
+            for table in font["cmap"].tables:
+                if table.isUnicode():
+                    table.cmap.pop(codepoint, None)
+        return mutate
+
+    must_reject("NBSP 的 cmap 映射", sans, remove_codepoint(0x00A0), "cmap 缺少 U+00A0")
+    must_reject("NNBSP 的 cmap 映射", "ScvbMono.woff2", remove_codepoint(0x202F), "cmap 缺少 U+202F")
+    must_reject("NNBSP 别名", "ScvbMono.woff2",
+                lambda font: font.getBestCmap().__setitem__(0x202F, "space"),
+                "U+202F 与 U+00A0 未映射到同一字形")
+
+    mvar_font = TTFont(os.path.join(fonts_dir, "ScvbSans.woff2"))
+    if "MVAR" not in mvar_font or not mvar_font["MVAR"].table.ValueRecord:
+        failures.append("无法构造 MVAR 自测样例")
+    else:
+        mvar_font["MVAR"].table.ValueRecord[0].ValueTag = "hasc"
+        if "ScvbSans.woff2 MVAR 仍含纵向度量 ['hasc']" not in font_invariant_problems(mvar_font, sans):
+            failures.append("未拦住 MVAR 残留纵向度量的样例")
+
+    # 用独立的最小字符集模拟缺字,避免分发物的真实缺字改变样例的预期报错。
+    latin = {"A"}.union(*(rule["absent"] for rule in PER_FAMILY.values()))
+    have = {
+        name: {ord(c) for c in (latin | rule["extra"]) - rule["absent"]}
+        for name, rule in PER_FAMILY.items()
+    }
+    broken = {name: set(chars) for name, chars in have.items()}
+    broken["ScvbSans.woff2"].discard(ord("A"))
+    if "ScvbSans.woff2 子集缺字: A(U+0041)" not in check_family_coverage(latin, broken):
+        failures.append("未拦住单款字体缺字的样例")
+    stale = {name: set(chars) for name, chars in have.items()}
+    stale["ScvbSans.woff2"].add(ord("⇕"))
+    if "ScvbSans.woff2 缺字白名单已过期(已有字形): ⇕(U+21D5)" not in check_family_coverage(latin, stale):
+        failures.append("单款字体已有该字形,未报缺字白名单过期")
+    unused = check_family_coverage(set(latin) - {"⇕"}, have)
+    for fname in PER_FAMILY:
+        if fname + " 缺字白名单已过期(已不再需要): ⇕(U+21D5)" not in unused:
+            failures.append(fname + " 已无需覆盖该字符,未报缺字白名单过期")
+    return failures
+
+
 def main():
-    verbose = "--verbose" in sys.argv[1:]
-    for a in sys.argv[1:]:
-        if a != "--verbose":
-            sys.exit("!! 无法识别的参数 %s\n用法: python scripts/check-font-coverage.py [--verbose]" % a)
+    args = sys.argv[1:]
+    verbose = "--verbose" in args
+    self_test = "--self-test" in args
+    for a in args:
+        if a not in ("--verbose", "--self-test"):
+            sys.exit("!! 无法识别的参数 %s\n用法: python scripts/check-font-coverage.py [--verbose] [--self-test]" % a)
+
+    if self_test:
+        failures = run_self_test()
+        if failures:
+            for problem in failures:
+                print("[FAIL] 字体覆盖与度量自检失败: " + problem)
+            return 1
+        print("[PASS] 字体覆盖与度量自检通过")
+        return 0
 
     fonts_dir = os.path.join(ROOT, "web", "fonts")
     missing_files = [f for f in ALL_FONTS if not os.path.isfile(os.path.join(fonts_dir, f))]
     if missing_files:
         sys.exit("!! web/fonts/ 缺文件: %s" % ", ".join(missing_files))
 
+    format_problems = []
+    for fname in ALL_FONTS:
+        with open(os.path.join(fonts_dir, fname), "rb") as stream:
+            problem = format_problem(stream, fname)
+            if problem:
+                format_problems.append(problem)
+    if format_problems:
+        for problem in format_problems:
+            print("[FAIL] 字体格式错误: " + problem)
+        return 1
+
     latin, cjk, _detail = ff.build_charsets()
     required = set(latin) | set(cjk)
 
     have = {}
+    fonts = {}
     for f in ALL_FONTS:
-        have[f] = font_charset(os.path.join(fonts_dir, f))
+        path = os.path.join(fonts_dir, f)
+        have[f] = font_charset(path)
+        if f in PER_FAMILY:
+            fonts[f] = TTFont(path)
+
+    family_problems = check_family_coverage(latin, have)
+    for fname, font in fonts.items():
+        family_problems.extend(font_invariant_problems(font, fname))
 
     union = set().union(*have.values())
     tofu = {c for c in required if ord(c) not in union}
@@ -124,7 +314,6 @@ def main():
         print("[FAIL] 上游缺字白名单已过期:")
         for s in stale:
             print("       " + s)
-        return 1
 
     allowed = {c for c in tofu if c in KNOWN_ABSENT_UPSTREAM}
     if allowed:
@@ -136,7 +325,12 @@ def main():
     if tofu:
         print("[FAIL] %d 个字符四款字体都没有字形,运行期必然上屏方块/回退系统字体:" % len(tofu))
         print("       %s" % fmt(tofu))
-        print("       修复:python scripts/fetch_fonts.py(需联网),再同步 web/fonts/README.md 的字符计数。")
+        print("       修复:python -I scripts/fetch_fonts.py（可用 --source-dir 离线）,再同步 web/fonts/README.md 的字符计数。")
+    if family_problems:
+        print("[FAIL] 字体属性或单款覆盖检查失败:")
+        for problem in family_problems:
+            print("       " + problem)
+    if tofu or family_problems or stale:
         return 1
     if noto_gap - allowed:
         # 走不到这里(noto_gap ⊆ tofu ∪ allowed),留着防将来把 Noto 的请求集改窄而无人察觉

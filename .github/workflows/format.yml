@@ -423,6 +423,7 @@ jobs:
         # 昨天绿今天红」而中间什么都没改 —— 与 prettier@3.9.6 钉死是同一条纪律。
         run: |
           python -m pip install --disable-pip-version-check fonttools==4.60.1 Brotli==1.2.0
+          python -I scripts/check-font-coverage.py --self-test
           python scripts/check-font-coverage.py
       - name: Dead link check (markdown-link-check)
         # .markdown-link-check.json 此前是一份**没有执行者**的配置:全仓没有 workflow

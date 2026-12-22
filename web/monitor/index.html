@@ -943,6 +943,12 @@
                 font-size: var(--fs-170);
                 color: var(--txt-2);
             }
+            /* 拉丁界面(en/fr)的标题是词语:sans 600,Space Grotesk 只留给品牌名(字体分工见
+               base.css 的 .sc-modal__title 旁;本页不写 issue 号 —— 「零裸 hex」门禁会把它
+               当成色值)。中文界面走原规则 */
+            html:not(:lang(zh)) .mon-empty__title {
+                font-family: var(--ff-sans);
+            }
             .mon-empty__body {
                 max-width: 44ch;
                 font-size: var(--fs-125);
@@ -1344,7 +1350,7 @@
                         data-gb="monitor-scale-lock"
                         data-t="scale.lockedLegacy"
                         hidden
-                        >WebKit 低于 26.4,缩放固定为 100%</span
+                        >此系统的 WebKit 下,缩放固定为 100%</span
                     >
                     <!-- [UI-1] 缩放下拉 = 与 Output 右下角同一件(web/shared/scale-select.js +
                          base.css .sc-scale*):原生 <select> 的展开列表是浏览器自绘的白底系统列表,
@@ -1395,7 +1401,7 @@
                         <div class="sc-modal__body">
                             <span data-gb="monitor-scale-confirm-pre"></span>
                             <span
-                                class="sc-num"
+                                class="sc-num sc-v"
                                 data-gb="monitor-scale-confirm-countdown"
                                 >10</span
                             >

@@ -156,10 +156,13 @@ log("=== ① 提取件不回归(Output 侧零行为变化)===");
         { ch: 1, label: "主唱", stereo: false },
         { ch: 3, label: 'a<b&"c', stereo: true },
     ];
+    // #455 起轨号包 .sc-v(拉丁界面走等宽数字),轨号与轨名外再套一层 .chart-legend__txt
+    // (行是 inline-flex,不套这层「 轨名」会变成另一个匿名 flex 项,版式就变了)。
+    // 其余部分仍与提取前的模板逐字节相同。
     const oracleLegend = (r, hi, badge) =>
         `<span class="chart-legend__item" role="listitem" data-legend-ch="${r.ch}" data-hi="${hi === r.ch ? 1 : 0}">` +
         `<span class="chart-legend__dot" style="--tc:var(${TCOL.trackColorVar(r.ch)})" aria-hidden="true"></span>` +
-        `${String(r.ch).padStart(2, "0")}${r.label ? " " + DC.esc(r.label) : ""}` +
+        `<span class="chart-legend__txt"><span class="sc-v">${String(r.ch).padStart(2, "0")}</span>${r.label ? " " + DC.esc(r.label) : ""}</span>` +
         (r.stereo
             ? `<span class="chart-legend__st">${DC.esc(badge)}</span>`
             : "") +
@@ -167,7 +170,7 @@ log("=== ① 提取件不回归(Output 侧零行为变化)===");
     eq(
         DC.legendItemsHtml(legendRows, { badge: "ST", highlightCh: 3 }),
         legendRows.map((r) => oracleLegend(r, 3, "ST")).join(""),
-        "legendItemsHtml 与提取前模板逐字节相同",
+        "legendItemsHtml 与模板逐字节相同(轨号在 .sc-v 里,轨号 + 轨名在 .chart-legend__txt 里)",
     );
     check(
         DC.legendItemsHtml(legendRows, {}).includes("a&lt;b&amp;&quot;c"),

@@ -302,6 +302,14 @@ public:
     bool captureEnabled() const { return captureEnabled_; }
     bool outputEnabled() const { return outputEnabled_; }
     double sampleRate() const { return sampleRate_.load(std::memory_order_relaxed); } // 原子读(PR#55 第9轮)
+    // [Z1] 新实例的出厂档位(百分比)。mac 上 Output 默认 80:100% 的 1180×780 在笔记本屏幕上太大。
+    // 优先级不变:工程 state > 全局默认(uidefaults)> 本常量。Windows 仍是 100。
+    // OutputStateCodec 的默认值不跟着改:那是「解不出来时」的默认,golden 依赖它。
+#if JUCE_MAC
+    static constexpr int kFactoryUiScalePercent = 80;
+#else
+    static constexpr int kFactoryUiScalePercent = 100;
+#endif
     int uiScalePercent() const { return uiScale_; }
     juce::String uiLanguage() const { return uiLanguage_; }
     // [J75] T43:写 state ui.master_chart_mode(随工程持久化);"trajectory" 以外一律回落 "distribution"。
@@ -798,8 +806,9 @@ private:
     // [M] 组装 viz 发布输入并交给 vizPublisher_(内部 4Hz 分频)。调用方须已持 lifecycleMutex_。
     void publishVizFrame(std::uint64_t nowMs);
     // [SL-535] 此刻「已连接」的轨掩码(bit t = 轨 t+1)。判据 = `isConnectedForDisplay`,
-    // 与 UI 显示「未连接」的口径同一个函数(不用 registry 的 connectedMask:那一份还剔掉挂起/失准,
-    // 宿主在静音段挂起 Input 是常态,不该让这条轨退出分析)。调用方须已持 lifecycleMutex_。
+    // 与 UI 显示「未连接」的口径同一个函数(不用 registry 的 connectedMask:那一份还剔掉走带停住时挂起的轨与判了失准
+    // 的轨 —— 实时下是缺口之后持续读不到的(#459),离线下是缺口之后还没读到的;宿主在静音段挂起 Input 是常态,
+    // 不该让这条轨退出分析)。调用方须已持 lifecycleMutex_。
     // 消费方:viz 发布的 connectedMask、分析的参与面(startAnalysis / previewAnalysis)。
     std::uint16_t connectedForDisplayMask(std::uint64_t nowMs) const;
 
@@ -975,7 +984,7 @@ private:
     // 构造函数里按本成员同步一次。
     bool outputEnabled_ = false;
     int versionActive_ = 1;
-    int uiScale_ = 100;
+    int uiScale_ = kFactoryUiScalePercent;
     juce::String uiLanguage_ = "en";
     juce::String masterChartMode_ = "distribution"; // [J75] T43(ui.master_chart_mode)
     // [SL-215] 会话 GUID:构造时生成一次,setStateInformation 读到工程里存过的合法值就改用那个。
@@ -1137,6 +1146,13 @@ private:
     // 早退路径不推进 fade,残留的 fade 值不代表它刚才在响。每段开头取出即清,只有走完
     // 混音路径才重写,任何早退都让它归零;prepareToPlay 也清(理由见那里)。
     scvb::u32 releasableMask_ = 0;
+    // [#459] 读不到、而且这一块计了缺口的轨(bit{ch-1}),记到它下一次读到为止。[A] 独占。实时下这样的轨不再因一笔缺口
+    // 被踢出注入集(OutputSession::evaluateChannels),它读回来的那一块不整幅接回,而是从 0 走 gapDeClick_ 的短淡入
+    // (kGapDeClickSeconds,不是 ADR-010 的 80 ms 段间过渡)。之后不计缺口的读失败(交接、写方停着)不清它;只是写方停着
+    // 的失败不置它。读到即清;prepareToPlay、离线、旁路路径读到时也清。不影响 channelFade_ 的任何用途。
+    scvb::u32 gapRampMask_ = 0;
+    // [#459] 上面那段短淡入的逐轨增益,平时恒 1;renderSpan 只在真混进去的样本上推进,与 channelFade_ 相乘。[A] 独占。
+    std::array<scvb::dsp::LinearSmoother, 15> gapDeClick_;
     // [A-8] U3(b)-ii:注入轨全部停滞期间,总线输入一旦听得见就闩成「回原声」,直到有注入轨重新读到数据(或不再全部
     // 停滞)为止。见 renderSpan 里那一段的注释。[A] 独占;prepareToPlay 与 renderSpan 的两条早退清它。
     bool stalledRawLatched_ = false;
