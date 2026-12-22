@@ -52,6 +52,7 @@
 #include "ipc/SegmentBackendInProcess.h"
 #include "ipc_contract_harness.h"
 #include "support/peer_spawn.h"
+#include "support/test_groups.h"
 
 using scvb::kMaxChannels;
 using scvb::kScvbAbi;
@@ -80,16 +81,24 @@ using scvb::ipctest::peer::pollPeer;
 using scvb::ipctest::peer::readFile;
 using scvb::ipctest::peer::tempCsvPath;
 using scvb::ipctest::peer::waitPeer;
+using scvb::testsupport::groupArg;
+using scvb::testsupport::TestSegmentBackend;
 
 using namespace scvb;
 
 // [SL-324] 同机独占守卫已抽成四套共用的 `tests/support/exclusive_guard.h`
 //(原 [SL-323] 的 ipc 专用版在那里,锁名由 `Local\SCVB-ipc-tests-proc` 改为
-// `Local\SCVB-tests-proc`)。本套用到的固定组号(g1/g2/g3/g6/g7/g8)与其余三套的
+// `Local\SCVB-tests-proc`)。本套用到的固定组号(g3/g4/g6/g7/g8)与其余三套的
 // 重叠表也搬进了那个头注 —— 一张表只存一份。
 
 namespace
 {
+
+// [#31] 本文件的主组 / 第二组。不用 g1 / g2(宿主会话在用,见 support/test_groups.h),也避开本套已有
+// 他用的组:g3(IPC-9 的 abi 异常段、VIZ-3)、g5(REGISTRY-PROBE 的「从不创建」组)、g6(REGISTRY-PROBE)、
+// g8(IPC-1 / IPC-P)。g7 在本套里只有 VIZ-2 用它的 viz 段,这里用的是 registry / audio 段,互不相干。
+constexpr u32 kMainGroup = 4;
+constexpr u32 kSecondGroup = 7;
 
 // ---------------------------------------------------------------------------
 // 进程 spawn / 等待 / 杀进程 helper
@@ -236,7 +245,7 @@ void initFeatHeader(scvb::FeatHeader* h)
 
 // 强制把某组 registry 段清零到「magic=SCVB / abi=1 / generation=1 / 全槽空闲」。
 // 段可能被此前测试的 SegmentHandle 宽限期保活(状态累积),本 helper 让每个 registry 用例互不串扰。
-void resetRegistry(scvb::PlatformSegmentBackend& backend, u32 group)
+void resetRegistry(TestSegmentBackend& backend, u32 group)
 {
     scvb::SegmentView v;
     if (backend.createOrOpen(scvb::segmentRegistryName(group), scvb::kRegistrySegmentSize, v) != scvb::InitResult::kOk)
@@ -273,16 +282,49 @@ TEST_CASE("IPC-1 布局冻结 + 段名参数化", "[ipc][contract]")
     REQUIRE(scvb::segmentLogicalName(8, scvb::SegmentKind::kFeat, 15) == L"SynchainSCVB.v1.g8.feat.ch15");
     REQUIRE(scvb::segmentLogicalName(8, scvb::SegmentKind::kCtrl) == L"SynchainSCVB.v1.g8.ctrl");
 
-    // 跨进程:g1 与 g8 的 registry 是两段独立共享内存(各自 claim 成功,段名跨进程同构解析)。
+    // 跨进程:主组与 g8 的 registry 是两段独立共享内存(各自 claim 成功,段名跨进程同构解析)。
     PeerGuard pa;
     PeerGuard pb;
     int err = 0;
-    pa.pi = spawnPeer({"--role=claimer", "--group=1", "--ch=1"}, &err);
+    pa.pi = spawnPeer({"--role=claimer", groupArg(kMainGroup), "--ch=1"}, &err);
     REQUIRE(err == 0);
     pb.pi = spawnPeer({"--role=claimer", "--group=8", "--ch=15"}, &err);
     REQUIRE(err == 0);
     REQUIRE(waitPeer(pa.pi, 15000) == 0);
     REQUIRE(waitPeer(pb.pi, 15000) == 0);
+}
+
+// ===========================================================================
+// [#31] 测试不碰宿主会话在用的 g1 / g2
+// ===========================================================================
+TEST_CASE("Tests refuse to open g1/g2 segments for writing", "[ipc][test-groups]")
+{
+    // 两侧都必须在碰到段**之前**拒绝:本用例自己跑的时候,机器上可能正开着用 g1 的宿主。
+    TestSegmentBackend backend;
+    for (u32 g = 1; g < scvb::testsupport::kFirstTestGroup; ++g)
+    {
+        scvb::SegmentView view;
+        // 用 REQUIRE 且先验不建段的 openExisting:守卫若失效,必须在走到 resetRegistry(整段清零)之前中止。
+        REQUIRE_THROWS_AS(backend.openExisting(scvb::segmentRegistryName(g), view), std::logic_error);
+        REQUIRE_THROWS_AS(backend.createOrOpen(scvb::segmentRegistryName(g), scvb::kRegistrySegmentSize, view),
+                          std::logic_error);
+        REQUIRE_THROWS_AS(resetRegistry(backend, g), std::logic_error);
+        CHECK(view.base == nullptr);
+
+        // 角色名是假的:守卫若失效,对端走到「未知角色」退出,仍然不碰段,只是退出码不同。
+        PeerGuard p;
+        int err = 0;
+        p.pi = spawnPeer({"--role=none", groupArg(g)}, &err);
+        REQUIRE(err == 0);
+        CHECK(waitPeer(p.pi, 15000) == scvb::testsupport::kPeerReservedGroupExit);
+    }
+
+    // 漏传 --group 不许静默落到默认组。
+    PeerGuard p;
+    int err = 0;
+    p.pi = spawnPeer({"--role=none"}, &err);
+    REQUIRE(err == 0);
+    CHECK(waitPeer(p.pi, 15000) == scvb::testsupport::kPeerReservedGroupExit);
 }
 
 // ===========================================================================
@@ -295,10 +337,10 @@ TEST_CASE("IPC-2 单进程 SPSC 时间线寻址(多块长逐样本一致)", "[ip
     g.ringFrames = scvb::kDefaultRingFrames;
     g.channels = 1;
 
-    scvb::PlatformSegmentBackend backend;
+    TestSegmentBackend backend;
     scvb::SegmentView view;
-    REQUIRE(backend.createOrOpen(scvb::segmentAudioName(1, 1), scvb::ipctest::audioSegmentBytes(g.ringFrames), view) ==
-            scvb::InitResult::kOk);
+    REQUIRE(backend.createOrOpen(scvb::segmentAudioName(kMainGroup, 1), scvb::ipctest::audioSegmentBytes(g.ringFrames),
+                                 view) == scvb::InitResult::kOk);
     auto* hdr = static_cast<scvb::AudioRingHeader*>(view.base);
     REQUIRE(backend.initHeader(
                 view, &hdr->magic, &hdr->abi, nullptr, sizeof(scvb::AudioRingHeader), [&] { initAudioHeader(hdr, g); },
@@ -318,8 +360,8 @@ TEST_CASE("IPC-2 单进程 SPSC 时间线寻址(多块长逐样本一致)", "[ip
         REQUIRE(got == expect);
     }
 
-    // 显式解映射:裸 SegmentView 析构不 unmap(退回「进程退出统一回收」),会把 g1.audio.ch1
-    // 保活到整个测试进程结束。若不 unmap,后续 IPC-19 stereo / IPC-20a(group 1)的 peer writer
+    // 显式解映射:裸 SegmentView 析构不 unmap(退回「进程退出统一回收」),会把主组的 audio.ch1
+    // 保活到整个测试进程结束。若不 unmap,后续 IPC-19 stereo / IPC-20a(主组)的 peer writer
     // 会 attach 到这段带陈旧 geometry(channels/write_head)的残留段,而并发 reader 可能在覆盖式
     // 重置完成前读到陈旧 channels → 哈希断言偶发漂移(CI flaky:1489/1515)。
     backend.unmap(view);
@@ -333,9 +375,9 @@ TEST_CASE("IPC-3 双进程音频环 10 万块逐样本一致且 gapCount==0", "[
     // 10 万块 × 4 帧 = 40 万帧 < 默认环 524288 帧 → 不套圈,读方确定性追平。
     const long long blocks = 100000;
     const int bs = 4;
-    std::vector<std::string> w{"--role=writer", "--group=1", "--ch=2", "--blocks=" + std::to_string(blocks),
+    std::vector<std::string> w{"--role=writer", groupArg(kMainGroup), "--ch=2", "--blocks=" + std::to_string(blocks),
                                "--blocksize=" + std::to_string(bs)};
-    std::vector<std::string> r{"--role=reader", "--group=1", "--ch=2", "--blocks=" + std::to_string(blocks),
+    std::vector<std::string> r{"--role=reader", groupArg(kMainGroup), "--ch=2", "--blocks=" + std::to_string(blocks),
                                "--blocksize=" + std::to_string(bs)};
 
     const RingRun run = runWriterThenReader(w, r);
@@ -367,14 +409,14 @@ TEST_CASE("IPC-4 epoch 跳变绝不读跨代样本", "[ipc][contract]")
     g.ringFrames = scvb::kDefaultRingFrames;
 
     std::vector<std::string> w{"--role=writer",
-                               "--group=1",
+                               groupArg(kMainGroup),
                                "--ch=3",
                                "--blocks=" + std::to_string(blocks),
                                "--blocksize=" + std::to_string(bs),
                                "--seek-at=" + std::to_string(model.seekAt),
                                "--seek-to=" + std::to_string(model.seekTo)};
     std::vector<std::string> r{"--role=reader",
-                               "--group=1",
+                               groupArg(kMainGroup),
                                "--ch=3",
                                "--blocks=" + std::to_string(blocks),
                                "--blocksize=" + std::to_string(bs),
@@ -398,10 +440,10 @@ TEST_CASE("IPC-5 覆盖判定三边界各自 gapCount+1 且静音", "[ipc][contr
     g.ringFrames = 64;
     g.channels = 1;
 
-    scvb::PlatformSegmentBackend backend;
+    TestSegmentBackend backend;
     scvb::SegmentView view;
-    REQUIRE(backend.createOrOpen(scvb::segmentAudioName(1, 4), scvb::ipctest::audioSegmentBytes(g.ringFrames), view) ==
-            scvb::InitResult::kOk);
+    REQUIRE(backend.createOrOpen(scvb::segmentAudioName(kMainGroup, 4), scvb::ipctest::audioSegmentBytes(g.ringFrames),
+                                 view) == scvb::InitResult::kOk);
     auto* hdr = static_cast<scvb::AudioRingHeader*>(view.base);
     REQUIRE(backend.initHeader(
                 view, &hdr->magic, &hdr->abi, nullptr, sizeof(scvb::AudioRingHeader), [&] { initAudioHeader(hdr, g); },
@@ -461,10 +503,10 @@ TEST_CASE("IPC-5b 读后 write_head 复查套圈弃块", "[ipc][contract]")
     g.ringFrames = 64;
     g.channels = 1;
 
-    scvb::PlatformSegmentBackend backend;
+    TestSegmentBackend backend;
     scvb::SegmentView view;
-    REQUIRE(backend.createOrOpen(scvb::segmentAudioName(1, 5), scvb::ipctest::audioSegmentBytes(g.ringFrames), view) ==
-            scvb::InitResult::kOk);
+    REQUIRE(backend.createOrOpen(scvb::segmentAudioName(kMainGroup, 5), scvb::ipctest::audioSegmentBytes(g.ringFrames),
+                                 view) == scvb::InitResult::kOk);
     auto* hdr = static_cast<scvb::AudioRingHeader*>(view.base);
     REQUIRE(backend.initHeader(
                 view, &hdr->magic, &hdr->abi, nullptr, sizeof(scvb::AudioRingHeader), [&] { initAudioHeader(hdr, g); },
@@ -498,10 +540,10 @@ TEST_CASE("IPC-5c 负 playhead 跨零点尾段写入且 gapCount 不增", "[ipc]
     g.ringFrames = 256;
     g.channels = 1;
 
-    scvb::PlatformSegmentBackend backend;
+    TestSegmentBackend backend;
     scvb::SegmentView view;
-    REQUIRE(backend.createOrOpen(scvb::segmentAudioName(1, 6), scvb::ipctest::audioSegmentBytes(g.ringFrames), view) ==
-            scvb::InitResult::kOk);
+    REQUIRE(backend.createOrOpen(scvb::segmentAudioName(kMainGroup, 6), scvb::ipctest::audioSegmentBytes(g.ringFrames),
+                                 view) == scvb::InitResult::kOk);
     auto* hdr = static_cast<scvb::AudioRingHeader*>(view.base);
     REQUIRE(backend.initHeader(
                 view, &hdr->magic, &hdr->abi, nullptr, sizeof(scvb::AudioRingHeader), [&] { initAudioHeader(hdr, g); },
@@ -536,15 +578,15 @@ TEST_CASE("IPC-6 崩溃残段 reader 判陈旧 + 新 writer 双阈值接管", "[
 {
     PeerGuard holder;
     int err = 0;
-    holder.pi = spawnPeer({"--role=holder", "--kind=input", "--group=1", "--ch=7"}, &err);
+    holder.pi = spawnPeer({"--role=holder", "--kind=input", groupArg(kMainGroup), "--ch=7"}, &err);
     REQUIRE(err == 0);
 
     // [B 线 M12a] 观察方活到用例结束、吊住 registry 段 —— 「崩溃残段」的前提是崩溃那一刻**还有别人**
     // 持着段(真实场景:Input 崩溃时 Output 仍在)。Windows 上原先这一块在作用域末尾析构,靠宽限期泄漏的
     // 视图隐式吊住;POSIX 上后端析构即离开,holder 被杀后段无主,下一个 open() 会清掉重建 ——
     // 下面那几条读到的就成了一份全新的段(hb=0、槽空闲),断言测不到残段。
-    scvb::PlatformSegmentBackend keepBackend;
-    scvb::Registry keepReg(keepBackend, 1);
+    TestSegmentBackend keepBackend;
+    scvb::Registry keepReg(keepBackend, kMainGroup);
     REQUIRE(keepReg.open() == scvb::Registry::ClaimResult::kClaimed);
     {
         auto* slot = keepReg.inputSlot(7);
@@ -559,8 +601,8 @@ TEST_CASE("IPC-6 崩溃残段 reader 判陈旧 + 新 writer 双阈值接管", "[
     const u32 holderPid = peerPid(holder.pi);
     killPeer(holder.pi); // 强杀并收走(POSIX:收走之前对端是僵尸,isProcessAlive 仍会判活)
 
-    scvb::PlatformSegmentBackend backend;
-    scvb::Registry reg(backend, 1);
+    TestSegmentBackend backend;
+    scvb::Registry reg(backend, kMainGroup);
     REQUIRE(reg.open() == scvb::Registry::ClaimResult::kClaimed);
     auto* slot = reg.inputSlot(7);
     REQUIRE(slot != nullptr);
@@ -586,7 +628,7 @@ TEST_CASE("IPC-7 段初始化竞态 15 claimer", "[ipc][contract]")
         for (int ch = 1; ch <= 15; ++ch)
         {
             guards[static_cast<std::size_t>(ch - 1)].pi =
-                spawnPeer({"--role=claimer", "--group=1", "--ch=" + std::to_string(ch)}, &err);
+                spawnPeer({"--role=claimer", groupArg(kMainGroup), "--ch=" + std::to_string(ch)}, &err);
             REQUIRE(err == 0);
         }
         int claimed = 0;
@@ -600,8 +642,8 @@ TEST_CASE("IPC-7 段初始化竞态 15 claimer", "[ipc][contract]")
         }
         REQUIRE(claimed == 15);
 
-        scvb::PlatformSegmentBackend backend;
-        scvb::Registry reg(backend, 1);
+        TestSegmentBackend backend;
+        scvb::Registry reg(backend, kMainGroup);
         REQUIRE(reg.open() == scvb::Registry::ClaimResult::kClaimed);
         REQUIRE(reg.header()->magic.load() == kScvbMagic);
         REQUIRE(reg.header()->abi.load() == kScvbAbi);
@@ -628,7 +670,8 @@ TEST_CASE("IPC-7 段初始化竞态 15 claimer", "[ipc][contract]")
         for (int i = 0; i < 15; ++i)
         {
             guards[static_cast<std::size_t>(i)].pi = spawnPeer(
-                {"--role=holder", "--kind=input", "--group=1", "--ch=1", "--release-file=" + releaseFile}, &err);
+                {"--role=holder", "--kind=input", groupArg(kMainGroup), "--ch=1", "--release-file=" + releaseFile},
+                &err);
             REQUIRE(err == 0);
         }
 
@@ -687,15 +730,15 @@ TEST_CASE("IPC-7 段初始化竞态 15 claimer", "[ipc][contract]")
 // ===========================================================================
 TEST_CASE("IPC-8 半初始化残段覆盖式重初始化", "[ipc][contract]")
 {
-    scvb::PlatformSegmentBackend backend;
+    TestSegmentBackend backend;
     // 先正常打开(创建者路径 generation=1 或既有段),再把 magic 清零模拟「创建者死于 re-init」,
     // 但段仍被 reg1 保活(不 unmaps → 段不销毁)。新 owner 覆盖式重初始化 generation +1。
-    scvb::Registry reg1(backend, 1);
+    scvb::Registry reg1(backend, kMainGroup);
     REQUIRE(reg1.open() == scvb::Registry::ClaimResult::kClaimed);
     const u32 genBefore = reg1.generation();
     reg1.header()->magic.store(0, std::memory_order_release); // 半初始化残段
 
-    scvb::Registry reg2(backend, 1);
+    scvb::Registry reg2(backend, kMainGroup);
     REQUIRE(reg2.open() == scvb::Registry::ClaimResult::kClaimed); // owner 自旋 500ms 后覆盖式重初始化
     REQUIRE(reg2.header()->magic.load() == kScvbMagic);
     REQUIRE(reg2.header()->abi.load() == kScvbAbi);
@@ -707,8 +750,8 @@ TEST_CASE("IPC-8 半初始化残段覆盖式重初始化", "[ipc][contract]")
 // ===========================================================================
 TEST_CASE("IPC-9 ABI 不符拒连不崩溃", "[ipc][contract]")
 {
-    // 用独立 group=3 承载 abi 异常段,避免污染 group=1(其余测试共享的默认组)。
-    scvb::PlatformSegmentBackend backend;
+    // 用独立 group=3 承载 abi 异常段,避免污染主组(其余测试共享)。
+    TestSegmentBackend backend;
     scvb::SegmentView view;
     const std::wstring name = scvb::segmentRegistryName(3);
     REQUIRE(backend.createOrOpen(name, scvb::kRegistrySegmentSize, view) == scvb::InitResult::kOk);
@@ -729,8 +772,8 @@ TEST_CASE("IPC-9 ABI 不符拒连不崩溃", "[ipc][contract]")
 // ===========================================================================
 TEST_CASE("IPC-10 采样率不符该轨禁用不重采样", "[ipc][contract]")
 {
-    scvb::PlatformSegmentBackend backend;
-    scvb::Registry reg(backend, 1);
+    TestSegmentBackend backend;
+    scvb::Registry reg(backend, kMainGroup);
     REQUIRE(reg.open() == scvb::Registry::ClaimResult::kClaimed);
     REQUIRE(reg.claimInput(8, 1001, 44100, 512, scvb::steadyNowMs()) == scvb::Registry::ClaimResult::kClaimed);
     const u32 outputSr = 48000;
@@ -746,12 +789,12 @@ TEST_CASE("IPC-11a 第二 Output 优雅退出后接管", "[ipc][contract]")
 {
     PeerGuard first;
     int err = 0;
-    first.pi = spawnPeer({"--role=holder", "--kind=output", "--group=1", "--hold-ms=300"}, &err);
+    first.pi = spawnPeer({"--role=holder", "--kind=output", groupArg(kMainGroup), "--hold-ms=300"}, &err);
     REQUIRE(err == 0);
     // [B 线 M12a] 观察方活到用例结束、吊住段(理由见文件头注):接管断言要测的是「第一个 Output 优雅退出时
     // 把槽放回了」,而不是「段没了、重建出一份空的」。Windows 上原先靠作用域内 Registry 的宽限期泄漏隐式吊住。
-    scvb::PlatformSegmentBackend keepBackend;
-    scvb::Registry keepReg(keepBackend, 1);
+    TestSegmentBackend keepBackend;
+    scvb::Registry keepReg(keepBackend, kMainGroup);
     REQUIRE(keepReg.open() == scvb::Registry::ClaimResult::kClaimed);
     for (int i = 0; i < 200 && keepReg.outputSlot()->state.load() != kSlotActive; ++i)
     {
@@ -760,8 +803,8 @@ TEST_CASE("IPC-11a 第二 Output 优雅退出后接管", "[ipc][contract]")
     REQUIRE(keepReg.outputSlot()->state.load() == kSlotActive);
     REQUIRE(waitPeer(first.pi, 15000) == 0);
 
-    scvb::PlatformSegmentBackend backend;
-    scvb::Registry reg(backend, 1);
+    TestSegmentBackend backend;
+    scvb::Registry reg(backend, kMainGroup);
     REQUIRE(reg.open() == scvb::Registry::ClaimResult::kClaimed);
     REQUIRE(reg.claimOutput(2002, scvb::steadyNowMs()) == scvb::Registry::ClaimResult::kClaimed);
     REQUIRE(reg.outputSlot()->pid == 2002);
@@ -774,13 +817,13 @@ TEST_CASE("IPC-11b 第二 Output 强杀路径 ≥5s 才可接管", "[ipc][contra
 {
     PeerGuard first;
     int err = 0;
-    first.pi = spawnPeer({"--role=holder", "--kind=output", "--group=1"}, &err);
+    first.pi = spawnPeer({"--role=holder", "--kind=output", groupArg(kMainGroup)}, &err);
     REQUIRE(err == 0);
     // [B 线 M12a] 观察方活到用例结束、吊住段(理由同 IPC-6):强杀之后槽里那份「活跃 + 死 pid + 旧心跳」
     // 就是要测的残段。没人吊住时 POSIX 上它随 holder 一起变成无主段,下一个 open() 清掉重建,
     // hb 读到 0、hb+4900 的认领直接成功,`kConflict` 那条就红了(测到的是一份新段,不是残段)。
-    scvb::PlatformSegmentBackend keepBackend;
-    scvb::Registry keepReg(keepBackend, 1);
+    TestSegmentBackend keepBackend;
+    scvb::Registry keepReg(keepBackend, kMainGroup);
     REQUIRE(keepReg.open() == scvb::Registry::ClaimResult::kClaimed);
     for (int i = 0; i < 200 && keepReg.outputSlot()->state.load() != kSlotActive; ++i)
     {
@@ -790,8 +833,8 @@ TEST_CASE("IPC-11b 第二 Output 强杀路径 ≥5s 才可接管", "[ipc][contra
     const u32 pid = peerPid(first.pi);
     killPeer(first.pi); // 强杀并收走(POSIX:收走之前对端是僵尸,isProcessAlive 仍会判活)
 
-    scvb::PlatformSegmentBackend backend;
-    scvb::Registry reg(backend, 1);
+    TestSegmentBackend backend;
+    scvb::Registry reg(backend, kMainGroup);
     REQUIRE(reg.open() == scvb::Registry::ClaimResult::kClaimed);
     const u64 hb = reg.outputSlot()->heartbeat_ms.load();
     REQUIRE_FALSE(scvb::isProcessAlive(pid));
@@ -807,10 +850,10 @@ TEST_CASE("IPC-12a 心跳显示陈旧边界不授权接管", "[ipc][contract]")
 {
     PeerGuard holder;
     int err = 0;
-    holder.pi = spawnPeer({"--role=holder", "--kind=input", "--group=1", "--ch=9"}, &err);
+    holder.pi = spawnPeer({"--role=holder", "--kind=input", groupArg(kMainGroup), "--ch=9"}, &err);
     REQUIRE(err == 0);
-    scvb::PlatformSegmentBackend backend;
-    scvb::Registry reg(backend, 1);
+    TestSegmentBackend backend;
+    scvb::Registry reg(backend, kMainGroup);
     REQUIRE(reg.open() == scvb::Registry::ClaimResult::kClaimed);
     auto* slot = reg.inputSlot(9);
     for (int i = 0; i < 200 && slot->state.load() != kSlotActive; ++i)
@@ -833,13 +876,13 @@ TEST_CASE("IPC-12b 心跳接管四格(J10 双条件)", "[ipc][contract]")
 {
     SECTION("4900ms × pid 存活 → 不接管")
     {
-        scvb::PlatformSegmentBackend backend;
-        resetRegistry(backend, 1);
+        TestSegmentBackend backend;
+        resetRegistry(backend, kMainGroup);
         PeerGuard holder;
         int err = 0;
-        holder.pi = spawnPeer({"--role=holder", "--kind=input", "--group=1", "--ch=10"}, &err);
+        holder.pi = spawnPeer({"--role=holder", "--kind=input", groupArg(kMainGroup), "--ch=10"}, &err);
         REQUIRE(err == 0);
-        scvb::Registry reg(backend, 1);
+        scvb::Registry reg(backend, kMainGroup);
         REQUIRE(reg.open() == scvb::Registry::ClaimResult::kClaimed);
         auto* slot = reg.inputSlot(10);
         for (int i = 0; i < 200 && slot->state.load() != kSlotActive; ++i)
@@ -852,13 +895,13 @@ TEST_CASE("IPC-12b 心跳接管四格(J10 双条件)", "[ipc][contract]")
     }
     SECTION("4900ms × pid 已死 → 不接管(未过时限)")
     {
-        scvb::PlatformSegmentBackend backend;
-        resetRegistry(backend, 1);
+        TestSegmentBackend backend;
+        resetRegistry(backend, kMainGroup);
         PeerGuard holder;
         int err = 0;
-        holder.pi = spawnPeer({"--role=holder", "--kind=input", "--group=1", "--ch=10"}, &err);
+        holder.pi = spawnPeer({"--role=holder", "--kind=input", groupArg(kMainGroup), "--ch=10"}, &err);
         REQUIRE(err == 0);
-        scvb::Registry reg(backend, 1);
+        scvb::Registry reg(backend, kMainGroup);
         REQUIRE(reg.open() == scvb::Registry::ClaimResult::kClaimed);
         auto* slot = reg.inputSlot(10);
         for (int i = 0; i < 200 && slot->state.load() != kSlotActive; ++i)
@@ -872,13 +915,13 @@ TEST_CASE("IPC-12b 心跳接管四格(J10 双条件)", "[ipc][contract]")
     }
     SECTION("5100ms × pid 存活 → 不接管(假死保护)")
     {
-        scvb::PlatformSegmentBackend backend;
-        resetRegistry(backend, 1);
+        TestSegmentBackend backend;
+        resetRegistry(backend, kMainGroup);
         PeerGuard holder;
         int err = 0;
-        holder.pi = spawnPeer({"--role=holder", "--kind=input", "--group=1", "--ch=10"}, &err);
+        holder.pi = spawnPeer({"--role=holder", "--kind=input", groupArg(kMainGroup), "--ch=10"}, &err);
         REQUIRE(err == 0);
-        scvb::Registry reg(backend, 1);
+        scvb::Registry reg(backend, kMainGroup);
         REQUIRE(reg.open() == scvb::Registry::ClaimResult::kClaimed);
         auto* slot = reg.inputSlot(10);
         for (int i = 0; i < 200 && slot->state.load() != kSlotActive; ++i)
@@ -892,13 +935,13 @@ TEST_CASE("IPC-12b 心跳接管四格(J10 双条件)", "[ipc][contract]")
     }
     SECTION("5100ms × pid 已死 → CAS 接管唯一胜者")
     {
-        scvb::PlatformSegmentBackend backend;
-        resetRegistry(backend, 1);
+        TestSegmentBackend backend;
+        resetRegistry(backend, kMainGroup);
         PeerGuard holder;
         int err = 0;
-        holder.pi = spawnPeer({"--role=holder", "--kind=input", "--group=1", "--ch=10"}, &err);
+        holder.pi = spawnPeer({"--role=holder", "--kind=input", groupArg(kMainGroup), "--ch=10"}, &err);
         REQUIRE(err == 0);
-        scvb::Registry reg(backend, 1);
+        scvb::Registry reg(backend, kMainGroup);
         REQUIRE(reg.open() == scvb::Registry::ClaimResult::kClaimed);
         auto* slot = reg.inputSlot(10);
         for (int i = 0; i < 200 && slot->state.load() != kSlotActive; ++i)
@@ -921,12 +964,12 @@ TEST_CASE("IPC-13 ctrl 命令环满环丢最旧", "[ipc][contract]")
     PeerGuard pw;
     PeerGuard pr;
     int err = 0;
-    pw.pi = spawnPeer(
-        {"--role=ctrl-writer", "--group=1", "--ch=3", "--enqueue-count=17", "--value-base=0", "--linger-ms=1000"},
-        &err);
+    pw.pi = spawnPeer({"--role=ctrl-writer", groupArg(kMainGroup), "--ch=3", "--enqueue-count=17", "--value-base=0",
+                       "--linger-ms=1000"},
+                      &err);
     REQUIRE(err == 0);
     const std::string csv = tempCsvPath();
-    pr.pi = spawnPeer({"--role=ctrl-reader", "--group=1", "--ch=3", "--out=" + csv}, &err);
+    pr.pi = spawnPeer({"--role=ctrl-reader", groupArg(kMainGroup), "--ch=3", "--out=" + csv}, &err);
     REQUIRE(err == 0);
     REQUIRE(waitPeer(pw.pi, 15000) == 0);
     REQUIRE(waitPeer(pr.pi, 15000) == 0);
@@ -1079,12 +1122,12 @@ TEST_CASE("IPC-14 特征环 run 协议", "[ipc][contract]")
         PeerGuard pw;
         PeerGuard pr;
         int err = 0;
-        pw.pi = spawnPeer({"--role=feat-writer", "--group=1", "--ch=2", "--feat-hops=2000", "--feat-start-sample=0",
-                           "--linger-ms=1000"},
+        pw.pi = spawnPeer({"--role=feat-writer", groupArg(kMainGroup), "--ch=2", "--feat-hops=2000",
+                           "--feat-start-sample=0", "--linger-ms=1000"},
                           &err);
         REQUIRE(err == 0);
         const std::string csv = tempCsvPath();
-        pr.pi = spawnPeer({"--role=feat-reader", "--group=1", "--ch=2", "--out=" + csv}, &err);
+        pr.pi = spawnPeer({"--role=feat-reader", groupArg(kMainGroup), "--ch=2", "--out=" + csv}, &err);
         REQUIRE(err == 0);
         REQUIRE(waitPeer(pw.pi, 30000) == 0);
         REQUIRE(waitPeer(pr.pi, 30000) == 0);
@@ -1138,11 +1181,11 @@ TEST_CASE("IPC-16 ctrl 全局小节跨进程逐项一致", "[ipc][contract]")
     PeerGuard pw;
     PeerGuard pr;
     int err = 0;
-    pw.pi = spawnPeer({"--role=globalinfo-writer", "--group=1", "--sr=48000", "--epoch-base=300", "--linger-ms=1000"},
-                      &err);
+    pw.pi = spawnPeer(
+        {"--role=globalinfo-writer", groupArg(kMainGroup), "--sr=48000", "--epoch-base=300", "--linger-ms=1000"}, &err);
     REQUIRE(err == 0);
     const std::string csv = tempCsvPath();
-    pr.pi = spawnPeer({"--role=globalinfo-reader", "--group=1", "--out=" + csv}, &err);
+    pr.pi = spawnPeer({"--role=globalinfo-reader", groupArg(kMainGroup), "--out=" + csv}, &err);
     REQUIRE(err == 0);
     REQUIRE(waitPeer(pw.pi, 15000) == 0);
     REQUIRE(waitPeer(pr.pi, 15000) == 0);
@@ -1163,16 +1206,16 @@ TEST_CASE("IPC-16 ctrl 全局小节跨进程逐项一致", "[ipc][contract]")
 // ===========================================================================
 TEST_CASE("IPC-17 直通/静音健康仲裁信号", "[ipc][contract]")
 {
-    scvb::PlatformSegmentBackend backend;
-    resetRegistry(backend, 1); // 清掉 IPC-11b 等可能残留的 OutputSlot 状态,消除残留态耦合
+    TestSegmentBackend backend;
+    resetRegistry(backend, kMainGroup); // 清掉 IPC-11b 等可能残留的 OutputSlot 状态,消除残留态耦合
 
     PeerGuard holder;
     int err = 0;
-    holder.pi = spawnPeer({"--role=holder", "--kind=output", "--group=1", "--ch=1"}, &err);
+    holder.pi = spawnPeer({"--role=holder", "--kind=output", groupArg(kMainGroup), "--ch=1"}, &err);
     REQUIRE(err == 0);
     const u32 holderPid = peerPid(holder.pi);
 
-    scvb::Registry reg(backend, 1);
+    scvb::Registry reg(backend, kMainGroup);
     REQUIRE(reg.open() == scvb::Registry::ClaimResult::kClaimed);
     // 轮询到「mask 非零 且 属主 pid == 本 holder」再断言:claimOutput 先 store mask=0 再 setMaskBit,
     // 只轮询 state==active 会与 mask 置位竞态;pid 校验确保是本次 holder 真正 claim 成功(非残留态)。
@@ -1207,8 +1250,8 @@ TEST_CASE("IPC-18 flags 双线程混写无吞位", "[ipc][contract]")
     static_assert(std::is_same_v<decltype(scvb::InputSlot::flags), std::atomic<u32>>);
     static_assert(std::atomic<u32>::is_always_lock_free);
 
-    scvb::PlatformSegmentBackend backend;
-    scvb::Registry reg(backend, 1);
+    TestSegmentBackend backend;
+    scvb::Registry reg(backend, kMainGroup);
     REQUIRE(reg.open() == scvb::Registry::ClaimResult::kClaimed);
     REQUIRE(reg.claimInput(11, 1001, 48000, 512, scvb::steadyNowMs()) == scvb::Registry::ClaimResult::kClaimed);
     scvb::InputSlot* slot = reg.inputSlot(11);
@@ -1270,13 +1313,13 @@ TEST_CASE("IPC-19 stereo interleaved 环 L/R 各自逐样本一致不互换", "[
     for (const int rbs : {61, 127, 480, 513})
     {
         std::vector<std::string> w{"--role=writer",
-                                   "--group=1",
+                                   groupArg(kMainGroup),
                                    "--ch=12",
                                    "--channels=2",
                                    "--blocks=" + std::to_string(blocks),
                                    "--blocksize=" + std::to_string(bs)};
         std::vector<std::string> r{"--role=reader",
-                                   "--group=1",
+                                   groupArg(kMainGroup),
                                    "--ch=12",
                                    "--channels=2",
                                    "--blocks=" + std::to_string(blocks),
@@ -1297,13 +1340,13 @@ TEST_CASE("IPC-19 channels 不匹配判配置错误拒读", "[ipc][contract]")
     const long long blocks = 100;
     const int bs = 64;
     std::vector<std::string> w{"--role=writer",
-                               "--group=1",
+                               groupArg(kMainGroup),
                                "--ch=13",
                                "--channels=2",
                                "--blocks=" + std::to_string(blocks),
                                "--blocksize=" + std::to_string(bs)};
     std::vector<std::string> r{"--role=reader",
-                               "--group=1",
+                               groupArg(kMainGroup),
                                "--ch=13",
                                "--decode-channels=1",
                                "--blocks=" + std::to_string(blocks),
@@ -1321,13 +1364,13 @@ TEST_CASE("IPC-19 ring_frames 口径错位可检出", "[ipc][contract]")
     const long long blocks = 5000;
     const int bs = 64;
     std::vector<std::string> w{"--role=writer",
-                               "--group=1",
+                               groupArg(kMainGroup),
                                "--ch=14",
                                "--channels=2",
                                "--blocks=" + std::to_string(blocks),
                                "--blocksize=" + std::to_string(bs)};
     std::vector<std::string> r{"--role=reader",
-                               "--group=1",
+                               groupArg(kMainGroup),
                                "--ch=14",
                                "--channels=2",
                                "--wrong-units",
@@ -1349,25 +1392,25 @@ TEST_CASE("IPC-19 mono 与 stereo 环同 registry 并存互不影响", "[ipc][co
     const long long blocks = 500;
     const int bs = 64;
     std::vector<std::string> wm{"--role=writer",
-                                "--group=1",
+                                groupArg(kMainGroup),
                                 "--ch=15",
                                 "--channels=1",
                                 "--blocks=" + std::to_string(blocks),
                                 "--blocksize=" + std::to_string(bs)};
     std::vector<std::string> ws{"--role=writer",
-                                "--group=1",
+                                groupArg(kMainGroup),
                                 "--ch=1",
                                 "--channels=2",
                                 "--blocks=" + std::to_string(blocks),
                                 "--blocksize=" + std::to_string(bs)};
     std::vector<std::string> rm{"--role=reader",
-                                "--group=1",
+                                groupArg(kMainGroup),
                                 "--ch=15",
                                 "--channels=1",
                                 "--blocks=" + std::to_string(blocks),
                                 "--blocksize=" + std::to_string(bs)};
     std::vector<std::string> rs{"--role=reader",
-                                "--group=1",
+                                groupArg(kMainGroup),
                                 "--ch=1",
                                 "--channels=2",
                                 "--blocks=" + std::to_string(blocks),
@@ -1392,13 +1435,13 @@ TEST_CASE("IPC-20a 双组并行隔离同号 channel 互不串扰", "[ipc][contra
 {
     const long long blocks = 100000;
     const int bs = 4;
-    std::vector<std::string> w1{"--role=writer", "--group=1", "--ch=1", "--blocks=" + std::to_string(blocks),
+    std::vector<std::string> w1{"--role=writer", groupArg(kMainGroup), "--ch=1", "--blocks=" + std::to_string(blocks),
                                 "--blocksize=" + std::to_string(bs)};
-    std::vector<std::string> r1{"--role=reader", "--group=1", "--ch=1", "--blocks=" + std::to_string(blocks),
+    std::vector<std::string> r1{"--role=reader", groupArg(kMainGroup), "--ch=1", "--blocks=" + std::to_string(blocks),
                                 "--blocksize=" + std::to_string(bs)};
-    std::vector<std::string> w2{"--role=writer", "--group=2", "--ch=1", "--blocks=" + std::to_string(blocks),
+    std::vector<std::string> w2{"--role=writer", groupArg(kSecondGroup), "--ch=1", "--blocks=" + std::to_string(blocks),
                                 "--blocksize=" + std::to_string(bs)};
-    std::vector<std::string> r2{"--role=reader", "--group=2", "--ch=1", "--blocks=" + std::to_string(blocks),
+    std::vector<std::string> r2{"--role=reader", groupArg(kSecondGroup), "--ch=1", "--blocks=" + std::to_string(blocks),
                                 "--blocksize=" + std::to_string(bs)};
 
     const RingRun run1 = runWriterThenReader(w1, r1);
@@ -1416,9 +1459,9 @@ TEST_CASE("IPC-20a 双组并行隔离同号 channel 互不串扰", "[ipc][contra
     PeerGuard c1;
     PeerGuard c2;
     int err = 0;
-    c1.pi = spawnPeer({"--role=claimer", "--group=1", "--ch=1"}, &err);
+    c1.pi = spawnPeer({"--role=claimer", groupArg(kMainGroup), "--ch=1"}, &err);
     REQUIRE(err == 0);
-    c2.pi = spawnPeer({"--role=claimer", "--group=2", "--ch=1"}, &err);
+    c2.pi = spawnPeer({"--role=claimer", groupArg(kSecondGroup), "--ch=1"}, &err);
     REQUIRE(err == 0);
     REQUIRE(waitPeer(c1.pi, 15000) == 0);
     REQUIRE(waitPeer(c2.pi, 15000) == 0);
@@ -1431,13 +1474,13 @@ TEST_CASE("IPC-20b 改组释放-重连", "[ipc][contract]")
 {
     PeerGuard h1;
     int err = 0;
-    h1.pi = spawnPeer({"--role=holder", "--kind=input", "--group=1", "--ch=5"}, &err);
+    h1.pi = spawnPeer({"--role=holder", "--kind=input", groupArg(kMainGroup), "--ch=5"}, &err);
     REQUIRE(err == 0);
-    // [B 线 M12a] 观察方活到用例结束、吊住 g1 registry(理由同 IPC-6):下面 hb+5100 那条认领要走的是
+    // [B 线 M12a] 观察方活到用例结束、吊住主组 registry(理由同 IPC-6):下面 hb+5100 那条认领要走的是
     // 「死 pid + 心跳超时」的接管分支。没人吊住时 POSIX 上 holder 一死段就无主,下一个 open() 重建出空段,
     // 那条认领在空槽上恒成功 —— 绿,但测的不是接管。
-    scvb::PlatformSegmentBackend keepBackend;
-    scvb::Registry keepReg(keepBackend, 1);
+    TestSegmentBackend keepBackend;
+    scvb::Registry keepReg(keepBackend, kMainGroup);
     REQUIRE(keepReg.open() == scvb::Registry::ClaimResult::kClaimed);
     for (int i = 0; i < 200 && keepReg.inputSlot(5)->state.load() != kSlotActive; ++i)
     {
@@ -1446,23 +1489,23 @@ TEST_CASE("IPC-20b 改组释放-重连", "[ipc][contract]")
     REQUIRE(keepReg.inputSlot(5)->state.load() == kSlotActive);
     u64 hb = 0;
     {
-        scvb::PlatformSegmentBackend backend;
-        scvb::Registry reg(backend, 1);
+        TestSegmentBackend backend;
+        scvb::Registry reg(backend, kMainGroup);
         REQUIRE(reg.open() == scvb::Registry::ClaimResult::kClaimed);
         hb = reg.inputSlot(5)->heartbeat_ms.load();
     }
     killPeer(h1.pi);
 
-    scvb::PlatformSegmentBackend backend;
-    scvb::Registry regG1(backend, 1);
-    REQUIRE(regG1.open() == scvb::Registry::ClaimResult::kClaimed);
+    TestSegmentBackend backend;
+    scvb::Registry regMain(backend, kMainGroup);
+    REQUIRE(regMain.open() == scvb::Registry::ClaimResult::kClaimed);
     REQUIRE(scvb::isStaleDisplay(hb, hb + 2100));
-    REQUIRE(regG1.claimInput(5, 7001, 48000, 512, hb + 5100) == scvb::Registry::ClaimResult::kClaimed);
-    regG1.releaseInput(5, 7001);
-    REQUIRE(regG1.inputSlot(5)->state.load() == kSlotFree);
+    REQUIRE(regMain.claimInput(5, 7001, 48000, 512, hb + 5100) == scvb::Registry::ClaimResult::kClaimed);
+    regMain.releaseInput(5, 7001);
+    REQUIRE(regMain.inputSlot(5)->state.load() == kSlotFree);
 
-    scvb::Registry regG2(backend, 2);
-    REQUIRE(regG2.open() == scvb::Registry::ClaimResult::kClaimed);
-    REQUIRE(regG2.claimInput(5, 7002, 48000, 512, scvb::steadyNowMs()) == scvb::Registry::ClaimResult::kClaimed);
-    REQUIRE(regG2.inputSlot(5)->pid == 7002);
+    scvb::Registry regSecond(backend, kSecondGroup);
+    REQUIRE(regSecond.open() == scvb::Registry::ClaimResult::kClaimed);
+    REQUIRE(regSecond.claimInput(5, 7002, 48000, 512, scvb::steadyNowMs()) == scvb::Registry::ClaimResult::kClaimed);
+    REQUIRE(regSecond.inputSlot(5)->pid == 7002);
 }
