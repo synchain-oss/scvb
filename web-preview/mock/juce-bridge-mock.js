@@ -1983,9 +1983,18 @@ function buildOutputBackend(ctx) {
         },
 
         // ---- §1.17 ------------------------------------------------------------
-        setPanCurve(points) {
+        // [#272 / SL-451] 尾部可选 v = 点表捕获时的版本号(真桥 BridgeArgs.h parseSetPanCurveArgs
+        // 同口径):不传 ⇒ 写当前版本;传了就必须合法(null / undefined 也算传歪 ⇒ badArg);
+        // 与当前版本不符 ⇒ staleVersion,什么都不写。
+        setPanCurve(points, ...rest) {
             if (!panCurvePointsOk(points)) return BAD_ARG();
             const active = model.snapshot.global.version_active;
+            if (rest.length > 0) {
+                const v = rest[0];
+                if (!Number.isInteger(v) || v < 1 || v > VERSION_COUNT)
+                    return BAD_ARG();
+                if (v !== active) return { ok: false, reason: "staleVersion" };
+            }
             const versions = clone(model.snapshot.versions);
             versions[active - 1].pan_curve = { points: clone(points) };
             versions[active - 1].empty = points.length === 0;
