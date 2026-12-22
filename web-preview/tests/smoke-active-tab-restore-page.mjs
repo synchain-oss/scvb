@@ -32,7 +32,9 @@
 //   [#481] 点击与 state 回声的先后(mock 的回声比点击晚 250ms,与真桥「写先回执、state 后到」同形):
 //   ⑤ 100ms 内连点 Tracks、Wave ⇒ 切页记录恰好是这两步,不被 Tracks 的迟到回声拉回去;
 //   ⑥ 没有本地点击时宿主换 tab ⇒ 页面立刻跟随(不等确认时限),且不上行;
-//   ⑦ 点击始终得不到确认、期间宿主的 state 是别的 tab ⇒ 先留在用户点的页,限时后以 state 为准。
+//   ⑦ 点击始终得不到确认、期间宿主的 state 是别的 tab ⇒ 先留在用户点的页,限时后以 state 为准;
+//   ⑧ 宿主卡住 1.6s 才处理点击(回执与 state 都晚)⇒ 期间不拿旧 state 切回去;
+//   ⑨ 点走又立刻点回,点击前发出的旧 state 恰好就是点回的那一页 ⇒ 不算确认,不闪。
 //   每段零未捕获异常、零 console.error。
 //
 // 删除式(未提交,人工核过;记录见 PR 描述):
@@ -43,7 +45,8 @@
 //   · 把 syncUiFromState 那句的 push 改成 true ⇒ ②③④ 的上行计数转红,屏幕读数全绿
 //     (回推上行了同一个值,画面看不出来 —— 这正是要单独计数的理由);
 //   · [#481] 删 syncUiFromState 里 `unconfirmedTab` 那一段 ⇒ ⑤ ⑦ 转红;
-//     删 holdTabUntilConfirmed 定时器里的 `unconfirmedTab = null` ⇒ ⑦ 的「以 state 为准」转红。
+//     把 release 改成空函数 ⇒ ⑦ 的「以 state 为准」转红;
+//     计时从点击就开始(不等回执)⇒ ⑧ 转红;删 `!tabHold.acked` 那一项 ⇒ ⑨ 转红。
 //
 // 用法:node web-preview/tests/smoke-active-tab-restore-page.mjs [仓库根绝对路径]
 //   --chrome=<路径>  显式指定浏览器
@@ -448,6 +451,25 @@ const EMIT_HOST_TAB = (tab) => `(() => {
     return true;
 })()`;
 
+// 真桥的次序:宿主处理到这次点击时才写值,先发回执、再发带新值的 state。
+// delays[i] = 第 i 次点击过多久才被处理(ms)。
+const HOST_HANDLES_AFTER = (delays) => `(() => {
+    const delays = ${JSON.stringify(delays)};
+    window.__SCVB_PREVIEW__.mock.setActiveTab = (tab) =>
+        new Promise((reply) => {
+            window.setTimeout(() => {
+                const { ctl } = window.__SCVB_PREVIEW__;
+                ctl.model.snapshot.ui.active_tab = tab;
+                reply({ ok: true });
+                window.setTimeout(
+                    () => ctl.emit("scvb.state", { full: false, ui: { active_tab: tab } }),
+                    20,
+                );
+            }, delays.shift());
+        });
+    return true;
+})()`;
+
 async function open(label, seedTab) {
     newBucket(label);
     let scriptId = null;
@@ -675,7 +697,41 @@ try {
         `⑦ 200ms 时到的 state 没有立刻切页(实得停留 ${Math.round(heldMs)}ms,应 ≥ 900)`,
     );
     await expectTab("⑦ 无确认", "tracks");
-    assertClean("⑤–⑦");
+
+    // =========================================================================
+    log("=== ⑧ 宿主卡住 1.6s 才处理点击 ⇒ 期间不拿旧 state 切回去 ===");
+    await evaluate(HOST_HANDLES_AFTER([1600]));
+    await evaluate(RECORD_TABS);
+    await evaluate(
+        IN(`q('[data-tab-btn="wave"]').click();
+            return true;`),
+    );
+    await sleep(3000); // 1.6s 处理 + 回执之后的 1s 确认时限都已过去
+    eq(
+        (await evaluate(TAB_LOG)).map((e) => e.tab),
+        ["wave"],
+        "⑧ 切页记录只有用户点的那一步",
+    );
+    eq(await evaluate(HOST_TAB), "wave", "⑧ 宿主最后收到了这次点击");
+
+    // =========================================================================
+    log("=== ⑨ 点走又立刻点回 ⇒ 旧 state 里恰好同名的 tab 不算确认 ===");
+    await evaluate(HOST_HANDLES_AFTER([200, 240]));
+    await evaluate(RECORD_TABS);
+    await evaluate(
+        IN(`q('[data-tab-btn="tracks"]').click();
+            q('[data-tab-btn="wave"]').click();
+            window.setTimeout(() => { ${EMIT_HOST_TAB("wave")}; }, 60);
+            return true;`),
+    );
+    await sleep(1800);
+    eq(
+        (await evaluate(TAB_LOG)).map((e) => e.tab),
+        ["tracks", "wave"],
+        "⑨ 切页记录只有用户点的两步",
+    );
+    await expectTab("⑨ 点走又点回", "wave");
+    assertClean("⑤–⑨");
 } catch (e) {
     fail++;
     console.log(`  [FAIL] 冒烟过程抛错:${e && e.message ? e.message : e}`);
