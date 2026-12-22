@@ -435,6 +435,20 @@ try {
         "=== ① ?scenario=occupied 首帧(channel-conflict:channel_id=0,全占用位)===",
     );
     await open("scenario=occupied");
+    // 夹具自带一条 channelConflict{ch:4},壳页在 iframe `load` 之后才推,可能晚于 open() 返回。
+    // 不先等它落地,它会在 ③ 点击之后到达,盖掉「通道 3」那条文案且不再变回来。
+    // 只看文案、不看显隐:toast 4s 后自动收起,文案留着。
+    const fixtureToast = String(T.zh["ch.occupied"])
+        .replace("{n}", "4")
+        .replace("{g}", "A");
+    check(
+        await waitFor(
+            IN(`const x = gb("input.toast.occupied.text");
+                return !!x && x.textContent === ${JSON.stringify(fixtureToast)};`),
+            6000,
+        ),
+        "① 夹具自带的「通道 4」冲突提示已落地(点击之前)",
+    );
     assertClean("① 首帧");
 
     // =========================================================================
@@ -499,8 +513,7 @@ try {
     );
 
     // ---- 红 toast:文案逐字等于词条 ch.occupied 填上 {n:3,g:"A"} ----
-    // 场景 occupied 一打开就自带一条「通道 4」的冲突 toast,还没消失;只等「有 toast」会读到它。
-    // 所以等到文案就是这次点击的那一条;等不到时下面逐字比对照常判红。
+    // 此刻屏上可能还留着夹具那条「通道 4」,只等「有 toast」会空转,所以等到文案就是这次点击的那一条。
     const wantToast = String(T.zh["ch.occupied"])
         .replace("{n}", "3")
         .replace("{g}", "A");

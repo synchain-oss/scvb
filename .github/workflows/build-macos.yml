@@ -496,7 +496,7 @@ jobs:
       #    「整套绿」推不出「那几格在场」(同 8b 的理由:某个 TEST_CASE 被平台条件挡掉、某个源文件掉出目标,
       #    套件照样绿),所以跑之前先数这几个二进制**列出**的用例数(`--list-tests` 只列不跑:不建段、不取锁),
       #    低于下限当场红。下限 = Windows 上同一份源的用例数 + mac 专属格:
-      #      scvb_ipc_tests     38(IPC-1..20 落成的 30 个 TEST_CASE + VIZ-1..4 + REGISTRY-PROBE-1..4)+ 3(IPC-P1..P3)= 41
+      #      scvb_ipc_tests     38(IPC-1..20 落成的 29 个 TEST_CASE + 组号守卫 1 个 + VIZ-1..4 + REGISTRY-PROBE-1..4)+ 3(IPC-P1..P3)= 41
       #      scvb_monitor_tests 11(两平台同一份)
       #    [B 线 M12b] 加 scvb_host_tests 这个二进制的五条:免 DAW 宿主 harness(真 Input / Output Processor 同进程
       #    托管、经真实段名通信、手跑消息循环)在 mac 上分四片 `scvb_host_tests_shard1of4` … `shard4of4`(Catch2

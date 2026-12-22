@@ -58,6 +58,8 @@ const RED = [
     ["从容器选子元素", ".dist-bars > * { transition: left .3s; }"],
     ["从容器选后代", ".dist-bars:hover div { transition: left .3s; }"],
     ["容器里嵌套子代", ".dist-bars { > * { transition: left .3s; } }"],
+    ["容器包在 :is() 里", ":is(.dist-bars) > * { transition: left .3s; }"],
+    ["整段包在 :is() 里", ":is(.dist-bars > *) { transition: left .3s; }"],
     ["容器里嵌套后代", ".dist-bars { & div { transition: left .3s; } }"],
 ];
 const GREEN = [
