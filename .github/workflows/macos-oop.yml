@@ -64,7 +64,7 @@ jobs:
       #    全部经 env 传入、不直接插值进脚本(分支名可含 `$` `;`,插值即注入面)。
       #    **对拍关系**:下面三档前缀与 dispatch 的 slug 规则(`eff_ref="${INPUT_REF:-$REF_NAME}"` +
       #    `tr '/\\' '--'`)与 build-macos.yml 步骤 0 的 `case "$EVENT_NAME"` 逐字同一份,没有机器门禁对拍,
-      #    改一处必须同改另一处。两边漂移时,dispatch 会在步骤 3 报「macos-build succeeded but no artifact」。
+      #    改一处必须同改另一处。两边漂移时,dispatch 会在步骤 3 报「macos-build succeeded but no … was downloaded」。
       - name: Resolve the bundles artifact prefix (same naming as build-macos.yml step 0)
         id: art
         shell: bash
@@ -92,15 +92,19 @@ jobs:
           echo "bundles artifact prefix: $prefix"
 
       # 2) 下载。永不让本步染红:有没有、有几个,由下一步按 build-result 判。
+      #    `merge-multiple`:所有匹配的 artifact 都直接解到 path,不按 artifact 名建子目录。不写的话,
+      #    download-artifact v5 起「只匹配到一个」时不建子目录、匹配到多个时才建,步骤 3 就得认两种布局。
       - name: Download the bundles artifact uploaded by macos-build in this run
         id: download
         continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ steps.art.outputs.prefix }}*
+          merge-multiple: true
           path: ${{ runner.temp }}/bundles-artifact
 
-      # 3) 恰好一个 artifact、名字尾巴是 40 位 sha、里面恰好一个 zip。macos-build 绿却没有 bundle = 红;
+      # 3) 恰好一个 zip、名字尾巴是 40 位 sha。zip 名 = artifact 名 + `.zip`(build-macos.yml 步骤 0 的
+      #    ARTIFACT_NAME / MAC_ZIP 同源),每个 artifact 里恰好一个 zip。macos-build 绿却没有 bundle = 红;
       #    macos-build 红且没有 bundle = 只出 warning、后面全部跳过(它的红已经说明了原因,这里不叠一条噪声)。
       - name: Locate the bundles zip
         id: locate
@@ -112,10 +116,10 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          dirs=("$DL_DIR"/"$PREFIX"*)
-          if [ "${#dirs[@]}" = "0" ]; then
+          zips=("$DL_DIR"/"$PREFIX"*.zip)
+          if [ "${#zips[@]}" = "0" ]; then
             if [ "$BUILD_RESULT" = "success" ]; then
-              echo "::error::macos-build succeeded but no artifact '${PREFIX}*' is in this run"
+              echo "::error::macos-build succeeded but no '${PREFIX}*.zip' was downloaded from this run"
               exit 1
             fi
             echo "::warning::macos-build is '$BUILD_RESULT' and uploaded no bundles artifact; scvb-auhost has nothing to test (see macos-build)"
@@ -123,17 +127,15 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "${#dirs[@]}" != "1" ]; then
-            printf '%s\n' "${dirs[@]}"
-            echo "::error::expected exactly 1 artifact named '${PREFIX}*', found ${#dirs[@]}"; exit 1
+          if [ "${#zips[@]}" != "1" ]; then
+            printf '%s\n' "${zips[@]}"
+            echo "::error::expected exactly 1 '${PREFIX}*.zip', found ${#zips[@]}"; exit 1
           fi
-          name=$(basename "${dirs[0]}")
+          name=$(basename "${zips[0]}" .zip)
           sha="${name#"$PREFIX"}"
           if ! printf '%s' "$sha" | LC_ALL=C grep -Eqx '[0-9a-f]{40}'; then
             echo "::error::artifact '$name' does not end in a 40-hex sha"; exit 1
           fi
-          zips=("${dirs[0]}"/*.zip)
-          if [ "${#zips[@]}" != "1" ]; then echo "::error::artifact '$name' holds ${#zips[@]} zip(s), expected 1"; exit 1; fi
           {
             echo "present=true"
             echo "name=$name"
