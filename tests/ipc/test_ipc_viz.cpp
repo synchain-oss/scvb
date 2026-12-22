@@ -27,6 +27,7 @@
 #include "ipc/PlatformSegmentBackend.h"
 #include "ipc/VizPlane.h"
 #include "support/peer_spawn.h"
+#include "support/test_groups.h"
 
 using scvb::ipctest::peer::csvLL;
 using scvb::ipctest::peer::deleteFile;
@@ -36,10 +37,16 @@ using scvb::ipctest::peer::readFile;
 using scvb::ipctest::peer::spawnPeer;
 using scvb::ipctest::peer::tempCsvPath;
 using scvb::ipctest::peer::waitPeer;
+using scvb::testsupport::groupArg;
+using scvb::testsupport::TestSegmentBackend;
 
 namespace
 {
 const std::string kPeer = scvb::ipctest::peer::kIpcPeerName;
+
+// [#31] 不用 g1 / g2(见 support/test_groups.h);与本文件的 g3(VIZ-3)、g7(VIZ-2)错开。
+constexpr scvb::u32 kWriterGroup = 4;
+constexpr scvb::u32 kPublisherGroup = 6;
 
 // 轮询到条件成立或超时;返回是否成立(不自旋死等,超时即判失败并给出可读信息)。
 template<typename Fn>
@@ -66,10 +73,10 @@ TEST_CASE("VIZ-1 viz 段跨进程只读 attach 与一致性读", "[ipc][viz]")
     PeerGuard pw;
     PeerGuard pr;
     int err = 0;
-    pw.pi = spawnPeer(kPeer, {"--role=viz-writer", "--group=1", "--sr=48000", "--linger-ms=2000"}, &err);
+    pw.pi = spawnPeer(kPeer, {"--role=viz-writer", groupArg(kWriterGroup), "--sr=48000", "--linger-ms=2000"}, &err);
     REQUIRE(err == 0);
     const std::string csv = tempCsvPath();
-    pr.pi = spawnPeer(kPeer, {"--role=viz-reader", "--group=1", "--out=" + csv}, &err);
+    pr.pi = spawnPeer(kPeer, {"--role=viz-reader", groupArg(kWriterGroup), "--out=" + csv}, &err);
     REQUIRE(err == 0);
     REQUIRE(waitPeer(pw.pi, 20000) == 0);
     REQUIRE(waitPeer(pr.pi, 20000) == 0);
@@ -141,7 +148,7 @@ TEST_CASE("VIZ-1 viz 段跨进程只读 attach 与一致性读", "[ipc][viz]")
 TEST_CASE("VIZ-2 viz 段不存在时只读方拿到 kFailed(空态,绝不建段)", "[ipc][viz]")
 {
     // 用一个没有任何写方的组(g7):attach 必须失败而非创建段。
-    scvb::PlatformSegmentBackend backend;
+    TestSegmentBackend backend;
     scvb::VizPlane reader(backend, 7);
     REQUIRE(reader.attachReadOnly() == scvb::InitResult::kFailed);
     REQUIRE_FALSE(reader.isOpen());
@@ -155,7 +162,7 @@ TEST_CASE("VIZ-2 viz 段不存在时只读方拿到 kFailed(空态,绝不建段)
 TEST_CASE("VIZ-3 写方进程退出 → 读方空态;再上线 → 读方重连", "[ipc][viz]")
 {
     constexpr scvb::u32 kGroup = 3;
-    scvb::PlatformSegmentBackend backend;
+    TestSegmentBackend backend;
 
     // 起点:段不存在。
     {
@@ -200,10 +207,11 @@ TEST_CASE("VIZ-4 真 VizPublisher 发布 → 读侧看到降采样数据与断�
     PeerGuard pr;
     int err = 0;
     // viz-publisher 走真 VizPublisher(CRVS 分段 + CurveEvaluator 求值),不是手搓快照。
-    pw.pi = spawnPeer(kPeer, {"--role=viz-publisher", "--group=2", "--sr=48000", "--linger-ms=2500"}, &err);
+    pw.pi =
+        spawnPeer(kPeer, {"--role=viz-publisher", groupArg(kPublisherGroup), "--sr=48000", "--linger-ms=2500"}, &err);
     REQUIRE(err == 0);
     const std::string csv = tempCsvPath();
-    pr.pi = spawnPeer(kPeer, {"--role=viz-reader", "--group=2", "--out=" + csv}, &err);
+    pr.pi = spawnPeer(kPeer, {"--role=viz-reader", groupArg(kPublisherGroup), "--out=" + csv}, &err);
     REQUIRE(err == 0);
     REQUIRE(waitPeer(pw.pi, 20000) == 0);
     REQUIRE(waitPeer(pr.pi, 20000) == 0);

@@ -33,11 +33,14 @@
 #include "ipc/PlatformSegmentBackend.h"
 #include "ipc/VizPlane.h"
 #include "support/peer_spawn.h"
+#include "support/test_groups.h"
 
 using scvb::ipctest::peer::killPeer;
 using scvb::ipctest::peer::PeerGuard;
 using scvb::ipctest::peer::spawnPeer;
 using scvb::ipctest::peer::waitPeer;
+using scvb::testsupport::groupArg;
+using scvb::testsupport::TestSegmentBackend;
 
 namespace
 {
@@ -84,7 +87,8 @@ bool vizOnline(const ScvbMonitorAudioProcessor& p)
 
 TEST_CASE("MON-CHAIN 全数据链:发布→读到→组切换→退出空态→重连", "[monitor][harness][chain]")
 {
-    constexpr int kGroupA = 2; // viz-publisher 造真数据的组
+    // 不用 g1 / g2([#31],见 support/test_groups.h);g8 在本套里没有别的写方。
+    constexpr int kGroupA = 8; // viz-publisher 造真数据的组
     constexpr int kGroupB = 5; // 没有写方的组(空态)
 
     ScvbMonitorAudioProcessor mon;
@@ -102,7 +106,7 @@ TEST_CASE("MON-CHAIN 全数据链:发布→读到→组切换→退出空态→�
     // ---- ② Output(真 VizPublisher)上线 → Monitor attach 并读到降采样数据 ----
     PeerGuard pub;
     int err = 0;
-    pub.pi = spawnPeer(kPeer, {"--role=viz-publisher", "--group=2", "--sr=48000", "--linger-ms=9000"}, &err);
+    pub.pi = spawnPeer(kPeer, {"--role=viz-publisher", groupArg(kGroupA), "--sr=48000", "--linger-ms=9000"}, &err);
     REQUIRE(err == 0);
 
     REQUIRE(pumpUntil(mon, [&] { return vizOnline(mon) && mon.vizSnapshot().laneRevision > 0; }));
@@ -194,7 +198,7 @@ TEST_CASE("MON-CHAIN 全数据链:发布→读到→组切换→退出空态→�
 
     // ---- ⑥ Output 再上线 → Monitor 自动重连,拿到**新一代**段(不是上一代残留)----
     PeerGuard pub2;
-    pub2.pi = spawnPeer(kPeer, {"--role=viz-writer", "--group=2", "--sr=44100", "--linger-ms=6000"}, &err);
+    pub2.pi = spawnPeer(kPeer, {"--role=viz-writer", groupArg(kGroupA), "--sr=44100", "--linger-ms=6000"}, &err);
     REQUIRE(err == 0);
     REQUIRE(pumpUntil(mon, [&] { return vizOnline(mon) && mon.vizSnapshot().sampleRate == 44100; }));
     REQUIRE(mon.vizSnapshot().windowSpanSamples == 44100ull * 120);
@@ -211,7 +215,7 @@ TEST_CASE("MON-CHAIN 写方停摆 → 帧判陈旧(不假装在线)", "[monitor]
     REQUIRE(mon.setObservedGroup(4));
 
     // 写方发一帧就退出;段由本进程的探针句柄吊住,模拟「段还在但写方不再发布」。
-    scvb::PlatformSegmentBackend backend;
+    TestSegmentBackend backend;
     scvb::VizPlane keepAlive(backend, 4);
     {
         PeerGuard w;
@@ -282,7 +286,7 @@ TEST_CASE("MON-CHAIN 30Hz 持续读写:帧序单调、seq 恒偶、零撕裂", "
     REQUIRE(pumpUntil(mon, [&] { return vizOnline(mon) && mon.vizFresh(); }));
 
     // ② 的参照探针:与 Monitor 同一种只读 attach(不建段、不写段)。
-    scvb::PlatformSegmentBackend probeBackend;
+    TestSegmentBackend probeBackend;
     scvb::VizPlane probe(probeBackend, kGroup);
     REQUIRE(probe.attachReadOnly() == scvb::InitResult::kOk);
     auto probeSnap = std::make_unique<scvb::VizSnapshot>(); // ≈32KB,堆上

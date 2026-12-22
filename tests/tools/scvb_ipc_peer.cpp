@@ -48,6 +48,7 @@
 #include "output/VizPublisher.h"
 #include "ipc_contract_harness.h"
 #include "support/lock_dir_env.h"
+#include "support/test_groups.h"
 
 using namespace scvb;
 using scvb::ipctest::AudioGeometry;
@@ -67,7 +68,7 @@ struct Args
 {
     std::string role;
     // 通用
-    int group = 1;
+    int group = 0; // 必填:main 拒绝漏传与 g1 / g2([#31],见 support/test_groups.h)
     int ch = 1;
     // audio
     int channels = 1;
@@ -153,7 +154,7 @@ Args parse(int argc, char** argv)
 {
     Args a;
     a.role = argValue(argc, argv, "--role");
-    a.group = static_cast<int>(ll(argValue(argc, argv, "--group"), 1));
+    a.group = static_cast<int>(ll(argValue(argc, argv, "--group"), 0));
     a.ch = static_cast<int>(ll(argValue(argc, argv, "--ch"), 1));
     a.channels = static_cast<int>(ll(argValue(argc, argv, "--channels"), 1));
     a.sr = static_cast<int>(ll(argValue(argc, argv, "--sr"), 48000));
@@ -1150,6 +1151,12 @@ int main(int argc, char** argv)
     // 父进程用 SCVB_IPC_LOCK_DIR 隔离锁目录;生产代码不读它,对端在入口转成测试覆盖(必须先于任何后端构造)。
     scvb::testsupport::applyLockDirOverrideFromEnv();
     const Args a = parse(argc, argv);
+    if (!scvb::testsupport::isTestGroup(a.group))
+    {
+        std::fprintf(stderr, "scvb_ipc_peer: --group=%d refused: g1/g2 belong to running host sessions, use g3-g8\n",
+                     a.group);
+        return scvb::testsupport::kPeerReservedGroupExit;
+    }
     if (a.role == "writer")
     {
         return runWriter(a);
