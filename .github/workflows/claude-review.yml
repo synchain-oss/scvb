@@ -1,9 +1,9 @@
-name: Claude PR Review (Opus 5.5)
+name: Claude PR Review (Opus 5.6)
 
-# Claude（Opus 5.5）代码审查，走用户的 Claude 订阅（OAuth token，不按量计费）。只审不改。
+# Claude（Opus 5.6）代码审查，走用户的 Claude 订阅（OAuth token，不按量计费）。只审不改。
 # 所有非晋升 PR 都跑（跳过 draft / fork / dependabot；dev → staging → prod 的晋升 PR 不审）。
 # 工具边界、符号链接拒审、diff 预取等安全设置都在 Synchain-oss/ci-workflows 的 claude-review.yml
-# 里统一维护；这里只放本仓专属的审查重点（focus）与背景（extra_prompt）。
+# 里统一维护；这里只放所用模型（model）、本仓专属的审查重点（focus）与背景（extra_prompt）。
 # 保留的约束：J31（仅 same-repo，中央 workflow 里做）；J20（本仓 workflow 不得用向 fork PR 供密的触发事件，见 CLAUDE.md §0 第 4 条；fork PR 的 AI 审查只走 review-dispatch 的 /review）。
 # review-dispatch.yml 自带一份 prompt（不再从本文件读取），改 focus / extra_prompt 时要同步它。
 # deepseek-review.yml 的 focus / extra_prompt 与本文件一致，唯一的差别是「输出方式」一节（无行内评论工具）；同步时不要把它覆盖回 inline comment 写法。
@@ -23,6 +23,7 @@ jobs:
       actions: read
     uses: Synchain-oss/ci-workflows/.github/workflows/claude-review.yml@5d411aa54da0f04eb7fd0ded19e804b79c1d7dde # v1.3.4
     with:
+      model: claude-opus-5-6
       focus: |
         ### 1. 实时音频线程安全(最高优先级)
         在 `processBlock`、`prepareToPlay` 之后的实时路径、以及任何被音频线程调用的函数里,以下都是【红旗】:
