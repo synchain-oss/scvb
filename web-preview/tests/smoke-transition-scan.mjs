@@ -68,6 +68,12 @@ const GREEN = [
         "容器自己的派生规则",
         ".dist-bars { &:not(.a .b):hover { transition: left .3s; } }",
     ],
+    [
+        "容器和别的元素一起包在 :is() 里",
+        ":is(.dist-bars, .x) { transition: left .3s; }",
+    ],
+    ["排除容器的 :not()", ":not(.dist-bars) > * { transition: left .3s; }"],
+    ["属性值里有空格", '.dist-bars[title="a b"] { transition: left .3s; }'],
     ["容器的兄弟元素", ".dist-bars + .x { transition: left .3s; }"],
     ["注释里的 transition: all", "/* .dist-bar { transition: all .3s; } */"],
     [
