@@ -23,8 +23,10 @@
 
 ## 1. 分支模型与工作流程
 
-- 默认主干 = `dev`;SCVB 主支线 = `feature/v1`(ADR-013/J13)。子支线命名 `feat/<TASK-ID>-<slug>`,一张卡一条子支线一个 PR。
-- same-repo 只收 `feat/*` / `feature/*`(以及 `dependabot/*`)到 `dev`;子 PR(base=`feature/v1`)跑 review bot + **轻档 CI**(2026-09-02 [J96] 起默认不跑 `build-vst3`;**[SL-283] 起碰了 native 路径的子 PR 照跑全量**,纯文档 / 脚本 PR 才真的跳过,见 §4)。
+- 默认主干 = `dev`。每个功能从最新的 `dev` 新开一条主支线 `feature/<名字>`,几个功能可以同时各有一条,不设唯一的长期主支线(ADR-013 v2.5 / J190)。子支线 `feat/<slug>` 从所属的主支线拉出(slug 可带任务编号,如 `feat/T03-ipc-ring`),PR 合回同一条;一张卡一条子支线一个 PR。
+- `feature/v1` 是改规则之前的主支线,用到手上的工作合进 `dev` 为止,之后停用;新功能不从它开。脚本与 workflow 里写死的 `feature/v1` 到停用时再改,在那之前,在别的主支线上跑本地门禁(`gates.ps1` / `check-changelog-drafts.mjs`)要设环境变量 `SCVB_CHANGELOG_BASE=origin/feature/<名字>`,否则比的是 `origin/feature/v1`。
+- 合并:子 PR 见 §3;主支线 → `dev`、`dev` → `staging` → `prod`、打 tag、改仓库设置只由维护者做。
+- same-repo 只收 `feat/*` / `feature/*`(以及 `dependabot/*`)到 `dev`;子 PR(base=`feature/<名字>`)跑 review bot + **轻档 CI**(2026-09-02 [J96] 起默认不跑 `build-vst3`;**[SL-283] 起碰了 native 路径的子 PR 照跑全量**,纯文档 / 脚本 PR 才真的跳过,见 §4)。
 - `branch-gate` 除分支命名外还承担两条断言:**DCO**(每个 commit 必须有 `Signed-off-by:`,内联 `gh api` 实现,不引第三方 action)与**冻结契约 path guard**(见 §5)。
 - **fork PR 门禁政策(J31/J41,唯一政策)**:
   - fork → **任意分支名**(不要用 `dev`/`stage`/`staging`/`prod`/`feature/v1`/`feature/extraction`)→ PR 到 `dev`;开到 `staging` / `prod` 的 PR 不论来源一律红(这两个分支只收发版晋升 `dev` → `staging` → `prod`,J184,见 `docs/RELEASE.md`);
@@ -53,7 +55,7 @@
 
 ## 3. 评审规则
 
-- 处理完所有 comment,不止 bot 的(D2);**子 PR(base 为主支线)由统筹合并,进 `dev` 的 PR 由用户人工审核并亲自执行**。实施 agent 把 PR 做到「可以合」就汇报,不自己合并、不推主支线或别人的分支。
+- 处理完所有 comment,不止 bot 的(D2);**子 PR(base 为主支线)在评论全部处理完、review 干净后由统筹合并,统筹可以是 AI agent(J190);进 `dev` 的 PR 由用户人工审核并亲自执行**。squash 合并时正文要带 `Signed-off-by:`,GitHub 不会自动加。实施 agent 把 PR 做到「可以合」就汇报,不自己合并、不推主支线或别人的分支。
 
 ## 4. CI 三档与各 Workflow 触发范围
 
@@ -64,13 +66,13 @@
 | 轻  | 子 PR(base=`feature/**`)**且没碰 native 路径**        | `format`(clang-format / web-smoke / docs-truth)+ `compliance` + `claude-review` + `pr-agent-claude`(`pr-agent` 只在 PR → `dev` 运行;`deepseek-review` 只能手动触发)。**不跑 `build-vst3`。** |
 | 轻+ | 子 PR **碰了 native 路径**([SL-283])                  | 上面全部 + `build-vst3`(2026-11 实测 Windows 约 17 分钟,缓存热时编译不到 1 分钟、大头是 ctest;mac 快档估计相近)。判定见 `detect-native` job                                        |
 | 中  | 里程碑 PR(base=`dev`)、push→`dev`                    | 上面全部 + `build-vst3` + `branch-gate`(**不看路径**,里程碑 PR 的 Windows 一律全量;mac 两个 job 在 PR 上默认只在碰了 native 时跑**快档**,PR 带着 `ci:mac-full` 时不看路径、跑全档;push→`dev` 是 mac 全档,见下面「mac 两档」);PR → `dev` 另跑 `pr-agent`       |
-| 重  | `workflow_dispatch`(input `ref`,默认 `feature/v1`)  | `build-vst3` 全量 —— **出包前硬门**                                                                           |
+| 重  | `workflow_dispatch`(input `ref`,要显式填;不填时仍是 `feature/v1`)  | `build-vst3` 全量 —— **出包前硬门**                                                                           |
 
 > **成本口径**:`src/` `tests/` `cmake/` `web/` 覆盖了本仓绝大多数子 PR,所以**预计多数子 PR 会落在「轻+」而不是「轻」** —— [J96] 省下来的那笔,实际只剩纯文档 / 脚本 / `web-preview/` 那一档。这是 [SL-283] 有意换回来的:用一次 `build-vst3`(当时口径 7 分钟,2026-11 实测 Windows 约 17 分钟)买「动了 C++ 就一定编过」。看账单前先读这一句,别又翻一轮案。
 
-- **出包流程硬规:出包(打 tag / 发 `release`)之前必须对目标 ref 手动 dispatch 一次 `build-vst3` 并全绿。** 命令:`gh workflow run build-vst3.yml --repo synchain-oss/scvb --ref feature/v1 -f ref=feature/v1`,然后 `gh run list --workflow build-vst3.yml -L 1` 看结果。没有这一次绿,不允许出包 —— push→`feature/**` 触发已撤,主支线上再没有别的机器编译证据。要取包也走这一次:preview artifact(`SCVB-VST3-win64-preview-<slug>-<sha>`)就由这次 run 产出,`<sha>` 是**真正被 checkout 的那个 commit**(`git rev-parse HEAD`),不是 `github.sha`。
+- **出包流程硬规:出包(打 tag / 发 `release`)之前必须对目标 ref 手动 dispatch 一次 `build-vst3` 并全绿。** 命令:`gh workflow run build-vst3.yml --repo synchain-oss/scvb --ref <分支> -f ref=<分支>`(`<分支>` = 要出包的那条,两处都要显式填),然后 `gh run list --workflow build-vst3.yml -L 1` 看结果。没有这一次绿,不允许出包 —— push→`feature/**` 触发已撤,主支线上再没有别的机器编译证据。要取包也走这一次:preview artifact(`SCVB-VST3-win64-preview-<slug>-<sha>`)就由这次 run 产出,`<sha>` 是**真正被 checkout 的那个 commit**(`git rev-parse HEAD`),不是 `github.sha`。
   - **「全绿」管到哪几个 job**([B 线 M01] 起):这次 run 里还会有 `macos-build` / `macos-oop` 两路 mac job(dispatch 时 `macos-oop` 另加 macos-26)。Windows 出包看的是 `detect-native` 与 `build-and-validate` 两个 job 都绿:`gh run view <id> --json jobs --jq '.jobs[] | "\(.name) \(.conclusion)"'`。mac job 红按裁定「mac 失败不挡 Windows 发版」**不挡 Windows 出包**,但要记进发版清单,mac 包另走自己的门。`docs/RELEASE.md` 里凡说 `build-vst3` 全绿,都按这一条读。
-  - **`--ref` 与 `-f ref=` 是两件事**:前者决定用哪份 workflow 定义,后者决定构建哪棵源码树。两者指向不同分支时,workflow 会读不到只存在于其中一边的钉版文件(`.juce-version` / `.pluginval-version` / `.sccache-version` / `.sccache-sha256`),第一步就带着这句解释报错退出(本卡实测踩过一次)。正常出包两者都填 `feature/v1`。
+  - **`--ref` 与 `-f ref=` 是两件事**:前者决定用哪份 workflow 定义,后者决定构建哪棵源码树。两者指向不同分支时,workflow 会读不到只存在于其中一边的钉版文件(`.juce-version` / `.pluginval-version` / `.sccache-version` / `.sccache-sha256`),第一步就带着这句解释报错退出(本卡实测踩过一次)。正常出包两者都填要出包的那条分支。
 - **逃生口**:**子 PR** 打上 `ci:full` 标签即照跑 `build-vst3` 全量(job 的 `if:` 判标签,`on.pull_request.types` 含 `labeled`/`unlabeled`)。**[SL-283] 之后它的真实用途收窄了**:碰了 native 路径的子 PR 已经自动照编,所以这个标签剩下的用处是「**没碰** native 路径(纯文档 / 脚本 / `web-preview/`)但仍想手动编一次」。base=`dev` 的 PR **不吃**这个标签 —— 它每次 synchronize 本来就跑全量,标签再起一次只是在同一个 concurrency group 里排队重编;dev PR 想临时再编一次用 `workflow_dispatch`。**mac 另有自己的逃生口 `ci:mac-full`**,与 `ci:full` 互不相干(`ci:full` 不起 mac,`ci:mac-full` 不起 Windows),见下面 macOS 一条的「mac 两档」。
 - **编译缓存**:`build-vst3` 用 `Ninja Multi-Config` + sccache(磁盘缓存 + `actions/cache` 跨 run 搬运)。换生成器不是审美选择 —— `CMAKE_<LANG>_COMPILER_LAUNCHER` 对 Visual Studio(MSBuild)生成器**无效**,不换就没有编译缓存。sccache 二进制**手动钉版下载**(`.sccache-version` + `.sccache-sha256` 两个单一真源),不走 marketplace action:org 的 action 白名单本来就不放行它,而且与 gitleaks 手动下载同一条纪律。每次 run 末尾打印 `sccache --show-stats`:缓存失效的形态是静默零命中(CI 照样绿,只是慢回改造前),不打印没人会发现。
 - **org action 白名单**:本 org 只放行 GitHub 自家 action、`synchain-oss/*`,以及 `anthropics/claude-code-action@*` / `oven-sh/setup-bun@*` / `qodo-ai/pr-agent@*` / `softprops/action-gh-release@*`。**加任何别的第三方 action 都会让整个 run 直接 `startup_failure`** —— 没有 job、没有 check、没有日志,只有一句「workflow file issue」,很容易被误判成语法错。先考虑用 `run:` 步骤自己实现;确实需要新 action 时,由用户在 org 设置里放行后再用。

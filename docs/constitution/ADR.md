@@ -1,7 +1,7 @@
 > 本文件是 masterPlan/constitution 的仓内只读副本，改动须走修宪流程（sha256 同步由 scripts/check-constitution-sync.ps1 断言）。
 # SCVB 架构决策记录(ADR)——P1 宪法,起草文档不得与之矛盾
 
-状态:**v2.4**(2026-10-16,J186 修宪:新增发布平台 macOS arm64(Apple Silicon,最低 macOS 11)与 Audio Unit(AU)格式,首批 macOS 产物为 beta;ADR-001 增「发布格式与平台」条、ADR-011 增 macOS 工具链与质量门,三插件目标 / PLUGIN_CODE / BUNDLE_ID / 123 参数面 / ADR-001a 三铁律一字未动,见文末 v2.4 修订节;v2.3 = 2026-09-30,J183 修宪:ADR-001a 表「0 自动化参数」一格的 bypass 一句订正 —— JUCE wrapper 合成的 bypass 宿主可以自动化,它不占的是 123 的预算、不是「自动化位」;三条铁律与断言一字未动,见文末 v2.3 修订节;v2.2 = 2026-08-31,J95 修宪:ADR-009 澄清「上报段响度」与「平衡归一化基准」是两件事,正文一字未动、只追加修订节;**本状态行当时漏升,2026-09-28 补升**,见文末 v2.2 修订节后的补记;v2.1 = 2026-08-25,J81 修宪:ADR-001 两插件 → 三插件,新增只读监视目标 SCVB Monitor;正文已就地改写;历史修订节见文末;裁决依据 plan/adjudications.md)。起草 agent 如认为某条有误,在自己文档末尾「对宪法的异议」一节提出,**不得**silently 偏离。GitHub org = `synchain-oss`。
+状态:**v2.5**(2026-12-22,J190 修宪:ADR-013 的分支条改写 —— 每个功能各开一条 `feature/<名字>`,不再写死 `feature/v1` / `feature/extraction`,并写明子支线由谁合;其余条款一字未动,见文末 v2.5 修订节;v2.4 = 2026-10-16,J186 修宪:新增发布平台 macOS arm64(Apple Silicon,最低 macOS 11)与 Audio Unit(AU)格式,首批 macOS 产物为 beta;ADR-001 增「发布格式与平台」条、ADR-011 增 macOS 工具链与质量门,三插件目标 / PLUGIN_CODE / BUNDLE_ID / 123 参数面 / ADR-001a 三铁律一字未动,见文末 v2.4 修订节;v2.3 = 2026-09-30,J183 修宪:ADR-001a 表「0 自动化参数」一格的 bypass 一句订正 —— JUCE wrapper 合成的 bypass 宿主可以自动化,它不占的是 123 的预算、不是「自动化位」;三条铁律与断言一字未动,见文末 v2.3 修订节;v2.2 = 2026-08-31,J95 修宪:ADR-009 澄清「上报段响度」与「平衡归一化基准」是两件事,正文一字未动、只追加修订节;**本状态行当时漏升,2026-09-28 补升**,见文末 v2.2 修订节后的补记;v2.1 = 2026-08-25,J81 修宪:ADR-001 两插件 → 三插件,新增只读监视目标 SCVB Monitor;正文已就地改写;历史修订节见文末;裁决依据 plan/adjudications.md)。起草 agent 如认为某条有误,在自己文档末尾「对宪法的异议」一节提出,**不得**silently 偏离。GitHub org = `synchain-oss`。
 
 依据:masterPlan/decisions.md(D1-D8)+ research/01~10 报告。
 
@@ -107,8 +107,10 @@ scvb/
 └── .github/workflows/      # build-vst3 / review bots / branch-gate
 ```
 
-## ADR-013 分支与任务命名(三仓库)
-- feature 主支线:`feature/v1`;子支线:`feat/<TASK-ID>-<slug>`(如 `feat/T03-ipc-ring`)
+## ADR-013 分支与任务命名(三仓库)(v2.5/J190 改写分支条)
+- **主支线(v2.5/J190)**:每个功能从最新的 `dev` 新开一条 `feature/<名字>`,几个功能可以同时各有一条;不设唯一的长期主支线(`feature/v1`、`feature/extraction` 不再是固定名称)
+- **子支线(v2.5/J190)**:`feat/<slug>`,从所属的 `feature/<名字>` 拉出,做完提 PR 合回同一条;slug 可以带任务编号(如 `feat/T03-ipc-ring`)
+- **谁来合(v2.5/J190)**:子支线的 PR 处理完所有评论、review 干净后,可以合进所属的 `feature/<名字>`,AI agent 也可以合;`feature/<名字>` → `dev` 与之后的各级晋升只由维护者合并。仓库现在允许 `feat/*` 直接提 PR 到 `dev` 的,照旧允许。打 tag、改仓库设置只由维护者做
 - 任务编号 `T01…`,由 07-execution-plan 统一分配;Bridge 抽取仓任务 `B01…`,CLI 仓 `C01…`,主仓善后 `M01…`
 - commit 规范沿用 `type(scope): 中文描述`
 
@@ -229,3 +231,15 @@ scvb/
   PLUGIN_CODE(`Scvi` / `Scvo` / `Scvm`,厂商码 `Snch`)、BUNDLE_ID、ADR-012 … ADR-014、既有各历史修订节一字未动;ADR-011 的 Windows 门禁(gate 1-8)口径不变。
   `params-v0.md` 不升版。AU 形态下 Monitor 的 bypass 行为(AU 的 bypass 是 `kAudioUnitProperty_BypassEffect`,不一定合成参数)**不在本次预判**:
   ADR-001a 的断言原样保留,若 AU 形态的 Monitor 测试需放宽或拆断言,另起修宪。
+
+# v2.5 修订(2026-12-22,J190 修宪)
+
+- **[J190→ADR-013 改写]** 分支条由「feature 主支线:`feature/v1`;子支线:`feat/<TASK-ID>-<slug>`」一条改为「主支线 / 子支线 / 谁来合」三条:
+  每个功能从最新的 `dev` 各开一条 `feature/<名字>`,可以几条并行;子支线 `feat/<slug>` 从所属主支线拉出、PR 合回同一条,review 干净后可以合,AI agent 也可以合;
+  `feature/<名字>` → `dev` 与之后的晋升、打 tag、改仓库设置只由维护者做。标题追加「v2.5/J190 改写分支条」。
+- **[J190 取代 J13、J42]** 上文 v1 修订节的 [J13→ADR-013](SCVB=`feature/v1`,Bridge/CLI=`feature/extraction`)与 v1.1 补充的 [J42→ADR-013](B/C 线后续任务都 base 于 `feature/extraction`)
+  不再是现行规则;两条原文按「不改历史」保留。ADR-014 标题里的「全部在 feature/v1 下」说的是当时的 spike,同样保留。
+- **过渡**:scvb 现有的 `feature/v1` 继续用到手上的工作合进 `dev` 为止,之后停用;新功能不再从它拉分支。
+- **零变动面**:ADR-013 的任务编号与 commit 规范两条、[J17] 命名空间、[J39] / [J49] 的 required checks 与人审口径、ADR-001 … ADR-012、ADR-014 与既有各历史修订节一字未动;
+  `params-v0.md`、`ipc-contract-v0.md` 不升版。
+- **[J190 记录]** 同批同步 scvb `docs/constitution/ADR.md` 副本(sha256)与 `docs/adr/0013-branch-task-naming.md`;仓内变更文档 `docs/contract-changes/20261222-j190-adr-013-branches-v2.5.md`。
