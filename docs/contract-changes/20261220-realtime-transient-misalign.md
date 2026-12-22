@@ -18,7 +18,7 @@ path guard 之外同 PR 改:`docs/ARCHITECTURE.md` §6、`docs/KNOWN_ISSUES.md` 
 
 ## 变更内容
 
-#459:实时播放时循环回跳或播放中定位之后,读方偶发计一笔缺口(测试者 REAPER 7 开 anticipative FX:135 圈里 13 圈;关掉 anticipative FX:0/135)。改前 Output 的 [M] 一看到这笔缺口就判这一轨失准,实时下失准直接让这一轨不在线:清 `connected_mask` 位、移出注入集整整一个失准窗(`kMisalignRecoverMs`,1 s),哪怕下一块已经读到。用户听到的是那一轨在循环开头整整约 1 秒没声。
+#459:实时播放时循环回跳或播放中定位之后,读方偶发计一笔缺口(按源码推断;测试者实际观察到的是有一条轨断声约 1 秒,REAPER 7 开 anticipative FX 时 135 圈里 13 圈,关掉时 0/135)。改前 Output 的 [M] 一看到这笔缺口就判这一轨失准,实时下失准直接让这一轨不在线:清 `connected_mask` 位、移出注入集整整一个失准窗(`kMisalignRecoverMs`,1 s),哪怕下一块已经读到。用户听到的是那一轨在循环开头整整约 1 秒没声。
 
 改后实时下把「横幅」和「移出混音」分开:横幅(`misalignCount` / `misaligned`)的口径一字不改;移出混音只留给**缺口之后持续读不到**的轨。
 
@@ -39,6 +39,7 @@ path guard 之外同 PR 改:`docs/ARCHITECTURE.md` §6、`docs/KNOWN_ISSUES.md` 
 | IPC_CONTRACT §4,约 188 行 [A-8] `connected_mask` 注「心跳陈旧、失准、停摆看门狗闩住(KI-6)照旧清位」(**改**:原句不动,紧跟其后的约 189 行新注把其中「失准」限定为实时下缺口之后持续读不到) | 实时下什么时候因失准清位、移出注入集;移出闩到失准窗走完;缺口之后又读到了或不再计缺口的轨不清位,读回来走约 5 ms 淡入 | `OutputSession::evaluateChannels`(`excluded` 与 `reachable`)、`kMisalignExcludeConfirmMs`、`OutputSession::resetChannelTracking`;`ScvbOutputAudioProcessor::renderSpan`(`gapRampMask_` / `gapDeClick_`)、`kGapDeClickSeconds`、`prepareToPlay`、`renderBypassedUnity` |
 | IPC_CONTRACT §4,约 191–192 行离线那一条注「离线下的判定也比上面 [A-8] 注列的宽 …… 失准只在缺口之后还没读到过数据时才算,而且失准的轨不退出读取」(**读法**:原文不动) | 对照的对象变了:实时下失准本身不再让轨退出读取,只有缺口之后持续读不到才退出。离线这边仍然一律不退出读取,「比实时宽」照旧成立。离线的清位规则、`offlineInjectMask` / `offlineConfirmInjected` 一字不改 | `OutputSession::evaluateChannels` 离线分支(`excluded` 恒为假,复位确认状态) |
 | SCVB_CONTRACT §2.3,约 541 行「失准成因与恢复([A-6])」一行「失准把该轨踢出注入集之后……」(**改**:行末加「[#459] 补充」) | 「踢出注入集」只对缺口之后持续读不到的轨成立;缺口之后又读到了的轨留在注入集里,`misalignCount` 与横幅照旧 | 同第一行 |
+| SCVB_CONTRACT §2.3,约 543 行「挂起与在线([A-8])」一行「……采样率一致且未失准,Output 就保留它的 `connected_mask` 位与注入」(**读法**:原文不动) | 其中「未失准」在实时下读作「没有被判为缺口之后持续读不到」:一笔缺口之后写方随即挂起的轨同样保留该位与注入 | `OutputSession::evaluateChannels`(`reachable` / `online`) |
 
 **不属于契约、因此没写进冻结文档的**:`unreadMarked_` / `unreadSinceMs_` / `unreadOkAtMark_` / `unreadGapsAtMark_` / `excludedLatched_`(Output 进程内 [M] 独占状态),`gapRampMask_` / `gapDeClick_`(Output 进程内 [A] 独占状态),两个常量的名字与定义处。两个取值 —— 确认窗 200 ms(`kMisalignExcludeConfirmMs`)与约 5 ms 的去咔嗒淡入(`kGapDeClickSeconds`)—— **已写进冻结措辞**(IPC_CONTRACT §4 两者都写,SCVB_CONTRACT §2.3 写 200ms),以后改取值要按冻结契约变更流程走(用户批准、变更文档、`status/frozen-contract`);核心测试里那条字面值 200 的检查与冻结措辞同步改。
 

@@ -4011,8 +4011,9 @@ TEST_CASE("SCHED LS-15: stopping and restarting the transport with leading write
 // 旧内容读出来,所以只钉 Wrong == 0(起播判定或者读方的门应该挡下,退回 [M] 接手):
 //  · input-quirk:Input 头两块报 P-179、P+1868(块长 1024),环里 [P+845, P+1868) 这一代没写过;
 //  · output-quirk:Output 第一块比 Input 早 179 帧,压在淡入上也算错;
-//  · no-region:起播点开始的 4096 帧宿主不调用 lane 0 的 Input,这个位置停着时也不调用。这条轨要约 1.1 s 才回来
-//    (写头冻在别处,报失准之后恢复期 1 s),和没有起播判定时一样,所以这一格多跑 2 s;
+//  · no-region:起播点开始的 4096 帧宿主不调用 lane 0 的 Input,这个位置停着时也不调用,写头冻在别处,这段时间读方照计
+//    缺口。#459 之前这条轨要约 1.1 s 才回来(报失准之后恢复期 1 s),这一格为此多跑 2 s;#459 起实时下一笔缺口不再把轨
+//    踢出去 1 s,按代码推 Input 恢复之后很快就回来,多跑的 2 s 留作余量;
 //  · skip-after-stop:停着时照常调用预取的 lane 2,走带一起却跳过起播点开始的 2048 帧。判定看不出来,靠 Input 的
 //    epoch 一次加 2 挡。
 constexpr std::int64_t kLs17Quirk1 = -179;
