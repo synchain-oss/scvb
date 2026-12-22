@@ -635,8 +635,20 @@ try {
             return true;
         `),
             );
+        // [#486] 两次写入之间必须隔着至少一帧:补间器是在渲染帧里收新值的,一帧都没画时两次会
+        // 并成一次,`pushes` 停在 1、后面等多久都到不了 2。所以等第一帧收到再写第二次,不睡定长。
         await drive(-80);
-        await sleep(150);
+        check(
+            await waitFor(
+                IN(`
+            const m = w.__SCVB_OUTPUT__;
+            const dg = m && m.distMotion();
+            return !!(dg && dg.target.some((r) => r.ch === 1 && r.pan === -80));
+        `),
+                6000,
+            ),
+            "第一次写入的 pan 已被补间器收到",
+        );
         await drive(80);
         const moving = await waitFor(
             IN(`
@@ -871,7 +883,14 @@ try {
             return true;
         `),
         );
-        await sleep(400);
+        // [#486] 等到补间器走到这个值再取快照,不睡定长;等不到也照常取,由下面的断言判红。
+        await waitFor(
+            IN(`
+            const dg = w.__SCVB_OUTPUT__.distMotion();
+            return dg.shown.some((r) => r.ch === 1 && r.pan === ${KNOWN_PAN});
+        `),
+            6000,
+        );
         const back = await evaluate(
             IN(`
             const dg = w.__SCVB_OUTPUT__.distMotion();
