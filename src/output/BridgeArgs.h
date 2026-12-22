@@ -584,7 +584,7 @@ inline juce::int64 abiForJson(std::uint32_t abi) noexcept
 }
 
 // -----------------------------------------------------------------------------
-// [J157] pan 曲线点表的桥面解析 —— `setPanCurve(points)`(§1.17)与 `previewPanCurve(v, points)`
+// [J157] pan 曲线点表的桥面解析 —— `setPanCurve(points, v?)`(§1.17)与 `previewPanCurve(v, points)`
 // (§1.37)**共用这一份**。
 //
 // 此前这段写在 `OutputEditor::handleSetPanCurve` 里,而 `OutputEditor.cpp` 链不进任何测试目标,
@@ -633,6 +633,41 @@ inline bool parsePanCurvePointsArg(const juce::var& arg, std::vector<scvb::PanCu
     return true;
 }
 
+// 桥面版本号:整数且在 1..kNumVersions 内(字符串 / 非整数 / 非有限 / 越界 ⇒ false)。
+// `setPanCurve` 与 `previewPanCurve` 共用。
+inline bool parsePanCurveVersionArg(const juce::var& v, int& out)
+{
+    if (!(v.isInt() || v.isInt64() || v.isDouble()))
+        return false;
+    const double dv = static_cast<double>(v);
+    if (!std::isfinite(dv) || dv != std::floor(dv) || dv < 1.0 || dv > static_cast<double>(scvb::state::kNumVersions))
+        return false;
+    out = static_cast<int>(dv);
+    return true;
+}
+
+// [#272 / SL-451] `setPanCurve(points, v?)`(§1.17)的参数形态。
+//   · points:点表(缺参 / 解析失败 ⇒ 不 ok);
+//   · v:点表**捕获时**的版本号。不传 ⇒ version = 0,由 handler 取当前激活版本(老调用形态逐字不变);
+//     **传了**就必须合法,`null` / `undefined` 也算传歪 ⇒ 不 ok —— 调用方丢了版本号时宁可整次拒掉,
+//     也不悄悄退回「写当前版本」。
+struct SetPanCurveArgs
+{
+    bool ok = false;
+    int version = 0; // 0 = 没传
+    std::vector<scvb::PanCurvePoint> points;
+};
+inline SetPanCurveArgs parseSetPanCurveArgs(const juce::Array<juce::var>& a)
+{
+    SetPanCurveArgs r;
+    if (a.size() < 1 || !parsePanCurvePointsArg(a[0], r.points))
+        return r;
+    if (a.size() > 1 && !parsePanCurveVersionArg(a[1], r.version))
+        return r;
+    r.ok = true;
+    return r;
+}
+
 // [J157] `previewPanCurve(v, points)`(§1.37)的参数形态。
 //   · v:版本号 1..kNumVersions —— UI 传的是**点表捕获时**的那一版(整数;非整数 / 越界 / 缺参 ⇒ bad);
 //   · points:点表(同 setPanCurve,解析失败 ⇒ bad)或 `null`(⇒ clear:撤掉预览、回到已提交曲线)。
@@ -655,13 +690,9 @@ inline PanCurvePreviewArgs parsePanCurvePreviewArgs(const juce::Array<juce::var>
     PanCurvePreviewArgs r;
     if (a.size() < 2)
         return r;
-    const juce::var& v = a[0];
-    if (!(v.isInt() || v.isInt64() || v.isDouble()))
+    int version = 0;
+    if (!parsePanCurveVersionArg(a[0], version))
         return r;
-    const double dv = static_cast<double>(v);
-    if (!std::isfinite(dv) || dv != std::floor(dv) || dv < 1.0 || dv > static_cast<double>(scvb::state::kNumVersions))
-        return r;
-    const int version = static_cast<int>(dv);
     if (a[1].isVoid() || a[1].isUndefined())
     {
         r.kind = PanCurvePreviewArgKind::clear;

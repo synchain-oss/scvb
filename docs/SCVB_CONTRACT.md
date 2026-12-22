@@ -272,14 +272,14 @@ UI 在 WebView 内捕获 `Ctrl+Z` / `Ctrl+Shift+Z` 映射到 `undo()` / `redo()`
 | 线程/频率 | [M];每轨首次调用前 UI 须弹一次性行内确认(**无 `origin=auto` 前置条件**,每轨每会话一次;05 §2.2 R3)。**确认条只在未冻结的手动接管通道弹**([J85] 用户裁定 2026-08-27,方案 A):`tracks.manualOverwriteConfirm`「将以固定值替换该轨的全部分段结果,可撤销」(裁定时原文;[J131] 起改为「将以固定值替换该轨(当前版本)全部分段的这一项,另一项保留原曲线,可撤销」)的前半句对**冻结通道**不成立(不替换任何段;后半句「可撤销」自 [J140] 起对它也成立,但确认条要拦的是改写段表这件破坏性的事),拿它去拦一次只改旋钮值的操作是吓唬用户;**冻结维度直接执行,不弹**。05 §2.2 R3 的「无条件」原指「删掉 `origin=auto` 前置条件」(纯 user_edited 轨同样要弹),不含「连不替换段的通道也要弹」,故不冲突。判定 = `web/output/tab-tracks.js` 的 `needsManualConfirm(freeze, dim, confirmed)`,**逐维**(只冻 pan 时拖 vol 仍弹);「每轨每会话一次」优先级最高。[J85] 时 i18n 文案未改;[J131] 起三语文案改为「只替换这一项、另一项保留」(key 不变)。详见变更文档 `20260826-j85-freeze-param-plane.md` 裁定② |
 | 真源 | 05 §1.4 / §2.2;编码 04 §1.5 |
 
-### 1.17 `setPanCurve(points)`
+### 1.17 `setPanCurve(points, v?)`
 
 | 项 | 定义 |
 |---|---|
-| 参数 | `points`: 数组(**整表提交**,≤16 点),元素 `{ angle:f32(-100..100), gain_db:f32(建议显示域 ±12), shape:"bell"\|"shelf"\|"cut", q:f32(>0; shape="cut" 时承载 slope: 6\|12\|18\|24 dB/oct,默认 12;bell/shelf 时即 Q), side:"out"\|"left"\|"right"(默认 "out") }` |
-| 返回 | `{ok:true}` 或 `{ok:false, reason:"badArg"}` |
+| 参数 | `points`: 数组(**整表提交**,≤16 点),元素 `{ angle:f32(-100..100), gain_db:f32(建议显示域 ±12), shape:"bell"\|"shelf"\|"cut", q:f32(>0; shape="cut" 时承载 slope: 6\|12\|18\|24 dB/oct,默认 12;bell/shelf 时即 Q), side:"out"\|"left"\|"right"(默认 "out") }`;<br>`v?: 1..2` —— 这份点表**捕获时**的激活版本(整数,§0.2 第 4 条;与 §1.37 的 `v` 同义)。**可选**:不传 = 写受理时的激活版本(与加它之前相同)。UI 一律带上。变更文档 `20261221-set-pan-curve-target-version.md` |
+| 返回 | `{ok:true}` 或 `{ok:false, reason:"badArg"}` 或 `{ok:false, reason:"staleVersion"}`(仅传了 `v` 时) |
 | 语义 | 写**当前激活版本**的 `pan_curve.points[]`(params-v0 v2.0:`pan_curve` 属 `versions[2]`,J07/J59)。整表语义 = 给定数组即全量替换,**不做点级增删接口**(`setPanCurvePoint`/`removePanCurvePoint` 已归并,§8)。**写入后经 `scvb.state` 回推 `versions[active].pan_curve`**(下行落点见 §1.1/§2.1)——曲线编辑器渲染既有点集的唯一数据源。`side` 默认 `out`,方向由 `sign(angle)` 决定;`shape∈{shelf,cut} ∧ side="out" ∧ |angle|<5` 的组合在 UI 侧自动改选 left/right,数据层若仍出现按 02 §7.1 确定性回退(`angle≥0`→right,`angle<0`→left),**不报错**。 |
-| 拒绝态 | 点数 >16 或字段越界 → `{ok:false, reason:"badArg"}` |
+| 拒绝态 | 点数 >16 或字段越界 → `{ok:false, reason:"badArg"}`;传了 `v` 但不是 1..2 的整数(含 `null`)→ `badArg`,不退回「写当前版本」;`v` ≠ 当前激活版本 → `{ok:false, reason:"staleVersion"}`,**什么都不写**(两版的 `pan_curve`、撤销栈、拖动预览都不动)—— UI 在「切版本已发出、`scvb.state` 回声未到」的窗口里提交的点表属于旧版本。比对与写入在引擎同一次持锁内完成 |
 | 撤销 | **是** |
 | 线程/频率 | [M];`pointerup`/工具条变更后提交,**节流 1 次/gesture,不逐帧下发** —— 一次手势 = 一次提交 = 一条撤销步,这一条**不变**。**[J157] 拖动期间的实时生效不走本函数**:改走 §1.37 `previewPanCurve`(≤20 Hz、不入撤销栈、不写 state、不回推)。本函数提交时引擎顺带撤掉预览:提交的点表与最后一份预览相同时**沿用预览那张表**(不重烘、音频不开淡入窗口,松手那一下输出零变化),不同则照常烘新表并 30 ms 淡入。变更文档 `docs/contract-changes/20260928-j157-pan-curve-live-preview.md` |
 | 真源 | 05 §1.4 / §6.2 |
@@ -819,7 +819,7 @@ UI 在 WebView 内捕获 `Ctrl+Z` / `Ctrl+Shift+Z` 映射到 `undo()` / `redo()`
 | `{conflict:true}` | Input `setChannelId`、Input `setGroupId` | claim 冲突:目标 slot 被心跳新鲜的实例占用 |
 | `{observer:true}` | Output `setGroupId`(新组已有主 Output);只读观察态下的一切写函数 | 本实例进/处于只读观察模式,写入未生效 |
 
-其余失败一律 `{ok:false, reason:<string>}`,`reason` 取值**十四值闭集**:`badArg` / `busy` / `noTimeline` / `noLoop` / `notAdjacent` / `ringFull` / `outputOffline` / `unassigned` / **`cancelled`** / **`noData`** / **`ioError`** / **`abiMismatch`** / **`unavailable`** / **`staleVersion`**。`cancelled` / `noData` / `ioError` 三个由 §1.36 `exportSuggestions` 带入([J81],纯新增,不改既有八值语义)——`cancelled` 是本契约第一个**用户可取消的阻塞式操作**(文件对话框),此前八值里没有「用户取消了一个对话框」这件事。`abiMismatch` / `unavailable` 两个由 Input §3.2 `setChannelId` / §3.3 `setGroupId` 带入([J156],纯新增,不改既有十一值语义)——`abiMismatch` 与 §5.2 claim 值同拼写、同含义(abi 不符拒连);`unavailable` 对应 §5.2 `idle` 的「段不可用」那一支;此前这两种认领失败没有回执形状,被回成 `{ok:true}`。`staleVersion` 由 §1.37 `previewPanCurve` 带入([J157],纯新增,不改既有十三值语义):调用方传的版本号已不是当前激活版本 —— 这是「切版本已发出、回声未到」窗口里的**预期竞态**,不是参数错,所以不并进 `badArg`。**本集合由 T25 按逐函数拒绝态汇总收敛**;其中 `busy`(05 §1.4 `analyze` 已有分析在跑)/ `noLoop`(05 §2.1 ②、04 §2.2 条 4)/ `notAdjacent`(05 §2.3a `merge` 要求相邻)三个字符串为 T25 定名,已登记 §9.2;`ringFull`/`outputOffline`/`unassigned` 随 `remoteSetPriority` 回执一并登记。每个函数条目的「返回」行按 §0.8 第 5 条写明本函数实际可能出现的取值,不得使用本表以外的 `reason`。
+其余失败一律 `{ok:false, reason:<string>}`,`reason` 取值**十四值闭集**:`badArg` / `busy` / `noTimeline` / `noLoop` / `notAdjacent` / `ringFull` / `outputOffline` / `unassigned` / **`cancelled`** / **`noData`** / **`ioError`** / **`abiMismatch`** / **`unavailable`** / **`staleVersion`**。`cancelled` / `noData` / `ioError` 三个由 §1.36 `exportSuggestions` 带入([J81],纯新增,不改既有八值语义)——`cancelled` 是本契约第一个**用户可取消的阻塞式操作**(文件对话框),此前八值里没有「用户取消了一个对话框」这件事。`abiMismatch` / `unavailable` 两个由 Input §3.2 `setChannelId` / §3.3 `setGroupId` 带入([J156],纯新增,不改既有十一值语义)——`abiMismatch` 与 §5.2 claim 值同拼写、同含义(abi 不符拒连);`unavailable` 对应 §5.2 `idle` 的「段不可用」那一支;此前这两种认领失败没有回执形状,被回成 `{ok:true}`。`staleVersion` 由 §1.37 `previewPanCurve` 带入([J157],纯新增,不改既有十三值语义):调用方传的版本号已不是当前激活版本 —— 这是「切版本已发出、回声未到」窗口里的**预期竞态**,不是参数错,所以不并进 `badArg`;§1.17 `setPanCurve` 传了 `v` 时同样会回它(变更文档 `20261221-set-pan-curve-target-version.md`,闭集不变)。**本集合由 T25 按逐函数拒绝态汇总收敛**;其中 `busy`(05 §1.4 `analyze` 已有分析在跑)/ `noLoop`(05 §2.1 ②、04 §2.2 条 4)/ `notAdjacent`(05 §2.3a `merge` 要求相邻)三个字符串为 T25 定名,已登记 §9.2;`ringFull`/`outputOffline`/`unassigned` 随 `remoteSetPriority` 回执一并登记。每个函数条目的「返回」行按 §0.8 第 5 条写明本函数实际可能出现的取值,不得使用本表以外的 `reason`。
 
 ---
 
@@ -871,7 +871,7 @@ struct CtrlRecord { u32 seq; u32 channel; CtrlOp op; u64 value; };
       {"name": "endParamGesture", "params": ["id"], "returns": "{ok} | {ok:false,reason:\"badArg\"}"},
       {"name": "setChannelConfig", "params": ["ch", "patch"], "returns": "{ok} | {observer:true} | {ok:false,reason:\"badArg\"}"},
       {"name": "setTrackManual", "params": ["ch", "panOrVol", "value"], "returns": "{ok,replacedSegments,replacedLocked} | {observer:true} | {ok:false,reason:\"badArg\"}"},
-      {"name": "setPanCurve", "params": ["points"], "returns": "{ok} | {ok:false,reason:\"badArg\"}"},
+      {"name": "setPanCurve", "params": ["points", "v"], "returns": "{ok} | {ok:false,reason:\"badArg\"} | {ok:false,reason:\"staleVersion\"}"},
       {"name": "previewPanCurve", "params": ["v", "points"], "returns": "{ok} | {observer:true} | {ok:false,reason:\"badArg\"} | {ok:false,reason:\"staleVersion\"}"},
       {"name": "setVadParams", "params": ["p"], "returns": "{ok} | {ok:false,reason:\"badArg\"}"},
       {"name": "setSegmentation", "params": ["p"], "returns": "{ok} | {ok:false,reason:\"badArg\"}"},
@@ -969,7 +969,7 @@ struct CtrlRecord { u32 seq; u32 channel; CtrlOp op; u64 value; };
 | `splitSegment`(01 草案) | `editSegment(ch,'split',{segIdx,tS})` | 05 §1.4 R1 |
 | `mergeSegments`(01 草案) | `editSegment(ch,'merge',{segIdxA,segIdxB})` | 05 §1.4 R1 |
 | `setSegmentLocked`(01 草案) | `editSegment(ch,'set_locked',{segIdx,locked})` | 05 §1.4 R1 |
-| `setPanCurvePoint` / `removePanCurvePoint`(01 草案) | `setPanCurve(points)` 整表提交 | 05 §1.4 R1 |
+| `setPanCurvePoint` / `removePanCurvePoint`(01 草案) | `setPanCurve(points, v?)` 整表提交 | 05 §1.4 R1 |
 | `setSegmentValue`(07 T25 卡旧稿) | `editSegment(ch,'set_values',…)` | 07 T25 R2 更正 |
 | `listSegments`(01 §6.3 R2 曾补 / 07 旧稿) | **无替代函数**:段数据 = **首帧 `scvb.segments`(`reason:"snapshot"`,全部轨全量段表)+ 后续增量事件**;`requestInitialState` 只返回 `versions[]` 元数据(含 `pan_curve`),**不含 `curves_per_track`**(§1.1/§2.8) | 05 §2.3a;J67 |
 | `remoteSetChannelConfig({field,value})`(01 草案) | `remoteSetPriority(n)`(v1 唯一远程写 op) | 05 §1.4;01 §4.4-c |

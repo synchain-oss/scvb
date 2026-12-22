@@ -470,6 +470,36 @@ console.log(
         "previewPanCurve 连发之后 pan_curve 逐字节不变(预览不写 state、不回推)",
     );
 
+    // [#272 / SL-451] §1.17 尾部可选的版本号 v:与引擎当前版本不符 ⇒ staleVersion,两版都不写。
+    {
+        const curves = () =>
+            JSON.stringify(
+                s.ctl.model.snapshot.versions.map((v) => v.pan_curve),
+            );
+        const pt = [
+            { angle: 0, gain_db: -7, shape: "bell", q: 1, side: "out" },
+        ];
+        const c0 = curves();
+        eq(
+            await bridge.setPanCurve(pt, 2),
+            { ok: false, reason: "staleVersion" },
+            "setPanCurve(点表, 非当前版本) → staleVersion",
+        );
+        for (const bad of [0, 3, 1.5, "1", null, undefined])
+            eq(
+                await bridge.setPanCurve(pt, bad),
+                { ok: false, reason: "badArg" },
+                `setPanCurve(点表, ${String(bad)}) → badArg(传歪了不退回「写当前版本」)`,
+            );
+        eq(curves(), c0, "以上各发被拒:V1 / V2 的 pan_curve 逐字节不变");
+        const keep = JSON.parse(c0)[0].points;
+        eq(
+            await bridge.setPanCurve(keep, 1),
+            { ok: true },
+            "setPanCurve(点表, 当前版本) → ok",
+        );
+    }
+
     s.stop();
 }
 
@@ -482,6 +512,10 @@ console.log("=== ⑦ 源码级不变式:叠加线纯显示(draw/render 零写) =
     );
     const calls = ceSrc.split("bridge.setPanCurve(").length - 1;
     eq(calls, 1, "curve-editor.js 只有一处 setPanCurve 调用点(commit 路径)");
+    check(
+        ceSrc.includes("bridge.setPanCurve(next, srcVersion)"),
+        "提交带上点表捕获时的版本号(SL-451:由引擎拒掉过期提交)",
+    );
     // [J157] 预览调用点与提交调用点**分开钉**:上一条只数 `bridge.setPanCurve(`,字面量不同的
     // `previewPanCurve` 撞不红它,而它钉的意图(「曲线只从一处上桥」)在加了预览之后已经是两处。
     // 预览只准从 sendPreview(点表)与 sendPreviewClear(null)两处上桥 —— 第三处(比如在
@@ -677,8 +711,14 @@ console.log(
     const pvBody = bodyOf("void OutputEditor::handlePreviewPanCurve(");
     const dtorBody = bodyOf("OutputEditor::~OutputEditor()");
     check(
-        setBody.includes("parsePanCurvePointsArg(a[0], points)"),
-        "handleSetPanCurve 走共用的 parsePanCurvePointsArg(与 previewPanCurve 同一份坏点守卫)",
+        setBody.includes("parseSetPanCurveArgs(a)"),
+        "handleSetPanCurve 走 parseSetPanCurveArgs(点表与 previewPanCurve 同一份坏点守卫)",
+    );
+    check(
+        /if \(!processor_\.setPanCurve\(version, args\.points\)\)\s*\{\s*c\(staleVersionResp\(\)\);\s*return;/.test(
+            setBody,
+        ),
+        "handleSetPanCurve:processor 拒掉旧版本号 ⇒ 回 staleVersion(§1.17 / §5.6)",
     );
     check(
         pvBody.includes("parsePanCurvePreviewArgs(a)"),
@@ -691,7 +731,8 @@ console.log(
         "handlePreviewPanCurve:null 撤回排在只读闸**之前**(只读观察态下也能撤回预览)",
     );
     check(
-        pvBody.includes('"staleVersion"'),
+        pvBody.includes("staleVersionResp()") &&
+            bodyOf("juce::var staleVersionResp()").includes('"staleVersion"'),
         "handlePreviewPanCurve:旧版本号回 staleVersion(§1.37 / §5.6)",
     );
     check(

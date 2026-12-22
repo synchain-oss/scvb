@@ -68,6 +68,15 @@ juce::var badArgResp()
     return o;
 }
 
+// [J157] §5.6:调用方带的版本号已不是当前激活版本(§1.17 / §1.37)。
+juce::var staleVersionResp()
+{
+    juce::var o = obj();
+    put(o, "ok", false);
+    put(o, "reason", "staleVersion");
+    return o;
+}
+
 juce::var observerResp()
 {
     juce::var o = obj();
@@ -1879,16 +1888,23 @@ void OutputEditor::handleSetPanCurve(const ArgList& a, Completion c)
     }
 
     // 缺参/非数组 → badArg,绝不静默清空曲线(PR#55 第5轮缺陷1);空数组 = 整表替换为空(显式清空)。
-    // [J157] 解析与坏点守卫抽到 BridgeArgs.h 的 parsePanCurvePointsArg(与 previewPanCurve 共用一份,
-    // 由 test_bridge_args.cpp 离线断言;此前这段写在本函数里,没有任何测试目标编得到它)。
-    std::vector<scvb::PanCurvePoint> points;
-    if (a.size() < 1 || !parsePanCurvePointsArg(a[0], points))
+    // [J157] 解析与坏点守卫在 BridgeArgs.h(点表那一份与 previewPanCurve 共用,由 test_bridge_args.cpp
+    // 离线断言;此前这段写在本函数里,没有任何测试目标编得到它)。
+    const auto args = parseSetPanCurveArgs(a);
+    if (!args.ok)
     {
         c(badArgResp());
         return;
     }
 
-    processor_.setPanCurve(processor_.versionActive(), points); // 持锁事务(PR#55 重要1)
+    // [#272 / SL-451] 版本比对**不在这里做**:比对与写入必须在同一次持锁里,见 processor 侧。
+    // 没传 v ⇒ 取当前激活版本(老调用形态)。
+    const int version = args.version != 0 ? args.version : processor_.versionActive();
+    if (!processor_.setPanCurve(version, args.points)) // 持锁事务(PR#55 重要1)
+    {
+        c(staleVersionResp());
+        return;
+    }
     lastStateJson_.clear(); // pan_curve 经 scvb.state 回推
     c(okResp());
 }
@@ -1920,10 +1936,7 @@ void OutputEditor::handlePreviewPanCurve(const ArgList& a, Completion c)
     const Req r = processor_.previewPanCurve(args.version, args.points);
     if (r == Req::staleVersion)
     {
-        juce::var o = obj();
-        put(o, "ok", false);
-        put(o, "reason", "staleVersion");
-        c(o);
+        c(staleVersionResp());
         return;
     }
     // badPoints 今天走不到(上面的解析已用同一道 isPanCurvePointUsable 挡过),照契约回 badArg。

@@ -11,6 +11,7 @@
 ### ⚠️ 契约变更
 
 - **IPC 契约和桥面契约补了「实时瞬时失准」的说明,不改布局和 abi**:实时下失准不再等于这一轨掉线,只有缺口之后持续读不到的轨才清 `connected_mask` 位、移出混音(自 Output 看到缺口之后一块都没读到起满 200 ms、而且读方这时还在计缺口;移出之后到失准窗走完、连续 1 秒没看到新缺口才放回,不等横幅撤下)。`docs/IPC_CONTRACT.md` §4 加「[实时瞬时失准] 注」,`docs/SCVB_CONTRACT.md` §2.3「失准成因与恢复」一行加 [#459] 补充;`misalignCount`、ctrl 段 `gap_count`、「路由失准」横幅的口径都不变,离线不变(变更文档 `docs/contract-changes/20261220-realtime-transient-misalign.md`)(#463)
+- **`setPanCurve` 多一个可选的目标版本号,过期的曲线提交由引擎拒掉**:切换 V1 / V2 时引擎立刻生效,界面要晚一拍才知道。这一拍里送到的曲线提交属于旧版本,以前会整条覆盖新版本的 pan 曲线。现在界面提交时带上这条曲线属于哪一版,和引擎当前版本不符就回 `staleVersion`,两版的曲线和撤销记录都不动。桥面 `docs/SCVB_CONTRACT.md` §1.17 加尾部可选参数 `v`(不传时行为不变),`contractVersion` 仍为 1.0,state、IPC、参数面不变(变更文档 `docs/contract-changes/20261221-set-pan-curve-target-version.md`)。
 
 ### 变更
 

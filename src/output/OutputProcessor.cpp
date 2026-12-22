@@ -4075,11 +4075,15 @@ bool ScvbOutputAudioProcessor::setTrackManual(int ch, bool isPan, float value, i
     return true;
 }
 
-void ScvbOutputAudioProcessor::setPanCurve(int version, const std::vector<scvb::PanCurvePoint>& points)
+bool ScvbOutputAudioProcessor::setPanCurve(int version, const std::vector<scvb::PanCurvePoint>& points)
 {
     const juce::ScopedLock lock(lifecycleMutex_);
-    if (version < 1 || version > static_cast<int>(scvb::state::kNumVersions))
-        return; // 越界拒绝(public API 防 UB,PR#55 建议②)
+    // [#272 / SL-451] 过期提交在这里拦:切版本是同步的,而 UI 要等 scvb.state 回声才知道,这之间
+    // 送来的点表属于旧版本,照写就是整表覆盖新版本。必须与下面的写入同一次持锁 —— 放锁再写,
+    // 中间插进一次切版本,比对就白做。versionActive_ 恒在 1..kNumVersions 内,越界也由这一行挡下
+    // (public API 防 UB,PR#55 建议②)。
+    if (version != versionActive_)
+        return false;
     scvb::output::commitCrvsTransaction(
         authority_.undoManager(), crvsData_, "Set pan curve",
         [&] { crvsData_.versions[static_cast<std::size_t>(version - 1)].panCurve = points; },
@@ -4094,6 +4098,7 @@ void ScvbOutputAudioProcessor::setPanCurve(int version, const std::vector<scvb::
     // 拖回原处松手:已提交曲线一个字节没动、no-op 路不碰预览,不在这里撤的话最后那份预览会一直
     // 留在音频里,而松手之后再也没有人会撤它。
     authority_.cancelPanCurvePreview();
+    return true;
 }
 
 scvb::output::OutputAuthority::PanCurvePreviewRequest

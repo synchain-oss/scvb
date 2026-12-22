@@ -17107,7 +17107,7 @@ TEST_CASE("HOST J157:拖动 pan 曲线 —— 音频在限速窗内跟随预览,
     REQUIRE(r.out.authority().arbiter().panCurveXfadeRemaining() == 0);
     const auto previewLut = r.out.authority().panCurvePreviewLut();
     REQUIRE(previewLut != nullptr);
-    r.out.setPanCurve(v, wideBell(-12.0f));
+    REQUIRE(r.out.setPanCurve(v, wideBell(-12.0f)));
     CHECK(r.out.authority().activePanCurveLut() == previewLut);
     CHECK_FALSE(r.out.authority().panCurvePreviewLive());
     r.runBlocks(1, 0.5f, /*pumpEveryN=*/0);
@@ -17151,6 +17151,41 @@ TEST_CASE("HOST J157:撤回预览 / 旧版本号 / 点表没变的松手 —— 
     r.out.setPanCurve(v, {}); // 已提交的就是空表(从没画过)
     CHECK_FALSE(r.out.authority().panCurvePreviewLive());
     CHECK(blocksUntil(r, 6, [&](float p) { return p > base * 0.9f; }) > 0);
+}
+
+TEST_CASE("HOST SL-451:setPanCurve 带旧版本号 —— 拒绝且什么都不写;版本相符照常写入", "[host][sl451][pancurve]")
+{
+    Rig r;
+    REQUIRE(r.out.versionActive() == 1);
+    REQUIRE(r.out.setPanCurve(1, wideBell(-3.0f)));
+    REQUIRE(r.out.setVersionActive(2));
+    REQUIRE(r.out.setPanCurve(2, wideBell(-6.0f)));
+    const auto panCurveOf = [&](int v) {
+        return r.out.crvsSnapshot().versions[static_cast<std::size_t>(v - 1)].panCurve;
+    };
+    const auto lutBefore = r.out.authority().activePanCurveLut();
+    const int stepsBefore = r.out.authority().undoManager().getUndoDescriptions().size();
+    using Req = scvb::output::OutputAuthority::PanCurvePreviewRequest;
+    REQUIRE(r.out.previewPanCurve(2, wideBell(-9.0f)) == Req::accepted);
+    const auto previewBefore = r.out.authority().panCurvePreviewLut();
+
+    // 「切版本已生效、UI 还没收到回声」时送来的 V1 点表;越界的版本号同一口径。
+    for (const int stale : {1, 0, 3, -1})
+    {
+        INFO("stale = " << stale);
+        CHECK_FALSE(r.out.setPanCurve(stale, wideBell(-12.0f)));
+        CHECK(samePanPoints(panCurveOf(1), wideBell(-3.0f)));
+        CHECK(samePanPoints(panCurveOf(2), wideBell(-6.0f)));
+        CHECK(r.out.authority().undoManager().getUndoDescriptions().size() == stepsBefore);
+        CHECK(r.out.authority().panCurvePreviewLut() == previewBefore);
+    }
+    r.out.cancelPanCurvePreview();
+    CHECK(r.out.authority().activePanCurveLut() == lutBefore);
+
+    CHECK(r.out.setPanCurve(2, wideBell(-12.0f)));
+    CHECK(samePanPoints(panCurveOf(2), wideBell(-12.0f)));
+    CHECK(samePanPoints(panCurveOf(1), wideBell(-3.0f)));
+    CHECK(r.out.authority().undoManager().getUndoDescriptions().size() == stepsBefore + 1);
 }
 
 // ---------------------------------------------------------------------------

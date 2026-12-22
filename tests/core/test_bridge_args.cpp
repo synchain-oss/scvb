@@ -907,6 +907,35 @@ TEST_CASE("parsePanCurvePointsArg:setPanCurve / previewPanCurve 共用的点表�
     CHECK(pts.empty()); // 失败时不留半截点表
 }
 
+TEST_CASE("parseSetPanCurveArgs:setPanCurve(points, v?) 的版本号形态", "[output][bridge][sl451]")
+{
+    const auto args = [](const char* json) {
+        const juce::var v = panJson(json);
+        return scvb::output::parseSetPanCurveArgs(*v.getArray());
+    };
+
+    // 不传 v = 老调用形态:受理,version 0(handler 取当前激活版本)。
+    auto r = args(R"([[{"angle":0,"gain_db":-6,"shape":"bell"}]])");
+    CHECK(r.ok);
+    CHECK(r.version == 0);
+    CHECK(r.points.size() == 1);
+    // 传了 v:原样带出。
+    r = args("[[], 2]");
+    CHECK(r.ok);
+    CHECK(r.version == 2);
+    CHECK(r.points.empty());
+    // 传歪 ⇒ 整次拒掉,不退回「没传」(那个方向会写进当前版本)。
+    CHECK_FALSE(args("[[], 0]").ok);
+    CHECK_FALSE(args("[[], 3]").ok);
+    CHECK_FALSE(args("[[], 1.5]").ok);
+    CHECK_FALSE(args(R"([[], "1"])").ok);
+    CHECK_FALSE(args("[[], null]").ok);
+    // 缺参 / 点表不合法。
+    CHECK_FALSE(args("[]").ok);
+    CHECK_FALSE(args("[null, 1]").ok);
+    CHECK_FALSE(args(R"([[{"angle":0,"shape":"notch"}], 1])").ok);
+}
+
 TEST_CASE("parsePanCurvePreviewArgs:previewPanCurve(v, points | null) 的三种形态", "[output][bridge][j157]")
 {
     using scvb::output::PanCurvePreviewArgKind;
