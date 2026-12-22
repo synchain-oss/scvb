@@ -376,9 +376,9 @@ void OutputSession::evaluateChannels(u64 nowMs)
         const bool slotActive = slot != nullptr && slot->state.load(std::memory_order_acquire) == kSlotActive;
         const bool hbFresh =
             slot != nullptr && !isStaleDisplay(slot->heartbeat_ms.load(std::memory_order_acquire), nowMs);
-        // 离线下心跳陈旧只撤 connected 位,不影响读不读这一轨(见下面 readable)。撤位也要连续两拍才算:心跳只靠 Input 的
-        // [M] 定时器刷,主线程被 prepare 链或别的插件占住 2 秒之后,这一拍可能排在 Input 的定时器前面,这不是 Input 没了的
-        // 证据(两拍都排在前面也可能,#473)。实时路径一拍就算,不变。
+        // 离线下心跳陈旧只撤 connected 位,不影响读不读这一轨(导出之前就没了的 Input 除外,见下面 readable)。
+        // 撤位也要连续两拍才算:心跳只靠 Input 的 [M] 定时器刷,主线程被 prepare 链或别的插件占住 2 秒之后,这一拍可能
+        // 排在 Input 的定时器前面,这不是 Input 没了的证据(两拍都排在前面也可能,#473)。实时路径一拍就算,不变。
         const bool hbGone = !hbFresh && (!offline || hbStalePrevTick_[idx]);
         hbStalePrevTick_[idx] = !hbFresh;
         const bool srMatch = slot != nullptr && slot->sample_rate == sampleRate_;
@@ -548,7 +548,7 @@ void OutputSession::evaluateChannels(u64 nowMs)
         // · 只看走带、不看 Output 自己被没被调用:Output 与 Input 一起被停调(整链停调、Output 的 playhead 快照停在
         //   「在跑」)时看门狗不会触发(没有在写的写头),这里保持在线,恢复无缝;Output 被停调而 Input 在写,
         //   由看门狗的 hold 闩住(上面 held,本条服从它:被闩的轨不因挂起被保持在线)。两者互为镜像。
-        // · 心跳陈旧照旧掉线(hbFresh;离线下掉的只是 connected 位,读取不停,见下面 readable);
+        // · 心跳陈旧照旧掉线(hbFresh;离线下掉的一般只是 connected 位,读不读见下面 readable);
         //   缺口之后持续读不到的轨照旧掉线(¬excluded,#459),失准恢复判据(dataHealthy;
         //   [A-6] 起另要求正向在场,见上)不因挂起放宽。写头停着的读失败不计缺口(被套圈的除外),
         //   所以缺口之后随即挂起的轨不会被判掉线,挂起前后多计的那几笔不算数,只要 [M] 在满

@@ -11163,6 +11163,7 @@ struct ExportScheduler
     int read = 0;
     float worstDiff = 0.0f;
     int worstBlock = -1;
+    std::string pattern; // 见 runOutputsAndRecord
 
     explicit ExportScheduler(MonoMultiRig& rig) : r(rig), dry(4096, 0.0f)
     {
@@ -11227,6 +11228,22 @@ struct ExportScheduler
         {
             worstDiff = d;
             worstBlock = read - 1;
+        }
+    }
+
+    // 同上,连跑几块,逐块记一个字:M 混音,0 全零,R 没处理的原声,? 都不是(比如少了一轨)。
+    void runOutputsAndRecord(int blocks, const ExportLevel& level)
+    {
+        for (int b = 0; b < blocks; ++b)
+        {
+            runOutputAndCompare(level);
+            const auto matches = [this](const ExportLevel& want) {
+                return blockDiff(bus, want) <= kBusTransparentTolerance;
+            };
+            pattern += matches(level)                      ? 'M'
+                       : matches({0.0f, 0.0f})             ? '0'
+                       : matches({kExportDry, kExportDry}) ? 'R'
+                                                           : '?';
         }
     }
 };
@@ -11383,27 +11400,12 @@ TEST_CASE("HOST #473:导出中途心跳陈旧了,文件里照样全程是混音"
     startExport(r, ExportStart::kOutputFirst);
     ExportScheduler sched(r);
 
-    std::string pattern; // 每块一个字:M 混音,0 全零,R 没处理的原声,? 都不是(比如少了一轨)
-    const auto runOutputs = [&](int blocks) {
-        for (int b = 0; b < blocks; ++b)
-        {
-            sched.runOutputAndCompare(level);
-            const auto matches = [&](const ExportLevel& want) {
-                return blockDiff(sched.bus, want) <= kBusTransparentTolerance;
-            };
-            pattern += matches(level)                      ? 'M'
-                       : matches({0.0f, 0.0f})             ? '0'
-                       : matches({kExportDry, kExportDry}) ? 'R'
-                                                           : '?';
-        }
-    };
-
     constexpr int kLockstep = 16;
     constexpr int kAhead = 7;
     for (int b = 0; b < kLockstep; ++b)
     {
         sched.runInputs(1);
-        runOutputs(1);
+        sched.runOutputsAndRecord(1, level);
     }
     REQUIRE(sched.worstDiff <= kBusTransparentTolerance);
 
@@ -11434,19 +11436,69 @@ TEST_CASE("HOST #473:导出中途心跳陈旧了,文件里照样全程是混音"
     REQUIRE((probe.connectedMask() & staleBits) == 0);
 
     // 主线程又被占住:这一段一拍 [M] 都没有。
-    runOutputs(kAhead);
+    sched.runOutputsAndRecord(kAhead, level);
     for (int b = 0; b < 40; ++b)
     {
         sched.runInputs(1);
-        runOutputs(1);
+        sched.runOutputsAndRecord(1, level);
     }
     MonoMultiRig::pump(300); // Input 的心跳回来
     for (int b = 0; b < 8; ++b)
     {
         sched.runInputs(1);
-        runOutputs(1);
+        sched.runOutputsAndRecord(1, level);
     }
-    INFO("陈旧轨数=" << staleCount << " 逐块=" << pattern << " 最大差=" << sched.worstDiff << " @块"
+    INFO("陈旧轨数=" << staleCount << " 逐块=" << sched.pattern << " 最大差=" << sched.worstDiff << " @块"
+                     << sched.worstBlock);
+    CHECK(sched.worstDiff <= kBusTransparentTolerance);
+}
+
+// #473 的另一种触发:Input 照跑,Output 停调超过 500 ms,看门狗跳闸清掉全部位。跳闸之前 Input 静音着写下的那几块,
+//    Output 恢复之后要接着读。恢复之后一拍 [M] 都没有,读的就是跳闸时留下的判定。
+//    反向 = 跳闸连判定一起清 ⇒ 静音着写的那几块全零,跳闸之后写的是原声,红。
+TEST_CASE("HOST #473:导出中途 Output 停调、看门狗跳闸,文件里照样全程是混音", "[host][SL254][473]")
+{
+    MonoMultiRig r;
+    const ExportLevel level = settleForExport(r);
+    startExport(r, ExportStart::kOutputFirst);
+    ExportScheduler sched(r);
+    for (int b = 0; b < 16; ++b)
+    {
+        sched.runInputs(1);
+        sched.runOutputsAndRecord(1, level);
+    }
+    REQUIRE(sched.worstDiff <= kBusTransparentTolerance);
+
+    scvb::PlatformSegmentBackend backend;
+    scvb::Registry probe(backend, static_cast<scvb::u32>(MonoMultiRig::kGroup));
+    REQUIRE(probe.open() == scvb::Registry::ClaimResult::kClaimed);
+    REQUIRE(probe.connectedMask() == (1u << MonoMultiRig::kCount) - 1u);
+    const int stoppedAt = sched.read;
+    // 看门狗要看到写头还在走才跳,所以边写边等。
+    for (int waited = 0; waited < 5000 && probe.connectedMask() != 0; waited += 40)
+    {
+        sched.runInputs(1);
+        MonoMultiRig::pump(40);
+    }
+    REQUIRE(probe.connectedMask() == 0);
+    REQUIRE(sched.dry[static_cast<std::size_t>(stoppedAt)] == 0.0f); // 前置:停调之后的第一块 Input 是静音着写的
+    sched.runInputs(1);
+    REQUIRE(sched.dry[static_cast<std::size_t>(sched.written[0] - 1)] != 0.0f); // 前置:跳闸之后 Input 回到直通
+
+    // Output 恢复,主线程一拍都没跑。
+    sched.runOutputsAndRecord(sched.written[0] - sched.read, level);
+    for (int b = 0; b < 40; ++b)
+    {
+        sched.runInputs(1);
+        sched.runOutputsAndRecord(1, level);
+    }
+    MonoMultiRig::pump(100);
+    for (int b = 0; b < 8; ++b)
+    {
+        sched.runInputs(1);
+        sched.runOutputsAndRecord(1, level);
+    }
+    INFO("停调在块 " << stoppedAt << " 逐块=" << sched.pattern << " 最大差=" << sched.worstDiff << " @块"
                      << sched.worstBlock);
     CHECK(sched.worstDiff <= kBusTransparentTolerance);
 }

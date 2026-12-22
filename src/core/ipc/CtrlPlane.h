@@ -303,7 +303,8 @@ public:
     WatchdogResult tickWatchdog(u64 nowMs);
 
     // [KI-6] 看门狗 hold 掩码(bit{N-1} = channel N):置位的轨,执行方(OutputSession::evaluateChannels)
-    // **不得**置 connected_mask 位、也不得注入,不管这一轨别的条件多健康。
+    // **不得**置 connected_mask 位、也不得注入,不管这一轨别的条件多健康。离线渲染除外:执行方不看 hold(#473,
+    // IPC_CONTRACT §4 [J95①] 注)。
     //   · 停摆期间(tripped)= 全部 15 轨;
     //   · 恢复后的让位序列期间 = 停摆快照里**还没轮到**的轨(每 ≥200ms 释放一轨,channel 升序;
     //     Output 又停住 ≥0.5s 就暂停放轨);执行方对其中 Input 仍报 muted 的轨放行(它没有原声可叠,
