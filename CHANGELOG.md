@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+### 变更
+
+- **Claude 评审改用 Opus 5.6**:`claude-review` 由调用方显式传 `model: claude-opus-5-6`,不再用中央默认值,workflow 名改为 `Claude PR Review (Opus 5.6)`;`review-dispatch`(`/review`)用同一个模型,`claude-code-action` 从 main 上的提交(Claude Code 2.1.280)改钉 tag `v1.0.253`(Claude Code 2.1.303,与中央 workflow 相同),模型工具拒绝清单补上 `Read(//github/**)`,与中央一致。触发面与检查名不变。
+
 ## [0.11.0-beta.1] - 2026-11-05
 
 本版 GitHub Release 只放 Windows x64。
