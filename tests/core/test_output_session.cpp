@@ -2154,7 +2154,7 @@ TEST_CASE("SL-254:观察者接手之后离线路径才生效", "[output][session
     CHECK(second.offlineInjectMask() == kCh3Bit);
 }
 
-// 判定之后 Input 不健康了:[M] 这一拍把位撤掉,Input 回直通;读方也不再读。
+// 判定之后 Input 不健康了:[M] 这一拍把位撤掉,Input 回直通。槽没了读方也不再读;只是心跳陈旧的还读(#473)。
 TEST_CASE("SL-254:离线下 [M] 判不健康就撤 connected 位", "[output][session][SL254]")
 {
     scvb::SegmentBackendInProcess::resetAll();
@@ -2164,10 +2164,12 @@ TEST_CASE("SL-254:离线下 [M] 判不健康就撤 connected 位", "[output][ses
     REQUIRE(r.probe.connectedMask() == kCh3Bit);
     r.out.bumpBlockCounter();
 
+    scvb::u32 stillRead = 0;
     SECTION("心跳连续两拍陈旧")
     {
         r.out.tick(1100 + scvb::kStaleDisplayMs + 1);
         r.out.tick(1100 + scvb::kStaleDisplayMs + 41);
+        stillRead = kCh3Bit;
     }
     SECTION("Input 走了")
     {
@@ -2175,11 +2177,11 @@ TEST_CASE("SL-254:离线下 [M] 判不健康就撤 connected 位", "[output][ses
         r.out.tick(1310);
     }
     CHECK(r.probe.connectedMask() == 0);
-    CHECK(r.out.offlineInjectMask() == 0);
+    CHECK(r.out.offlineInjectMask() == stillRead);
 }
 
-// 主线程被占住之后 Output 的定时器可能排在 Input 的前面:这一拍的陈旧不是 Input 没了的证据。少读一轨,它的声音就从
-// 替换过的总线上没了。Input 的定时器跟上之后什么也没发生过。
+// 主线程被占住之后 Output 的定时器可能排在 Input 的前面:这一拍的陈旧不是 Input 没了的证据,位也不撤。Input 的定时器
+// 跟上之后什么也没发生过。
 TEST_CASE("SL-254:离线下心跳只陈旧一拍不撤轨", "[output][session][SL254]")
 {
     scvb::SegmentBackendInProcess::resetAll();
@@ -2227,6 +2229,7 @@ TEST_CASE("SL-254:离线下心跳只陈旧一拍不撤轨", "[output][session][S
     second.heartbeat(stallNext);
     r.out.tick(stallNext);
     CHECK(r.out.offlineInjectMask() == kBoth);
+    CHECK(r.probe.connectedMask() == kBoth);
 }
 
 // #473 的一种触发:宿主让 Input 先跑出去几块,主线程这时停够 2 秒,缓过来之后 Output 的两拍挨着跑完,Input 的定时器
@@ -2471,6 +2474,7 @@ TEST_CASE("SL-254:[M] 撤轨时 [A] 正好补位,位不留在判定之外", "[ou
 {
     scvb::SegmentBackendInProcess::resetAll();
     OfflineStartRig r;
+    REQUIRE(r.out.offlineInjectMask() == kCh3Bit); // 先判过:之后 [A] 不再看段里的采样率,下面改它不和 [A] 撞
     r.out.bumpBlockCounter();
     std::atomic<bool> stop{false};
     std::atomic<scvb::u64> audioRuns{0};
@@ -2516,8 +2520,10 @@ TEST_CASE("SL-254:[M] 撤轨时 [A] 正好补位,位不留在判定之外", "[ou
         }
         else
         {
-            r.out.tick(now + scvb::kStaleDisplayMs + 1);
-            r.out.tick(now + scvb::kStaleDisplayMs + 41);
+            // 槽还活跃、[M] 却把它撤出判定的,只剩采样率对不上:心跳陈旧的轨还在读(#473),位本来就会被补回来。
+            r.probe.inputSlot(3)->sample_rate = 44100;
+            r.out.tick(now);
+            r.probe.inputSlot(3)->sample_rate = 48000;
         }
         audioStuck = !audioRanTwice();
         leftOver += r.probe.connectedMask() != 0 ? 1 : 0;
@@ -2598,8 +2604,8 @@ TEST_CASE("SL-254:走带读到「没在跑」时写头冻着的轨,离线不撤�
     CHECK(((r.probe.connectedMask() & kCh3Bit) != 0) == offline);
 }
 
-// 看门狗跳闸的这一拍:evaluateChannels 刚发布过判定,看门狗清 mask 时要一起清,否则到下一拍之前读方还会把位补回去。
-TEST_CASE("SL-254:离线下看门狗跳闸当拍就不读", "[output][session][SL254]")
+// Output 停调、Input 还在写:看门狗照样跳闸,位清掉,Input 回直通。判定留着(#473),Output 恢复时接着读。
+TEST_CASE("SL-254:离线下看门狗跳闸清 connected 位,判定留着", "[output][session][SL254]")
 {
     scvb::SegmentBackendInProcess::resetAll();
     scvb::SegmentBackendInProcess backend;
@@ -2639,7 +2645,7 @@ TEST_CASE("SL-254:离线下看门狗跳闸当拍就不读", "[output][session][S
         inputRuns();
         out.tick(now);
     }
-    CHECK(out.offlineInjectMask() == 0);
+    CHECK(out.offlineInjectMask() == kCh3Bit);
 }
 
 namespace
@@ -2790,7 +2796,7 @@ TEST_CASE("#473:实时下心跳陈旧一拍、看门狗跳闸,当拍就不读", 
     }
 }
 
-TEST_CASE("SL-254:清 mask 的两条路都把离线判定一起清掉", "[output][session][SL254]")
+TEST_CASE("SL-254:没有时间线清 mask 时,离线判定一起清掉", "[output][session][SL254]")
 {
     scvb::SegmentBackendInProcess::resetAll();
     OfflineStartRig r;

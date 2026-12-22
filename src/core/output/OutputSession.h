@@ -442,6 +442,8 @@ private:
     // [M] per-channel 状态。
     std::array<bool, kMaxChannels> onlinePrev_{};
     std::array<bool, kMaxChannels> hbStalePrevTick_{}; // 离线:上一拍这一轨心跳已陈旧,见 evaluateChannels
+    // 最近一拍实时判定的时刻,见 evaluateChannels 的 offlineFrom。
+    u64 lastRealtimeTickMs_ = 0;
     std::array<u64, kMaxChannels> onlineSinceMs_{};
     std::array<u64, kMaxChannels> misalignedSinceMs_{};
     std::array<u32, kMaxChannels> lastGapCount_{};

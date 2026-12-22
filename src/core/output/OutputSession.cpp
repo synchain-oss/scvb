@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "output/OutputSession.h"
 
+#include <algorithm>
 #include <limits>
 
 namespace scvb::output
@@ -358,6 +359,13 @@ void OutputSession::evaluateChannels(u64 nowMs)
     const int64_t stoppedAtPosPrev = stoppedAtPos(stoppedAtPrevPacked);
     u32 withdraw = 0;
     const bool offline = nonRealtime();
+    if (!offline)
+    {
+        lastRealtimeTickMs_ = nowMs;
+    }
+    // 离线这一轮从什么时候算起,分辨导出之前就没了的 Input 用(见下面 readable)。宿主可以不重新 prepare 就切离线,那时
+    // prepare 可能是很久以前的事。不能拿离线的第一拍来算:主线程停够 2 秒之后的那一拍,活着的 Input 心跳也是陈旧的。
+    const u64 offlineFrom = std::max(preparedAtMs_.load(std::memory_order_relaxed), lastRealtimeTickMs_);
     // 这次 prepare 之后 Output 还没跑过:离线判定留给 [A] 的第一块。这之间的一拍可能落在 Input 重新 prepare 之前,
     // 那时槽不活跃不代表它不在了。
     const bool outputNotRunYet = blockCounter_.load(std::memory_order_relaxed) == blockCounterAtPrepare_;
@@ -368,9 +376,9 @@ void OutputSession::evaluateChannels(u64 nowMs)
         const bool slotActive = slot != nullptr && slot->state.load(std::memory_order_acquire) == kSlotActive;
         const bool hbFresh =
             slot != nullptr && !isStaleDisplay(slot->heartbeat_ms.load(std::memory_order_acquire), nowMs);
-        // 离线下这一拍直接决定读不读这一轨,而被读的轨一旦少一条,它的声音就从替换过的总线上没了。心跳只靠 Input 的 [M]
-        // 定时器刷:主线程被 prepare 链或别的插件占住 2 秒之后,这一拍可能排在 Input 的定时器前面,这不是 Input 没了的
-        // 证据。连续两拍(中间 Input 的定时器都跑过一遍)才算。实时路径一拍就算,不变。
+        // 离线下心跳陈旧只撤 connected 位,不影响读不读这一轨(见下面 readable)。撤位也要连续两拍才算:心跳只靠 Input 的
+        // [M] 定时器刷,主线程被 prepare 链或别的插件占住 2 秒之后,这一拍可能排在 Input 的定时器前面,这不是 Input 没了的
+        // 证据(两拍都排在前面也可能,#473)。实时路径一拍就算,不变。
         const bool hbGone = !hbFresh && (!offline || hbStalePrevTick_[idx]);
         hbStalePrevTick_[idx] = !hbFresh;
         const bool srMatch = slot != nullptr && slot->sample_rate == sampleRate_;
@@ -540,7 +548,8 @@ void OutputSession::evaluateChannels(u64 nowMs)
         // · 只看走带、不看 Output 自己被没被调用:Output 与 Input 一起被停调(整链停调、Output 的 playhead 快照停在
         //   「在跑」)时看门狗不会触发(没有在写的写头),这里保持在线,恢复无缝;Output 被停调而 Input 在写,
         //   由看门狗的 hold 闩住(上面 held,本条服从它:被闩的轨不因挂起被保持在线)。两者互为镜像。
-        // · 心跳陈旧照旧掉线(hbFresh);缺口之后持续读不到的轨照旧掉线(¬excluded,#459),失准恢复判据(dataHealthy;
+        // · 心跳陈旧照旧掉线(hbFresh;离线下掉的只是 connected 位,读取不停,见下面 readable);
+        //   缺口之后持续读不到的轨照旧掉线(¬excluded,#459),失准恢复判据(dataHealthy;
         //   [A-6] 起另要求正向在场,见上)不因挂起放宽。写头停着的读失败不计缺口(被套圈的除外),
         //   所以缺口之后随即挂起的轨不会被判掉线,挂起前后多计的那几笔不算数,只要 [M] 在满
         //   kMisalignExcludeConfirmMs 的那一拍及之后没再看到新缺口。
@@ -557,9 +566,21 @@ void OutputSession::evaluateChannels(u64 nowMs)
             reachableNow |= (1u << (ch - 1));
         }
         const bool online = reachable && (!suspended || keepThroughStall);
-        if (online)
+        // [#473] 离线读哪些轨只看读方的前提:槽活跃、采样率一致、已绑定。心跳陈旧说的是主线程的调度,不是数据没了:
+        // Input 看到 connected 位时是静音着往环里写的,宿主让它先跑出去的那几块只有 Output 读了才有声音。撤了读取,文件里
+        // 先是一段静音,再是一段没处理的原声。导出中途真没了的 Input 写头不动,读方自己读不到。
+        // 导出之前就没了、槽又没释放的(进程崩了)不算:它环里还留着上次放的声音,照旧两拍退出。心跳早在 offlineFrom 就已经
+        // 陈旧、之后也没刷新过的就是它,算法同 offlineStartVerdict。
+        // 实时路径不变,读的就是在线的轨。
+        const u64 hb = slot != nullptr ? slot->heartbeat_ms.load(std::memory_order_acquire) : 0;
+        const bool aliveAtStart = hb >= offlineFrom ? hb != 0 : !isStaleDisplay(hb, offlineFrom);
+        const bool readable = offline ? slotActive && srMatch && bound && (!hbGone || aliveAtStart) : online;
+        if (readable)
         {
             ready |= (1u << (ch - 1));
+        }
+        if (online)
+        {
             if (suspended)
             {
                 stalled |= (1u << (ch - 1)); // 保持在线的挂起轨([A] 判「注入轨全部停滞」用,U3(b)-ii)
@@ -618,7 +639,8 @@ void OutputSession::evaluateChannels(u64 nowMs)
     {
         offlineReadyMask_.store(kOfflineJudged | ready, std::memory_order_release);
     }
-    // 先发布、后清位:[A] 拿旧判定补位时,offlineConfirmInjected 回头复核能看见新判定,自己把位撤掉。
+    // 先发布、后清位:[A] 拿旧判定补位时,offlineConfirmInjected 回头复核能看见新判定,自己把位撤掉。还留在判定里的轨
+    // (心跳陈旧、失准)这里也清位,[A] 下一次读到再置回来。
     for (u32 ch = 1; withdraw != 0 && ch <= kMaxChannels; ++ch)
     {
         if ((withdraw & (1u << (ch - 1))) != 0)
@@ -780,7 +802,7 @@ void OutputSession::offlineConfirmInjected(u32 mask) noexcept
         return;
     }
     slot->connected_mask.fetch_or(mask, std::memory_order_acq_rel);
-    // [M] 可能刚撤了这一轨(先发布判定、后清位):拿旧判定补上的位自己撤掉,否则要多静音一拍。
+    // [M] 可能刚把这一轨撤出判定(先发布判定、后清位):拿旧判定补上的位自己撤掉,否则要多静音一拍。
     const u32 judged = offlineReadyMask_.load(std::memory_order_acquire);
     if ((judged & kOfflineJudged) != 0 && (mask & ~judged) != 0)
     {
@@ -896,11 +918,21 @@ void OutputSession::tick(u64 nowMs)
     if (wr.action == WatchdogAction::kClearMask)
     {
         // 先发布、后清位,同 evaluateChannels。
-        offlineReadyMask_.store(kOfflineJudged, std::memory_order_release);
+        // [#473] 离线只清位,判定留着:跳闸之前 Input 静音着写进环里的那几块,Output 恢复时要接着读。
+        if (!nonRealtime())
+        {
+            offlineReadyMask_.store(kOfflineJudged, std::memory_order_release);
+        }
         reachableMask_.store(kOfflineJudged, std::memory_order_release);
         registry_.clearConnectedMask();
         stalledMask_.store(0, std::memory_order_release);
         injectMask_.store(0, std::memory_order_release);
+    }
+    else if (nonRealtime() && ctrl_.watchdogTripped())
+    {
+        // 跳闸时还没跑完的那一块可能随后才补位,判定又留着,它自己不会撤回去。宿主从此不再调 Output 的话,Input 就一直
+        // 静音着。所以 Output 又跑起来之前每拍都清;它跑过之后的第一拍,看门狗已经复位,不走这里。
+        registry_.clearConnectedMask();
     }
     // kReacquireBit:CtrlPlane 已放开这一轨的 hold。这里**不**直接置位 —— 置位只有 evaluateChannels 一个
     // 口子:下一拍它按与其它上线同一套判据置位(停摆期间掉线的轨不会被硬置一拍),并重走 [J32] 握手。
