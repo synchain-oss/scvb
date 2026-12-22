@@ -476,6 +476,16 @@ async function open(scenario) {
         IN(`const b = gb("tabnav-wave"); if (b) b.click(); return true;`),
     );
     await sleep(400);
+    // [#486] 浏览器冷启动后的第一页,横幅与泳道 ⚠ 实测要 616–727ms 才齐(之后约 50–170ms),
+    // 400ms 不够。等到两样都出来再取快照;等不到也照常取,由下面各条断言判红。
+    if (scenario === "stale") {
+        await waitFor(
+            IN(`const b = gb("banner-staleCapture");
+                const n = gb("wave-lane-2-stale");
+                return !!b && !b.hidden && !!n && !n.hidden;`),
+            3000,
+        );
+    }
     return await evaluate(PROBE);
 }
 
@@ -782,11 +792,6 @@ try {
                     `const n = gb("master-write-confirm"); return n ? !!n.hidden : null;`,
                 ),
             );
-        const capOn = () =>
-            evaluate(
-                IN(`const n = gb("master-capture-toggle-switch");
-                    return !!n && n.getAttribute("aria-checked") === "true";`),
-            );
 
         check((await confirmHidden()) === true, "前置:确认板初始收起");
 
@@ -796,7 +801,8 @@ try {
                 `const n = gb("master-output-toggle-switch"); if (n) n.click(); return true;`,
             ),
         );
-        // [#486] 板子由渲染帧画出来(空闲机器上实测约 265ms),等到为止,不睡定长只看一眼。
+        // [#486] 板子要等 mock 的 scvb.state 回声(250ms)带回 output_enabled 与守卫位才显示
+        // (空闲机器上实测约 265ms),等到为止,不睡定长只看一眼。下面「收起」同理。
         check(
             await waitFor(
                 IN(
@@ -813,10 +819,21 @@ try {
                 `const n = gb("master-capture-toggle-switch"); if (n) n.click(); return true;`,
             ),
         );
-        await sleep(400);
-        check(await capOn(), "前置:采集确实开起来了(否则下一条是空转)");
         check(
-            (await confirmHidden()) === true,
+            await waitFor(
+                IN(`const n = gb("master-capture-toggle-switch");
+                    return !!n && n.getAttribute("aria-checked") === "true";`),
+                3000,
+            ),
+            "前置:采集确实开起来了(否则下一条是空转)",
+        );
+        check(
+            await waitFor(
+                IN(
+                    `const n = gb("master-write-confirm"); return !!n && n.hidden;`,
+                ),
+                3000,
+            ),
             "★ 互斥把引擎关掉 ⇒ 确认板跟着收起(不再摊着讲已不成立的双后果)",
         );
         assertClean("scenario=connected(写入确认板序列)");
