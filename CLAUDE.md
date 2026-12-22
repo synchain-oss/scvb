@@ -33,7 +33,7 @@
   - `branch-gate` 对开到 `dev` 的 fork PR **不 exit 1**,只校验 head 分支名不在上述长期分支名集合(防同名伪装晋升),**不强制 `feat/*` 命名**;换句话说 branch-gate 的命名规则**仅约束 same-repo 分支**;
   - fork PR 只跑**无 secrets** 的构建/测试(`build-vst3` / `format` / `branch-gate` / `compliance`),且需维护者批准 workflow run 后才开始跑;
   - 四个 review bot(`claude-review` / `deepseek-review` / `pr-agent` / `pr-agent-claude`)都带 `head.repo.full_name == base.repo.full_name` 条件(该条件现在写在中央 workflow `Synchain-oss/ci-workflows` 里),**仅 same-repo PR** 会自动跑,fork PR 一律不自动跑;
-  - `external` label 由**维护者手工添加**(fork PR 的 `GITHUB_TOKEN` 只读,workflow 内加不了标签;**不要用 `pull_request_target` 绕**,见 §0 铁律第 4 条);
+  - `source/external` label 由**维护者手工添加**(fork PR 的 `GITHUB_TOKEN` 只读,workflow 内加不了标签;**不要用 `pull_request_target` 绕**,见 §0 铁律第 4 条);
   - fork PR 的 AI 审查只走 §0 铁律第 4 条允许的两条路:**方案 D**(维护者评论 `/review` 显式触发 —— 本仓的默认实现,`.github/workflows/review-dispatch.yml`)或**方案 C**(workflow_run 两阶段,全程不 checkout PR 代码 —— 本仓未实现,保留为合规替代)。没有第三条路。
 - commit 规范:`type(scope): 中文描述`,type ∈ {fix, feat, docs, chore, refactor, test, ci, style, perf, revert, harden};全部 `git commit -s`(Signed-off-by)。
 
