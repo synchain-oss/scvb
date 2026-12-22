@@ -379,6 +379,21 @@ function slateLeftPx(idx) {
     return pad + idx * w;
 }
 
+// [#481] 用户刚点的 tab,宿主还没在 scvb.state 里确认。点击之前发出的旧 state 可能此刻才到,
+// 照它切页就会闪回旧页 —— 所以确认之前不跟随 state。限时:一直等不到确认就重新以 state 为准。
+const TAB_CONFIRM_MS = 1000;
+let unconfirmedTab = null;
+let unconfirmedTabTimer = 0;
+
+function holdTabUntilConfirmed(name) {
+    unconfirmedTab = name;
+    clearTimeout(unconfirmedTabTimer);
+    unconfirmedTabTimer = setTimeout(() => {
+        unconfirmedTab = null;
+        syncUiFromState(); // state 只在有变化时才来,不能等下一帧
+    }, TAB_CONFIRM_MS);
+}
+
 function activateTab(name, { push = true } = {}) {
     const idx = TAB_ORDER.indexOf(name);
     if (idx < 0) return;
@@ -399,7 +414,10 @@ function activateTab(name, { push = true } = {}) {
     });
     // 契约 §1.31:写 state ui.active_tab(重开面板恢复上次 tab);
     // tour 期间的跨 tab 翻页是纯 UI 本地态,不经此口(§2.6)—— 故 push 可关。
-    if (push) call("setActiveTab", name);
+    if (push) {
+        holdTabUntilConfirmed(name);
+        call("setActiveTab", name);
+    }
 }
 
 tabbar.querySelectorAll("[data-tab-btn]").forEach((btn) => {
@@ -2473,6 +2491,11 @@ function syncUiFromState() {
     }
     // tour 期间 tab 为 UI 本地态,真实 state 的 active_tab 不回推(§2.6)。
     if (tour && tour.isActive()) return;
+    if (unconfirmedTab !== null) {
+        if (ui.active_tab !== unconfirmedTab) return;
+        clearTimeout(unconfirmedTabTimer);
+        unconfirmedTab = null;
+    }
     if (ui.active_tab && content.getAttribute("data-tab") !== ui.active_tab) {
         activateTab(ui.active_tab, { push: false });
     }

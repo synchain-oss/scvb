@@ -29,6 +29,10 @@
 //   ③ 同一页上真点 tab 条的 Tracks ⇒ 宿主手里的值变成 tracks(= 下次存工程写进 PRMS 的那个),
 //      且恰好上行一次;
 //   ④「关窗再开」:拿 ③ 里宿主记下的值播种下一轮装载 ⇒ 屏幕回到 Tracks。
+//   [#481] 点击与 state 回声的先后(mock 的回声比点击晚 250ms,与真桥「写先回执、state 后到」同形):
+//   ⑤ 100ms 内连点 Tracks、Wave ⇒ 切页记录恰好是这两步,不被 Tracks 的迟到回声拉回去;
+//   ⑥ 没有本地点击时宿主换 tab ⇒ 页面立刻跟随(不等确认时限),且不上行;
+//   ⑦ 点击始终得不到确认、期间宿主的 state 是别的 tab ⇒ 先留在用户点的页,限时后以 state 为准。
 //   每段零未捕获异常、零 console.error。
 //
 // 删除式(未提交,人工核过;记录见 PR 描述):
@@ -37,7 +41,9 @@
 //   · 把 app.js 模块求值期那句 `activateTab("master", { push: false })` 的 push 改成 true
 //     ⇒ ② 三条全红(上行了 master、宿主值被冲掉、屏幕停在 master),③ 的上行计数带红;
 //   · 把 syncUiFromState 那句的 push 改成 true ⇒ ②③④ 的上行计数转红,屏幕读数全绿
-//     (回推上行了同一个值,画面看不出来 —— 这正是要单独计数的理由)。
+//     (回推上行了同一个值,画面看不出来 —— 这正是要单独计数的理由);
+//   · [#481] 删 syncUiFromState 里 `unconfirmedTab` 那一段 ⇒ ⑤ ⑦ 转红;
+//     删 holdTabUntilConfirmed 定时器里的 `unconfirmedTab = null` ⇒ ⑦ 的「以 state 为准」转红。
 //
 // 用法:node web-preview/tests/smoke-active-tab-restore-page.mjs [仓库根绝对路径]
 //   --chrome=<路径>  显式指定浏览器
@@ -418,6 +424,30 @@ const SEED_SCRIPT = (tab) => `(() => {
     });
 })();`;
 
+// [#481] 逐次记下 #content[data-tab] 的变化:只看最后停在哪一页的话,闪回去又闪回来是看不见的。
+const RECORD_TABS = IN(`
+    w.__tabLog = [];
+    const c = q("#content");
+    const set = c.setAttribute;
+    if (!w.__tabHook) {
+        w.__tabHook = true;
+        c.setAttribute = function (n, v) {
+            if (n === "data-tab" && v !== c.getAttribute(n))
+                w.__tabLog.push({ tab: v, t: w.performance.now() });
+            return set.call(this, n, v);
+        };
+    }
+    return true;
+`);
+const TAB_LOG = IN(`return w.__tabLog;`);
+// 宿主发来一份 active_tab 为 tab 的 state(不经页面点击)。
+const EMIT_HOST_TAB = (tab) => `(() => {
+    const { ctl } = window.__SCVB_PREVIEW__;
+    ctl.model.snapshot.ui.active_tab = ${JSON.stringify(tab)};
+    ctl.emit("scvb.state", { full: false, ui: { active_tab: ${JSON.stringify(tab)} } });
+    return true;
+})()`;
+
 async function open(label, seedTab) {
     newBucket(label);
     let scriptId = null;
@@ -577,6 +607,75 @@ try {
     await expectTab("④ 重开", "tracks");
     eq(await evaluate(UP_CALLS), [], "④ 重开装载全程零次上行");
     assertClean("④ 重开");
+
+    // =========================================================================
+    log("=== ⑤ 连点两个 tab ⇒ 不被前一次点击的迟到回声拉回去(#481)===");
+    await open("⑤ 连点", "master");
+    await evaluate(RECORD_TABS);
+    await evaluate(
+        IN(`q('[data-tab-btn="tracks"]').click();
+            w.setTimeout(() => q('[data-tab-btn="wave"]').click(), 100);
+            return true;`),
+    );
+    check(
+        await waitFor(`${HOST_TAB} === "wave"`, 6000),
+        "⑤ 两次点击都到了宿主",
+    );
+    await sleep(1500); // 两份回声(各 250ms)与确认时限都已过去
+    eq(
+        (await evaluate(TAB_LOG)).map((e) => e.tab),
+        ["tracks", "wave"],
+        "⑤ 切页记录只有用户点的两步",
+    );
+    await expectTab("⑤ 连点", "wave");
+
+    // =========================================================================
+    log("=== ⑥ 宿主自己换 tab(没有本地点击)⇒ 页面照旧立刻跟随 ===");
+    await evaluate(RECORD_TABS);
+    await evaluate(EMIT_HOST_TAB("settings"));
+    const followed = await evaluate(TAB_LOG);
+    eq(
+        followed.map((e) => e.tab),
+        ["settings"],
+        "⑥ state 一到就切页(同步,不等确认时限)",
+    );
+    eq(
+        await evaluate(UP_CALLS),
+        ["tracks", "wave"],
+        "⑥ 跟随宿主不上行(仍只有 ⑤ 的两次)",
+    );
+
+    // =========================================================================
+    log("=== ⑦ 点击得不到确认 ⇒ 先留在用户点的页,限时后以 state 为准 ===");
+    await evaluate(`(() => {
+        // 宿主收下调用但不写 state:确认永远不来。
+        window.__SCVB_PREVIEW__.mock.setActiveTab = () => ({ ok: true });
+        return true;
+    })()`);
+    await evaluate(RECORD_TABS);
+    await evaluate(
+        IN(`q('[data-tab-btn="master"]').click();
+            window.setTimeout(() => { ${EMIT_HOST_TAB("tracks")}; }, 200);
+            return true;`),
+    );
+    check(
+        await waitFor(`((${TAB_LOG}) || []).length >= 2`, 6000),
+        "⑦ 限时到了页面会离开没被确认的页",
+    );
+    const unconfirmed = await evaluate(TAB_LOG);
+    eq(
+        unconfirmed.map((e) => e.tab),
+        ["master", "tracks"],
+        "⑦ 先是用户点的页,然后是 state 的页",
+    );
+    const heldMs =
+        unconfirmed.length > 1 ? unconfirmed[1].t - unconfirmed[0].t : 0;
+    check(
+        heldMs >= 900,
+        `⑦ 200ms 时到的 state 没有立刻切页(实得停留 ${Math.round(heldMs)}ms,应 ≥ 900)`,
+    );
+    await expectTab("⑦ 无确认", "tracks");
+    assertClean("⑤–⑦");
 } catch (e) {
     fail++;
     console.log(`  [FAIL] 冒烟过程抛错:${e && e.message ? e.message : e}`);
