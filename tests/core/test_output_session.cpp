@@ -2367,6 +2367,69 @@ TEST_CASE("#473:导出之前就没了的 Input,两拍之后不读", "[output][se
     CHECK(r.out.offlineInjectMask() == kCh3Bit);
 }
 
+// 又一头的边界:Input 在导出中途没了、槽没释放(进程崩了)。
+// 判定里还留着它,靠的是写头不动:写头之后的块读不到。
+// 环是循环用的,写头之后那些位置上还躺着上一圈的声音,当成这一块读出来就混进文件了。
+TEST_CASE("#473:导出中途没了的 Input,写头之后的块不读", "[output][session][SL254][473]")
+{
+    scvb::SegmentBackendInProcess::resetAll();
+    OfflineStartRig r;
+    constexpr std::int64_t kRing = scvb::kDefaultRingFrames;
+    static constexpr int kBlock = 16;
+    const auto writeBlock = [&r](std::int64_t t0, float value) {
+        std::fill(std::begin(r.buf), std::end(r.buf), value);
+        scvb::AudioRing::write(r.in.audioRing().acquire(), t0, r.buf, kBlock);
+    };
+    std::int64_t pos = 0;
+    for (; pos < kRing; pos += kBlock)
+    {
+        writeBlock(pos, 0.5f); // 上一圈的声音
+    }
+
+    // 正常导出几块:Input 写一块,Output 读一块,读到了就置位。
+    scvb::u64 now = 1200;
+    std::array<float, kBlock> rd{};
+    const auto outputRuns = [&] {
+        rd.fill(0.0f);
+        const bool judged = (r.out.offlineInjectMask() & kCh3Bit) != 0;
+        const bool got = judged && r.out.mixSource(3).read(pos, rd.data(), kBlock, 1, pos + kBlock);
+        r.out.offlineConfirmInjected(got ? kCh3Bit : 0u);
+        r.out.bumpBlockCounter();
+        pos += kBlock;
+        now += 40;
+        r.out.tick(now);
+        return got;
+    };
+    for (int i = 0; i < 4; ++i)
+    {
+        writeBlock(pos, 0.25f);
+        r.in.heartbeat(now);
+        REQUIRE(outputRuns());
+        REQUIRE(rd[0] == 0.25f);
+    }
+    REQUIRE(r.probe.connectedMask() == kCh3Bit);
+
+    // Input 从这里起没了:不写,也不刷心跳,槽还占着。先走过心跳还新鲜的那一段,再走过连续陈旧的那一段。
+    REQUIRE(r.probe.inputSlot(3)->state.load() != 0); // 前置:槽还占着
+    const scvb::u64 gone = now;
+    int blocksRead = 0;
+    int blocksDroppedFromVerdict = 0;
+    float loudest = 0.0f;
+    while (now < gone + 2 * scvb::kStaleDisplayMs)
+    {
+        blocksRead += outputRuns() ? 1 : 0;
+        blocksDroppedFromVerdict += r.out.offlineInjectMask() == kCh3Bit ? 0 : 1;
+        for (const float v : rd)
+        {
+            loudest = std::max(loudest, std::abs(v));
+        }
+    }
+    CHECK(blocksRead == 0);
+    CHECK(loudest == 0.0f);
+    CHECK(blocksDroppedFromVerdict == 0); // 判定一直留着它,上面读不到不是因为没去读
+    CHECK(r.probe.connectedMask() == 0);
+}
+
 TEST_CASE("SL-254:实时下心跳陈旧当拍就撤", "[output][session][SL254]")
 {
     scvb::SegmentBackendInProcess::resetAll();
