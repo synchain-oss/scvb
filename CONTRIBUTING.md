@@ -86,10 +86,10 @@ pwsh scripts/gates.ps1 -Quick -BuildDir build-mine               # 跳过 plugin
 只改文档时,请至少跑一次死链检查:
 
 ```powershell
-npx --yes markdown-link-check -c .markdown-link-check.json -q CONTRIBUTING.md docs/*.md
+node scripts/check-dead-links.mjs
 ```
 
-配置必须用 `-c` 显式传 —— markdown-link-check 的 **CLI 不会自动发现** `.markdown-link-check.json`(自动读配置的是它的 GitHub Action wrapper);而且不给文件参数它会转去读 stdin,看起来就是卡住。
+与 CI 是同一条命令:查全仓的 markdown,临时网络故障会自己重试。别直接一次给 `markdown-link-check` 传多个文件 —— 它遇到第一个有死链的文件就停,后面的不查。
 
 ## 7. 评审流程与期望响应时间
 

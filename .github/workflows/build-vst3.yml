@@ -331,7 +331,16 @@ jobs:
 
       - name: Clone JUCE (shallow, pinned)
         if: steps.juce-cache.outputs.cache-hit != 'true'
-        run: git clone --depth 1 --branch $env:JUCE_TAG https://github.com/juce-framework/JUCE.git "${{ github.workspace }}/JUCE"
+        shell: pwsh
+        run: |
+          $juce = "${{ github.workspace }}/JUCE"
+          foreach ($wait in 5, 15, 30, 0) {
+            git clone --depth 1 --branch $env:JUCE_TAG https://github.com/juce-framework/JUCE.git $juce
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if (Test-Path $juce) { Remove-Item -Recurse -Force $juce }
+            if ($wait) { Write-Host "::warning::git clone JUCE failed, retrying in ${wait}s"; Start-Sleep $wait }
+          }
+          Write-Error "git clone JUCE $env:JUCE_TAG failed 4 times"; exit 1
 
       # 2) [V-3 定论] SCVB 零 vcpkg 依赖 —— 共享内存,无 ixwebsocket(那是 Bridge 的 WebSocket 依赖),
       #    故删掉 Setup vcpkg step 与 -DCMAKE_TOOLCHAIN_FILE/-DVCPKG_TARGET_TRIPLET,CI 提速。
@@ -341,7 +350,10 @@ jobs:
         shell: pwsh
         run: |
           $exe = "$env:RUNNER_TEMP\MicrosoftEdgeWebView2Setup.exe"
-          Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $exe
+          # 本文件的下载都用 curl.exe:Invoke-WebRequest 默认不重试,它的 -MaximumRetryCount 又不管连不上。
+          # --retry-all-errors 不能省,理由见 build-macos.yml 的 pluginval 下载。
+          curl.exe -fSL --no-progress-meter --retry 5 --retry-all-errors --retry-max-time 300 --connect-timeout 20 -o $exe "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+          if ($LASTEXITCODE -ne 0) { Write-Error "WebView2 Runtime 下载失败(curl 退出码 $LASTEXITCODE)"; exit 1 }
           Start-Process $exe -ArgumentList "/silent","/install" -Wait
           echo "WEBVIEW2_USER_DATA_FOLDER=$env:RUNNER_TEMP\wv2ud" >> $env:GITHUB_ENV
 
@@ -415,7 +427,8 @@ jobs:
           if (-not $ver -or -not $want) { Write-Error "空的 .sccache-version / .sccache-sha256"; exit 1 }
           $name = "sccache-v$ver-x86_64-pc-windows-msvc"
           $zip  = Join-Path $env:RUNNER_TEMP "$name.zip"
-          Invoke-WebRequest "https://github.com/mozilla/sccache/releases/download/v$ver/$name.zip" -OutFile $zip
+          curl.exe -fSL --no-progress-meter --retry 5 --retry-all-errors --retry-max-time 300 --connect-timeout 20 -o $zip "https://github.com/mozilla/sccache/releases/download/v$ver/$name.zip"
+          if ($LASTEXITCODE -ne 0) { Write-Error "sccache 下载失败(curl 退出码 $LASTEXITCODE)"; exit 1 }
           $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           if ($got -ne $want) { Write-Error "sccache 校验和不符: want=$want got=$got"; exit 1 }
           $dest = Join-Path $env:RUNNER_TEMP "sccache"
@@ -540,7 +553,8 @@ jobs:
       - name: Download pluginval
         shell: pwsh
         run: |
-          Invoke-WebRequest "https://github.com/Tracktion/pluginval/releases/download/$env:PLUGINVAL_TAG/pluginval_Windows.zip" -OutFile pluginval.zip
+          curl.exe -fSL --no-progress-meter --retry 5 --retry-all-errors --retry-max-time 300 --connect-timeout 20 -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/$env:PLUGINVAL_TAG/pluginval_Windows.zip"
+          if ($LASTEXITCODE -ne 0) { Write-Error "pluginval 下载失败(curl 退出码 $LASTEXITCODE)"; exit 1 }
           Expand-Archive pluginval.zip -DestinationPath pluginval
 
       - name: Validate all VST3 bundles
