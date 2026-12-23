@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // 死链检查(CI 的 docs-truth 末步)。要联网,所以本地 gates 不跑它。
 //
 // 逐个文件调用钉版的 markdown-link-check,把死链分两类:
@@ -52,11 +53,13 @@ function runChecker(file, config) {
 async function linksIn(file, config) {
     const { code, out } = await runChecker(file, config);
     const dead = new Map();
-    for (const m of out.matchAll(/\[✖\]\s+(\S+)\s+→\s+Status:\s*(\d+)/g))
+    for (const m of out.matchAll(/\[✖\]\s+(.+?)\s+→\s+Status:\s*(\d+)/g))
         dead.set(m[1], Number(m[2]));
     if (code !== 0 && dead.size === 0)
         throw new Error(`${CHECKER} 退出码 ${code},输出里没有死链行:\n${out}`);
-    const alive = new Set([...out.matchAll(/\[✓\]\s+(\S+)/g)].map((m) => m[1]));
+    const alive = new Set(
+        [...out.matchAll(/\[✓\]\s+(.+?)\s*(?:→.*)?$/gm)].map((m) => m[1]),
+    );
     return { dead, alive };
 }
 
@@ -136,11 +139,13 @@ async function selfTest() {
     const hits = {};
     const server = createServer((req, res) => {
         const n = (hits[req.url] = (hits[req.url] ?? 0) + 1);
+        if (req.url === "/reset-always") return req.socket.destroy();
         if (req.url === "/reset-once" && n <= 2) return req.socket.destroy(); // 连接断掉 → Status 0
         const code = {
             "/ok": 200,
             "/reset-once": 200,
             "/flaky": n <= 2 ? 503 : 200,
+            "/flaky2": n <= 2 ? 503 : 200,
             "/down": 504,
             "/down?a=(b)&c=d": 504,
             "/gone": 410,
@@ -191,6 +196,24 @@ async function selfTest() {
             "一直 504 的重试用尽后判红",
             await run([md("down.md", "/down", "/down?a=(b)&c=d")]),
             ["/down 504 x4", "/down?a=(b)&c=d 504 x4"],
+        );
+        expect(
+            "一直连不上的重试用尽后判红",
+            await run([md("reset.md", "/reset-always")]),
+            ["/reset-always 0 x4"],
+        );
+        const space = join(dir, "space.md");
+        writeFileSync(space, `[x](<no such file.md>)\n\n[y](${base}/flaky2)\n`);
+        const mixed = await check({
+            files: [space],
+            config,
+            waits: [0, 0, 0],
+            log: () => {},
+        });
+        expect(
+            "含空格的死链与临时故障在同一个文件里,不漏",
+            mixed.map((f) => `${decodeURI(f.url ?? "error")} x${f.tries}`),
+            ["no such file.md x1"],
         );
         expect(
             "前一个文件有死链,后一个照样查到",

@@ -1058,6 +1058,7 @@ jobs:
           zip="$RUNNER_TEMP/pluginval_macOS.zip"
           # --retry-all-errors 不能省:只写 --retry 时,curl 只在退出码 22 上重试 5xx;runner 的 curl 遇到 504 报的是
           # 56,一次就红。不写 --retry-delay,停顿按 1、2、4、8、16 秒变长。用尽后照样非零退出。
+          curl --version
           curl -fSL --no-progress-meter --retry 5 --retry-all-errors --retry-max-time 300 --connect-timeout 20 -o "$zip" "https://github.com/Tracktion/pluginval/releases/download/$PLUGINVAL_TAG/pluginval_macOS.zip"
           rm -rf "$RUNNER_TEMP/pluginval"
           mkdir -p "$RUNNER_TEMP/pluginval"
