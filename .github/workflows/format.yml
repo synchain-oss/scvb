@@ -438,6 +438,7 @@ jobs:
         #
         # 逐文件调用与重试都在脚本里(见它的头注):连不上与 5xx 停一停再重查,次数和总停顿都有上限,用尽仍不通
         # 判红;404 / 410 当场判红。先跑自测(本地 HTTP 服务,核两个方向),再查全仓。
+        timeout-minutes: 20 # 平时两三分钟;检查器的下级进程挂住时由这里兜底
         run: |
           node scripts/check-dead-links.mjs --self-test
           node scripts/check-dead-links.mjs

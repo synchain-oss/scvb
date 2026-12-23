@@ -41,6 +41,8 @@ function runChecker(file, config) {
             },
         );
         let out = "";
+        child.stdout.setEncoding("utf8"); // 多字节的 ✖ / ✓ / → 可能被分块切开
+        child.stderr.setEncoding("utf8");
         child.stdout.on("data", (d) => (out += d));
         child.stderr.on("data", (d) => (out += d));
         child.on("error", (e) => done({ code: -1, out: `${out}\n${e}` }));
