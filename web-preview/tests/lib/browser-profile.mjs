@@ -23,14 +23,24 @@ const REMOVE_STEP_MS = 50;
 // 「还有人占着 / 还在写」这一类才值得等;别的错误等也没用。
 const BUSY = new Set(["EBUSY", "EPERM", "EACCES", "ENOTEMPTY"]);
 
-/** 在系统临时目录下建一个本次专用的浏览器配置目录,并记下它归本进程所有。 */
+/**
+ * 在系统临时目录下建一个本次专用的浏览器配置目录,并记下它归本进程所有。
+ *
+ * ⚠ `prefix` 必须在**调用处**写成 `"scvb-<套名>-"` 这样的双引号字面量:`scripts/gates.ps1`(3e)
+ * 与 `.github/workflows/format.yml` 靠抓源码里的这个字面量,把残留的浏览器进程归到具体某一套。
+ * 改成变量、模板串或在这里自动拼,那道归属判断就会失效(残留只报不判负)。
+ */
 export function createProfileDir(prefix) {
     const dir = mkdtempSync(join(tmpdir(), prefix));
     owned.add(dir);
     return dir;
 }
 
-/** 结束**本脚本 spawn 出来的**这棵浏览器进程树。已退出 / 没起来过则什么都不做。 */
+/**
+ * 结束**本脚本 spawn 出来的**浏览器。已退出 / 没起来过则什么都不做。
+ * Windows 上结束整棵进程树;POSIX 上只给主进程发信号,子进程与它断开后自己退 ——
+ * 那一小段时间里目录可能还在被写,由下面 removeDir 的轮询兜住。
+ */
 function killTree(child) {
     // exitCode / signalCode 都还空着 ⇒ node 仍持有这个进程的句柄,pid 不会被系统挪给别人。
     if (!child?.pid || child.exitCode !== null || child.signalCode !== null)

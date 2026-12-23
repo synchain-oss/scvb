@@ -119,7 +119,7 @@ jobs:
         # 没命中过 —— 它今天「碰巧正确」只是因为那 6 套的文件名都是 `-page.mjs`,
         # 第一条 glob 兜住了。这正是 `Test-ScvbPageSuite` 头注点名的那个形态:
         # 「只认单一写法会被 prettier 换引号静默绕过」。
-        # 前缀同样不写死,从各套自己的 `mkdtempSync(join(tmpdir(), "scvb-…-"))` 字面量读;
+        # 前缀同样不写死,从各套自己的 `createProfileDir("scvb-…-")` 字面量读;
         # 并且**照抄 gates 那边的自检**:判出来的套里有解析不出前缀的,出声。
         if: always() # 冒烟红了才更该看有没有残留,别让 `exit $fail` 把这一步跳过去
         run: |

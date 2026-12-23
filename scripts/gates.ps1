@@ -1046,7 +1046,7 @@ finally {
   #     它们可能是别的 agent、别的 worktree、或用户自己的无头进程。拿它们判负就是
   #     「一条可能永远为真的警告」,与 SL-301 第一版把用户浏览器算进来是同一个毛病。
   #
-  # 前缀**不写死在这里**:从各套源码自己的 `mkdtempSync(join(tmpdir(), "scvb-…-"))`
+  # 前缀**不写死在这里**:从各套源码自己的 `createProfileDir("scvb-…-")`
   # 字面量里读出来(单一真源)。套改了自己的前缀,这里自动跟上;抄一份写死就会漂,
   # 而漂了之后判据只会**静默地归不到套** —— 又一条「降级不可见」。
   if ($script:SmokeLockTaken -and $script:SmokeLockOk -and -not $NoIpcLock) {
@@ -1061,7 +1061,7 @@ finally {
       }
     }
     # **判据自检**(复审指出):`Test-ScvbPageSuite` 是并集判据,完全可以判出一个**没有**
-    # `mkdtempSync(join(tmpdir(), "scvb-…-"))` 双引号字面量的页面级套(有人把 udd 构造抽进
+    # `createProfileDir("scvb-…-")` 双引号字面量的页面级套(有人把前缀也抽进
     # 共享 helper、或改写成单引号)。真发生时 `$uddOwner` 里就少了那一套,归属层**对它整个
     # 失效**,它的残留会悄悄落进兜底层的「只报不判负」—— 正是本卡要治的「静默归不到套」。
     # 「每套各恰好一个前缀」是**当下事实,不是不变式**:两边现在相等,分叉时没人会发现。
@@ -1069,7 +1069,7 @@ finally {
       ForEach-Object { $_.Name })
     if ($uddMissing.Count -gt 0) {
       Write-Host ("  [ipc-lock] ⚠ 这几套解析不出 scvb- 前缀,归属层对它们失效(残留只会落进「只报不判负」):{0}" -f ($uddMissing -join '、')) -ForegroundColor Yellow
-      Write-Host '         判据靠的是各套源码里的 mkdtempSync(join(tmpdir(), "scvb-…-")) 双引号字面量;改写法就要同步改这里的正则。' -ForegroundColor Yellow
+      Write-Host '         判据靠的是各套源码里的 createProfileDir("scvb-…-") 双引号字面量;改写法就要同步改这里的正则。' -ForegroundColor Yellow
     }
     # 枚举写成一份(两次核对共用):第一次看有没有,睡 3 秒后再核一次定论。
     $enumLeftover = {

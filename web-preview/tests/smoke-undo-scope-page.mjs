@@ -425,6 +425,7 @@ const IN_ASYNC = (js) => `(async () => {
 // 条件 = 字体加载完,且画布位置与尺寸**连续两帧不变**。只等 `document.fonts.ready` 不够:
 // 实测它变成 loaded 之后画布还会再动一次。等不到就抛错,不带着一个不可靠的坐标往下走。
 const SETTLED = `{
+    w.__undoScopeDown = null; // 清掉上一次按下的记录:这次若没进 iframe,downInfo 要显示 null
     const box = () => {
         const b = c.getBoundingClientRect();
         return [b.left, b.top, b.width, b.height].join(",");
@@ -1762,6 +1763,7 @@ try {
             const bell = pts.find((p) => p[2] === "bell");
             if (!bell) return null;
             const c = gb("master-pancurve-canvas");
+            ${SETTLED}
             const r = c.getBoundingClientRect();
             const fr = f.getBoundingClientRect();
             return {
@@ -1779,7 +1781,10 @@ try {
                 const wrap = q('.curve-toolbar__q');
                 return qs && wrap && !wrap.hidden ? "ok" : "不可用";`),
         );
-        check(ready === "ok", `(n3)Q 滑杆可用(实得 ${ready})`);
+        check(
+            ready === "ok",
+            `(n3)Q 滑杆可用(实得 ${ready};${await downInfo(nXY)})`,
+        );
         // ⚠ mock 的 §2.1 回声默认晚 250ms(SL-357),比 140ms 防抖窗长 ⇒ 定时器会**先于**
         // 回声开火,那一档由引擎按版本号拒掉(SL-451;见 smoke-pancurve-live-page ⑤b),不是本格
         // 要测的东西。临时把回声切成同步(`caps.syncStateEcho`,壳页会话上的 mock 模型),

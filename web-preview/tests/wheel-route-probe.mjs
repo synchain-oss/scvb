@@ -29,7 +29,6 @@
 // 退出码:0 = 量完并打印;2 = 本机没有 Chrome/Edge;3 = 页面没起来。
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
 import {
     createProfileDir,
     disposeBrowserOnExit,
