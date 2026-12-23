@@ -268,6 +268,21 @@ struct Rig
         return false;
     }
 
+    // 等到注入在、逐轨 fade 到 1、busXfade 稳在替换态:先等 Output 真读到这一轨,再走完两条 80ms 淡入。
+    //
+    // 用例要量 Output 的波形或幅度时用它。只写 `waitUntilInjected` + 定长跑块不够:注入要等 Input 的 muted 确认位
+    // 或 200ms(真实时间),而跑 40 块只泵 80ms 消息。主线程一卡,注入就落在最后一次泵里,被测的那一块从两条淡入的
+    // 0 起混(SL-523 的 0.7669 就是这么来的)。淡入按样本推进,读到之后 40 块(两条淡入各 7.5 块)是确定的,不看机器快慢。
+    bool waitUntilMixSettled(float amplitude = 0.5f)
+    {
+        if (!waitUntilInjected() || !waitUntilOutputReads(amplitude))
+        {
+            return false;
+        }
+        runBlocks(40, amplitude);
+        return true;
+    }
+
     // [SL-222] 等到**音频真的在流**(本轨电平量得到东西)。
     //
     // `waitUntilInjected` 只保证**控制面**通了:slot claim + 心跳新鲜。它不保证
@@ -15297,8 +15312,7 @@ TEST_CASE("HOST SL-487:宿主块长超过 prepare 预算,整块含尾段都被�
 {
     Rig r;
     r.ph.playing = true;
-    REQUIRE(r.waitUntilInjected());
-    r.runBlocks(40, 0.5f); // 跑稳:注入在、busXfade 稳在替换态(80ms = 7.5 块)
+    REQUIRE(r.waitUntilMixSettled());
 
     constexpr int kBig = kBlock * 4 + 100; // 非整数倍:最后一段不满,边界算错也会露出来
     juce::AudioBuffer<float> outBig{2, kBig};
@@ -15443,8 +15457,7 @@ TEST_CASE("HOST SL-523:Input 与 Output 都收超长块,尾段按时间线位置
 {
     Rig r;
     r.ph.playing = true;
-    REQUIRE(r.waitUntilInjected());
-    r.runBlocks(40, 0.5f); // 跑稳:注入在、busXfade 稳在替换态
+    REQUIRE(r.waitUntilMixSettled());
 
     juce::AudioBuffer<float> inBig{2, kSl523Big};
     juce::AudioBuffer<float> outBig{2, kSl523Big};
@@ -15482,8 +15495,9 @@ TEST_CASE("HOST SL-523:跨零点的超长块,0 之后的每一段都写进环", 
         {
             Rig r;
             r.ph.playing = true;
-            REQUIRE(r.waitUntilInjected());
-            r.runBlocks(40, 0.5f);
+            // 先稳在替换态:注入若恰好从这一块才开始,逐轨 fade 与总线交叉都从 0 起,第一窗的包络是二次的,
+            // 相关只有 0.767 / 0.744(t0 = -512 / -100),与写环对不对无关。
+            REQUIRE(r.waitUntilMixSettled());
 
             juce::AudioBuffer<float> inBig{2, kSl523Big};
             juce::AudioBuffer<float> outBig{2, kSl523Big};
