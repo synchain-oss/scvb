@@ -20,7 +20,8 @@ name: Build & Validate
 #         里程碑 PR 上默认只在碰了 native 时跑快档,带 `ci/mac-full` 才是全档;push→`dev` 的 mac 是
 #         全档(见下面「mac 两档」)。
 #   重档  **出包前硬门**:`workflow_dispatch`(input `ref`,默认 `dev`)必须跑一次
-#         并绿,才允许打包。主支线合并之后,这是唯一的机器编译证据 —— push→`feature/**`
+#         并绿,才允许打包。子 PR 合进主支线之后、主支线进 `dev` 之前,这是合并后那棵树
+#         唯一的机器编译证据 —— push→`feature/**`
 #         触发已在本卡撤掉(每次子 PR 合入都冷编译 20 分钟,正是用户要省掉的那笔)。
 #   逃生口 **子 PR** 打上 `ci/full` 标签即照跑全量:打上那一次由 label-build.yml 起,之后每次推送由本文件的
 #         job `if:` 判标签。**[SL-283] 之后它的用途收窄了**:碰了 native 路径的子 PR
