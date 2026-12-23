@@ -64,7 +64,7 @@ jobs:
           # ② fork PR(J31/J41):允许,但不得用长期分支名伪装晋升;不强制 feat/*|feature/* 命名。
           if [ "$HEAD_REPO" != "$THIS_REPO" ]; then
             case "$HEAD" in
-              dev|stage|staging|prod|feature/v1|feature/extraction)
+              dev|stage|staging|prod)
                 echo "::error::Fork PR head branch must not be named '$HEAD' (reserved long-lived branch name)."
                 exit 1 ;;
             esac

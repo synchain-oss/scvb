@@ -196,7 +196,7 @@ jobs:
           # ⚠ 这一行还有**第二个**作用,而且不写出来没人猜得到:它决定 `origin/<base_ref>`
           # 这个 remote-tracking ref **存不存在**。actions/checkout 只有在 depth=0 时才用
           # `+refs/heads/*:refs/remotes/origin/*`;给任何正数(含 50)时,PR 事件只拉
-          # `refs/remotes/pull/<n>/merge`,仓里**根本不会有** `refs/remotes/origin/feature/v1`,
+          # `refs/remotes/pull/<n>/merge`,仓里**根本不会有** `refs/remotes/origin/<base 分支>`,
           # 下面那步的 SCVB_CHANGELOG_BASE 会直接解析不出来。也就是说这一行不是「拉深一点」,
           # 是「**拉到别的分支**」。嫌慢的人最可能改成 `fetch-depth: 50` —— 那会先撞浅克隆那道
           # 判据(红);要是有人把浅克隆判据也一起放宽,就会掉进这第二个坑(#197 复审【建议】)。
@@ -383,8 +383,8 @@ jobs:
         # 把后一种可能单独照出来。
         # ⚠ 这一步**也要**透传 base:自测最后一组用的是**真 CHANGELOG + 真提交标题**
         # (「从未合并的 #83 必须恒绿」那条),同样会走「解析不出 base ref ⇒ 判负」。
-        # 不给的话它会退回脚本里写死的 `origin/feature/v1` —— 于是同一个 job 里两步量的是
-        # 两个 base,而且等 v1 收口、该分支被删,这一步会对每个 PR 硬红在 required check 上
+        # 不给的话它会退回脚本里的默认值 `origin/dev` —— 于是子 PR 的同一个 job 里两步量的是
+        # 两个 base。默认值以前写的是一条功能支线,它一删这一步就会对每个 PR 硬红在 required check 上
         # (#197 复审第 3 轮【重要】:第 1 轮那条建议原先只落实到了两步中的一步)。
         env:
           SCVB_CHANGELOG_BASE: origin/${{ github.base_ref || github.ref_name }}
@@ -399,8 +399,8 @@ jobs:
         # 与 scripts/gates.ps1 的 Gate 3i 跑**同一条命令**(自测那步同理),纪律同该 gate 头注:
         # 只挂 CI 不挂本地,改判据的人本地全绿、推上去才红;反过来也一样。
         # base 从事件里取,不写死分支名:本 job 也挂 `pull_request → dev` 与
-        # `push → dev / feature/**`,而把 `origin/feature/v1` 写进判据的话,等 v1 收口、
-        # 该分支被删,所有 run 会一起硬红在「解析不出 base ref」上(#197 复审【建议】①)。
+        # `push → dev / feature/**`,而把一条功能支线的名字写进判据的话,等它收口、
+        # 被删,所有 run 会一起硬红在「解析不出 base ref」上(#197 复审【建议】①)。
         # `base_ref` 只在 pull_request 事件上有值,push 事件回落 `ref_name`(即被推的分支)。
         env:
           SCVB_CHANGELOG_BASE: origin/${{ github.base_ref || github.ref_name }}

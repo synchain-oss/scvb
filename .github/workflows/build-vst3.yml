@@ -19,8 +19,9 @@ name: Build & Validate
 #   中档  里程碑 PR(base=`dev`)与 push→`dev`:Windows 照跑全量,与本工作流历史行为一致。mac 在
 #         里程碑 PR 上默认只在碰了 native 时跑快档,带 `ci/mac-full` 才是全档;push→`dev` 的 mac 是
 #         全档(见下面「mac 两档」)。
-#   重档  **出包前硬门**:`workflow_dispatch`(input `ref`,默认 `feature/v1`)必须跑一次
-#         并绿,才允许打包。这是 feature/v1 主支线唯一的机器编译证据 —— push→`feature/**`
+#   重档  **出包前硬门**:`workflow_dispatch`(input `ref`,默认 `dev`)必须跑一次
+#         并绿,才允许打包。子 PR 合进主支线之后、主支线进 `dev` 之前,这是合并后那棵树
+#         唯一的机器编译证据 —— push→`feature/**`
 #         触发已在本卡撤掉(每次子 PR 合入都冷编译 20 分钟,正是用户要省掉的那笔)。
 #   逃生口 **子 PR** 打上 `ci/full` 标签即照跑全量:打上那一次由 label-build.yml 起,之后每次推送由本文件的
 #         job `if:` 判标签。**[SL-283] 之后它的用途收窄了**:碰了 native 路径的子 PR
@@ -42,8 +43,8 @@ name: Build & Validate
 #         (`gh pr create --label`),opened 的 run 可能再跑一份 mac,想省这一份就 PR 开好之后再打。
 #
 # 分支保护 required contexts 不由本卡改(用户待办)。2026-12 核对:`dev` 的 required contexts 是
-# `build-and-validate` / `docs-truth` / `branch-gate` / `web-smoke`;`feature/v1` 的只有两个 review bot
-# (`pr-agent / pr-agent`、`claude-pr-review / review`)。被 `if:` 跳过的 job 照样留一条 conclusion 为
+# `build-and-validate` / `docs-truth` / `branch-gate` / `web-smoke`;新开的主支线
+# `feature/<名字>` 不设必需检查。被 `if:` 跳过的 job 照样留一条 conclusion 为
 # skipped 的 check run,GitHub 把它当作通过。所以子 PR 上本 job 跑不跑都不卡 pending;dev PR 的每个事件
 # 都真的跑本 job。**本文件因此不监听标签事件**(#498):标签 run 里本 job 会被跳过,同一个 head SHA 上多出一条
 # skipped 的 `build-and-validate`,可能盖住 Windows 的红。标签入口在 label-build.yml,那边的检查名带调用方前缀。
@@ -60,9 +61,9 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "要构建的 ref(出包前批次全量;默认主支线)"
+        description: "要构建的 ref(出包前批次全量;不填就是 dev)"
         required: false
-        default: feature/v1
+        default: dev
   # [T40] release.yml 以 reusable workflow 调用本文件,发版构建与出包硬门走同一份配方(不复制步骤)。
   # 被调用时 `github` 上下文属于**调用方**:event_name 是 `push`、ref 是 `refs/tags/v…` ——
   # 所以 detect-native 直通(非 pull_request)、build-and-validate 的 `if:` 为真、checkout 取 tag
@@ -274,7 +275,7 @@ jobs:
 
       # 0) 版本单一真源:JUCE / pluginval 版本只存在于仓库根的 .juce-version / .pluginval-version
       #    (12 §6.3 / D-12)。workflow 里不再硬编码 JUCE / pluginval 版本号字面量。
-      #    同时算出 artifact 名用的 ref slug —— feature/v1 带斜杠,
+      #    同时算出 artifact 名用的 ref slug —— `feature/<名字>` 带斜杠,
       #    而 upload-artifact@v4 直接拒绝含 '/' 的 artifact 名。
       - name: Resolve pinned versions & ref slug
         shell: pwsh
@@ -300,7 +301,7 @@ jobs:
           if ($missing.Count -gt 0) {
             Write-Error ("被构建的 ref 上缺少钉版文件:" + ($missing -join ', ') +
               "。workflow_dispatch 的 workflow 定义来自发起 run 的 ref,而源码来自 input ref —— " +
-              "把 input 指到含这些文件的 ref(通常是已合并的 feature/v1),或先把它们合进目标分支。")
+              "把 input 指到含这些文件的 ref(通常是 dev),或先把它们合进目标分支。")
             exit 1
           }
           $juce = (Get-Content .juce-version -Raw).Trim()
@@ -599,7 +600,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          # 用 REF_SLUG 而不是原始 ref:feature/v1 含 '/',upload-artifact@v4 会直接
+          # 用 REF_SLUG 而不是原始 ref:`feature/<名字>` 含 '/',upload-artifact@v4 会直接
           # 报 Invalid artifact name。
           name: SCVB-VST3-win64-preview-${{ env.REF_SLUG }}-${{ env.BUILT_SHA }}
           path: build/**/*.vst3
