@@ -21,7 +21,7 @@ jobs:
       contents: read        # pr-agent 要读 PR 文件与 .pr_agent.toml
       issues: write
       pull-requests: write
-    uses: Synchain-oss/ci-workflows/.github/workflows/pr-agent.yml@746e86640f44c5b0d352b2b27e6f29931e315f45 # v2.2.0
+    uses: Synchain-oss/ci-workflows/.github/workflows/pr-agent.yml@c28af56ef0570f9ef1cc6beecc9d5bdf9a330c87 # v2.3.0
     with:
       provider: opencode-go
       # 同一个 PR 上还有 pr-agent-claude 那一路。持久模式会改「最新一条带 pr-agent 标记的评论」，不管是哪一路写的，
