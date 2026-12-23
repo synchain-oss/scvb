@@ -15,6 +15,7 @@
 // 置位后等该轨 muted 确认位或延迟 ≥200ms(先到者)才置 injectMask 位([A] 按 injectMask 混音;
 // 走带刚起、[M] 还没看到的那几块 [A] 自己看 muted 确认位,见 noteBlockTransport)。
 // 停摆看门狗的 hold 掩码(KI-6,CtrlPlane::watchdogHoldMask)里的轨一律不算 CH_ONLINE:不置位、不注入。
+// 离线渲染不看 hold:跳闸只清位,[A] 接着读、读到就置位(#473,IPC_CONTRACT §4 [J95①] 注)。
 // [A-8] E2「挂起 ≠ 掉线」:走带在跑时,CH_SUSPENDED(写头冻结)不再让轨掉线 —— 其余在线条件
 // (槽活跃 ∧ 心跳新鲜 ∧ 采样率一致 ∧ 已绑定 ∧ 没被判持续读不到 ∧ 不在 hold 里)都成立就保留 connected_mask 位与
 // inject 位;走带停住时仍按 500ms 规则掉线。保持在线的挂起轨另报进 stalledMask(),[A] 据此判「注入轨
@@ -442,6 +443,8 @@ private:
     // [M] per-channel 状态。
     std::array<bool, kMaxChannels> onlinePrev_{};
     std::array<bool, kMaxChannels> hbStalePrevTick_{}; // 离线:上一拍这一轨心跳已陈旧,见 evaluateChannels
+    // 最近一拍实时判定的时刻,见 evaluateChannels 的 offlineFrom。
+    u64 lastRealtimeTickMs_ = 0;
     std::array<u64, kMaxChannels> onlineSinceMs_{};
     std::array<u64, kMaxChannels> misalignedSinceMs_{};
     std::array<u32, kMaxChannels> lastGapCount_{};
