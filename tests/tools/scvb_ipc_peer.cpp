@@ -9,7 +9,8 @@
 // 角色:
 //   writer       写音频环斜坡(--blocks/--blocksize/--channels/--seek-at/--seek-to/--negative-start)
 //                --seek-gate=P:写 --seek-at 那一块之前等文件 P 出现(由 reader 读完上一代全部块后创建;
-//                20s 没等到 → 退出码 6)。reader 收到同一个参数时负责创建它(IPC-4 的握手)
+//                20s 没等到 → 退出码 6)。reader 收到同一个参数时负责创建它;
+//                它等某一块超时即写 CSV 并以 6 退出(IPC-4 的握手)
 //   reader       读音频环 → CSV(--out;--decode-channels 触发 channels 不匹配拒读;--wrong-units 错位解码)
 //   claimer      抢一个 Input channel(IPC-7;--kind=output 改抢 Output;退出码 0=成功/2=冲突/3=不可用/4=abi)
 //   holder       claim Input(--kind=input)或 Output(--kind=output)+ 250ms 心跳,持住直到被杀;
@@ -493,6 +494,10 @@ int runReader(const Args& a)
             std::memset(block.data(), 0, block.size() * sizeof(float));
             ++st.gapCount;
             ++gapTimeout;
+            if (!a.seekGate.empty())
+            {
+                break; // 握手断了,后面的块不会再来:立刻带着 CSV 退出,别逐块等满 10s 被父进程杀掉
+            }
         }
         else
         {
@@ -523,7 +528,7 @@ int runReader(const Args& a)
     csv += "hash " + hex64(hash) + "\n";
     csv += "samples " + std::to_string(framesRead * decode.channels) + "\n";
     writeCsv(a.out, csv);
-    return 0;
+    return (!a.seekGate.empty() && gapTimeout > 0) ? 6 : 0;
 }
 
 int runClaimer(const Args& a)
