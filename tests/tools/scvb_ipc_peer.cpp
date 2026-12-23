@@ -8,6 +8,9 @@
 //
 // 角色:
 //   writer       写音频环斜坡(--blocks/--blocksize/--channels/--seek-at/--seek-to/--negative-start)
+//                --seek-gate=P:写 --seek-at 那一块之前等文件 P 出现(由 reader 读完上一代全部块后创建;
+//                20s 没等到 → 退出码 6)。reader 收到同一个参数时负责创建它;
+//                它等某一块超时即写 CSV 并以 6 退出(IPC-4 的握手)
 //   reader       读音频环 → CSV(--out;--decode-channels 触发 channels 不匹配拒读;--wrong-units 错位解码)
 //   claimer      抢一个 Input channel(IPC-7;--kind=output 改抢 Output;退出码 0=成功/2=冲突/3=不可用/4=abi)
 //   holder       claim Input(--kind=input)或 Output(--kind=output)+ 250ms 心跳,持住直到被杀;
@@ -106,6 +109,8 @@ struct Args
     // 读前显式等写方静止(write_head 到达该值,超时 10s)。用于「错误口径」类用例:让覆盖判定在
     // 确定性时机触发,消除「读方追平写方 → 无 gap → 周期性 ramp 使错位内容哈希恰等于期望」的 flake。
     long long waitWriteHead = 0;
+    // 换代握手(IPC-4):reader 读完 --seek-at 之前的全部块后创建这个文件,writer 见到它才换代。
+    std::string seekGate;
 };
 
 bool hasArg(int argc, char** argv, const char* key)
@@ -182,6 +187,7 @@ Args parse(int argc, char** argv)
     a.lingerMs = ll(argValue(argc, argv, "--linger-ms"), 0);
     a.totalFrames = ll(argValue(argc, argv, "--total-frames"), 0);
     a.waitWriteHead = ll(argValue(argc, argv, "--wait-write-head"), 0);
+    a.seekGate = argValue(argc, argv, "--seek-gate");
     return a;
 }
 
@@ -335,6 +341,20 @@ int runWriter(const Args& a)
         const long long t0 = model.t0Of(bi, a.blocksize);
         const u64 gen = model.genOf(bi);
 
+        if (!a.seekGate.empty() && bi == a.seekAt)
+        {
+            // 握手失败必须显形:不许超时后照样换代,那会退回「读写同时进行」的旧竞态。
+            const u64 deadline = steadyNowMs() + 20000;
+            while (!fileExists(a.seekGate))
+            {
+                if (steadyNowMs() >= deadline)
+                {
+                    return 6;
+                }
+                sleepMs(1);
+            }
+        }
+
         if (t0 < 0)
         {
             // 负 playhead(IPC-5c):不整块写环;跨零点块只写 t0>=0 尾段(01 §5.1 步骤 2)。
@@ -423,6 +443,7 @@ int runReader(const Args& a)
     long long blockIndex = 0;
     long long gapTimeout = 0;
     long long gapReadBlock = 0;
+    long long epochChanges = 0; // attach 之后看到的换代次数(首块认领当前 epoch 不算)
 
     // 可选:读前显式等写方静止(见 Args::waitWriteHead)。覆盖判定(写方超过半环)由此在确定性
     // 时机触发,而不是依赖「写方是否恰好先写完」的进程调度时序。
@@ -443,6 +464,10 @@ int runReader(const Args& a)
     while (framesRead < totalFrames)
     {
         const long long t0 = model.t0Of(blockIndex, a.blocksize);
+        if (!a.seekGate.empty() && blockIndex == a.seekAt)
+        {
+            writeCsv(a.seekGate, "consumed\n"); // 上一代的块已全部读完,此刻不在拷贝中 → 放写方换代
+        }
         if (t0 < 0)
         {
             ++blockIndex;
@@ -469,11 +494,21 @@ int runReader(const Args& a)
             std::memset(block.data(), 0, block.size() * sizeof(float));
             ++st.gapCount;
             ++gapTimeout;
+            if (!a.seekGate.empty())
+            {
+                break; // 握手断了,后面的块不会再来:立刻带着 CSV 退出,别逐块等满 10s 被父进程杀掉
+            }
         }
         else
         {
             const u64 before = st.gapCount;
+            const bool hadEpoch = st.hasEpoch;
+            const u64 epochBefore = st.lastEpoch;
             ringReadBlock(hdr, decode, t0, n, block.data(), st);
+            if (hadEpoch && st.lastEpoch != epochBefore)
+            {
+                ++epochChanges;
+            }
             if (st.gapCount > before)
             {
                 ++gapReadBlock;
@@ -489,10 +524,11 @@ int runReader(const Args& a)
     csv += "gap_count " + std::to_string(st.gapCount) + "\n";
     csv += "gap_timeout " + std::to_string(gapTimeout) + "\n";
     csv += "gap_readblock " + std::to_string(gapReadBlock) + "\n";
+    csv += "epoch_changes " + std::to_string(epochChanges) + "\n";
     csv += "hash " + hex64(hash) + "\n";
     csv += "samples " + std::to_string(framesRead * decode.channels) + "\n";
     writeCsv(a.out, csv);
-    return 0;
+    return (!a.seekGate.empty() && gapTimeout > 0) ? 6 : 0;
 }
 
 int runClaimer(const Args& a)

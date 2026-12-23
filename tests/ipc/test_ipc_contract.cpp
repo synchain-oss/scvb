@@ -152,6 +152,13 @@ RingRun runWriterThenReader(const std::vector<std::string>& writerArgs, const st
     return out;
 }
 
+// 失败信息:两侧退出码 + reader 的整份 CSV(gap_timeout = 等写方超时,gap_readblock = 覆盖判定或读中换代弃块)。
+std::string describeRun(const RingRun& run)
+{
+    return "writerExit=" + std::to_string(run.writerExit) + " readerExit=" + std::to_string(run.readerExit) +
+           "\nreader csv:\n" + run.csv;
+}
+
 // ---------------------------------------------------------------------------
 // 期望哈希(镜像 reader 的读序;seek/负 t0 由 TimelineModel 表达)
 // ---------------------------------------------------------------------------
@@ -381,6 +388,7 @@ TEST_CASE("IPC-3 双进程音频环 10 万块逐样本一致且 gapCount==0", "[
                                "--blocksize=" + std::to_string(bs)};
 
     const RingRun run = runWriterThenReader(w, r);
+    INFO(describeRun(run));
     REQUIRE(run.readerExit == 0);
     const auto m = parseCsv(run.csv);
     REQUIRE(csvLL(m, "gap_count") == 0);
@@ -408,25 +416,37 @@ TEST_CASE("IPC-4 epoch 跳变绝不读跨代样本", "[ipc][contract]")
     g.channels = 1;
     g.ringFrames = scvb::kDefaultRingFrames;
 
+    // 换代由握手放行:写方停在第 seekAt 块之前,读方读完第 1 代的全部块才放它走。两边放任并跑时,
+    // 换代可能落在读方拷贝某一块的中途,那一块按设计弃掉并计 gap(读中换代,由 IPC-5 钉住),本用例就偶发红。
+    // 读方仍须亲眼看到换代:epoch_changes 必须是 1(若改成等写方全部写完再读,它会是 0)。
+    const std::string seekGate = tempCsvPath() + ".seek";
+    deleteFile(seekGate);
+
     std::vector<std::string> w{"--role=writer",
                                groupArg(kMainGroup),
                                "--ch=3",
                                "--blocks=" + std::to_string(blocks),
                                "--blocksize=" + std::to_string(bs),
                                "--seek-at=" + std::to_string(model.seekAt),
-                               "--seek-to=" + std::to_string(model.seekTo)};
+                               "--seek-to=" + std::to_string(model.seekTo),
+                               "--seek-gate=" + seekGate};
     std::vector<std::string> r{"--role=reader",
                                groupArg(kMainGroup),
                                "--ch=3",
                                "--blocks=" + std::to_string(blocks),
                                "--blocksize=" + std::to_string(bs),
                                "--seek-at=" + std::to_string(model.seekAt),
-                               "--seek-to=" + std::to_string(model.seekTo)};
+                               "--seek-to=" + std::to_string(model.seekTo),
+                               "--seek-gate=" + seekGate};
 
     const RingRun run = runWriterThenReader(w, r);
+    deleteFile(seekGate);
+    INFO(describeRun(run));
+    REQUIRE(run.writerExit == 0); // 6 = 没等到读方的放行
     REQUIRE(run.readerExit == 0);
     const auto m = parseCsv(run.csv);
     REQUIRE(csvLL(m, "gap_count") == 0);
+    REQUIRE(csvLL(m, "epoch_changes") == 1);
     REQUIRE(csvU64Hex(m, "hash") == expectedRampHash(g, blocks * bs, bs, model));
 }
 
@@ -449,12 +469,18 @@ TEST_CASE("IPC-5 覆盖判定三边界各自 gapCount+1 且静音", "[ipc][contr
                 view, &hdr->magic, &hdr->abi, nullptr, sizeof(scvb::AudioRingHeader), [&] { initAudioHeader(hdr, g); },
                 true) == scvb::InitResult::kOk);
 
+    // 环里放非零数据、输出缓冲先填哨兵:两者都是 0 时,「该块静音」不靠清零也会成立。
+    for (u32 i = 0; i < g.ringFrames; ++i)
+    {
+        scvb::ipctest::ringData(hdr)[i] = 0.5f;
+    }
+
     SECTION("write_head 落后")
     {
         hdr->write_head_samples.store(4, std::memory_order_release); // w=4 < t0+n=8 → 未覆盖
         hdr->epoch.store(0, std::memory_order_release);
         RingReaderState st;
-        std::vector<float> out(8);
+        std::vector<float> out(8, 0.25f);
         REQUIRE(ringReadBlock(hdr, g, 0, 8, out.data(), st) == 1);
         REQUIRE(st.gapCount == 1);
         for (const float v : out)
@@ -468,8 +494,9 @@ TEST_CASE("IPC-5 覆盖判定三边界各自 gapCount+1 且静音", "[ipc][contr
         hdr->write_head_samples.store(128, std::memory_order_release);
         hdr->epoch.store(0, std::memory_order_release);
         RingReaderState st;
-        std::vector<float> out(8);
+        std::vector<float> out(8, 0.25f);
         REQUIRE(ringReadBlock(hdr, g, 0, 8, out.data(), st) == 1);
+        REQUIRE(st.gapCount == 1);
         for (const float v : out)
         {
             REQUIRE(v == 0.0f);
@@ -481,10 +508,11 @@ TEST_CASE("IPC-5 覆盖判定三边界各自 gapCount+1 且静音", "[ipc][contr
         hdr->write_head_samples.store(8, std::memory_order_release);
         hdr->epoch.store(1, std::memory_order_release);
         RingReaderState st;
-        std::vector<float> out(8);
+        std::vector<float> out(8, 0.25f);
         const u32 gap =
             ringReadBlock(hdr, g, 0, 8, out.data(), st, [&] { hdr->epoch.store(2, std::memory_order_release); });
         REQUIRE(gap == 1);
+        REQUIRE(st.gapCount == 1);
         for (const float v : out)
         {
             REQUIRE(v == 0.0f);
@@ -512,10 +540,16 @@ TEST_CASE("IPC-5b 读后 write_head 复查套圈弃块", "[ipc][contract]")
                 view, &hdr->magic, &hdr->abi, nullptr, sizeof(scvb::AudioRingHeader), [&] { initAudioHeader(hdr, g); },
                 true) == scvb::InitResult::kOk);
 
+    // 环里放非零数据、输出缓冲先填哨兵:两者都是 0 时,「该块静音」不靠清零也会成立。
+    for (u32 i = 0; i < g.ringFrames; ++i)
+    {
+        scvb::ipctest::ringData(hdr)[i] = 0.5f;
+    }
+
     hdr->write_head_samples.store(8, std::memory_order_release);
     hdr->epoch.store(0, std::memory_order_release);
     RingReaderState st;
-    std::vector<float> out(8);
+    std::vector<float> out(8, 0.25f);
     const u32 gap = ringReadBlock(hdr, g, 0, 8, out.data(), st,
                                   [&] { hdr->write_head_samples.store(80, std::memory_order_release); });
     REQUIRE(gap == 1);
@@ -1326,6 +1360,7 @@ TEST_CASE("IPC-19 stereo interleaved 环 L/R 各自逐样本一致不互换", "[
                                    "--blocksize=" + std::to_string(rbs),
                                    "--total-frames=" + std::to_string(blocks * bs)};
         const RingRun run = runWriterThenReader(w, r);
+        INFO(describeRun(run));
         REQUIRE(run.readerExit == 0);
         const auto m = parseCsv(run.csv);
         INFO("reader blocksize=" << rbs);
@@ -1353,6 +1388,7 @@ TEST_CASE("IPC-19 channels 不匹配判配置错误拒读", "[ipc][contract]")
                                "--blocksize=" + std::to_string(bs)};
 
     const RingRun run = runWriterThenReader(w, r);
+    INFO(describeRun(run));
     REQUIRE(run.readerExit == 3);
     const auto m = parseCsv(run.csv);
     REQUIRE(m.count("channels_mismatch") == 1);
@@ -1379,6 +1415,7 @@ TEST_CASE("IPC-19 ring_frames 口径错位可检出", "[ipc][contract]")
                                "--wait-write-head=" + std::to_string(blocks * bs)};
 
     const RingRun run = runWriterThenReader(w, r);
+    INFO(describeRun(run));
     REQUIRE(run.readerExit == 0);
     const auto m = parseCsv(run.csv);
     // 断言 gap 而非内容哈希:错误口径(ring_frames/2 = 262144)使覆盖判定「写方超过半环」触发 gap。
@@ -1418,6 +1455,7 @@ TEST_CASE("IPC-19 mono 与 stereo 环同 registry 并存互不影响", "[ipc][co
 
     const RingRun runM = runWriterThenReader(wm, rm);
     const RingRun runS = runWriterThenReader(ws, rs);
+    INFO("mono: " << describeRun(runM) << "stereo: " << describeRun(runS));
     REQUIRE(runM.readerExit == 0);
     REQUIRE(runS.readerExit == 0);
     AudioGeometry gm;
@@ -1446,6 +1484,7 @@ TEST_CASE("IPC-20a 双组并行隔离同号 channel 互不串扰", "[ipc][contra
 
     const RingRun run1 = runWriterThenReader(w1, r1);
     const RingRun run2 = runWriterThenReader(w2, r2);
+    INFO("group 1st: " << describeRun(run1) << "2nd: " << describeRun(run2));
     REQUIRE(run1.readerExit == 0);
     REQUIRE(run2.readerExit == 0);
     AudioGeometry g;
