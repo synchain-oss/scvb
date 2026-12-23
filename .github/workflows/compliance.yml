@@ -31,8 +31,10 @@ jobs:
         # 版本钉在 .gitleaks-version,与 .juce-version / .pluginval-version 同模式;
         # 不用 marketplace action(它会把版本漂移权交给第三方,且部分版本要 secrets)。
         run: |
-          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${{ steps.ver.outputs.v }}/gitleaks_${{ steps.ver.outputs.v }}_linux_x64.tar.gz" \
-            | tar -xz -C /usr/local/bin gitleaks
+          # 先落盘再解:接管道时 curl 的退出码会被吞掉。重试参数的理由见 build-macos.yml 的 pluginval 下载。
+          curl -fSL --no-progress-meter --retry 5 --retry-all-errors --retry-max-time 300 --connect-timeout 20 -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${{ steps.ver.outputs.v }}/gitleaks_${{ steps.ver.outputs.v }}_linux_x64.tar.gz"
+          tar -xz -C /usr/local/bin -f "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
           gitleaks version
       - name: Secret scan
         # 与 §5.1 gate 3b 逐字同参,否则「本地绿 / CI 红」会成为常态
