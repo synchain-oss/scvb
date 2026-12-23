@@ -227,6 +227,9 @@ function Get-ScvbPluginHost {
   foreach ($h in $hits) {
     $procId, $procName, $module = $h -split '\|'
     if ($procName -in $ScvbIgnoredHosts) { continue }
+    # 扫描之后、查父子关系之前就退出了的进程:多半是我们自己启动的 pluginval 刚跑完,已经查不到它的父进程。
+    # 已经退出的宿主不再占着段,不算;进程表整个查不到时($parent 为空)不走这一条。
+    if ($parent.Count -gt 0 -and -not $parent.ContainsKey([int]$procId)) { continue }
     $own = $false
     $at = [int]$procId
     for ($i = 0; $OwnRootId -ne 0 -and $i -lt 32; $i++) {

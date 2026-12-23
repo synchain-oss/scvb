@@ -214,6 +214,12 @@ try {
     Assert-Cell 'D 不相干的 -OwnRootId 不得排除它' (@(Get-ScvbPluginHost -Pattern $pattern -OwnRootId 4).Count -eq 1)
     Assert-Cell 'D 自己启动的进程不算' (@(Get-ScvbPluginHost -Pattern $pattern -OwnRootId $p.Id).Count -eq 0)
     Assert-Cell 'D 自己启动的进程的子孙也不算' (@(Get-ScvbPluginHost -Pattern $pattern -OwnRootId $PID).Count -eq 0)
+    # 扫描命中之后、查进程表之前退出的进程(gate 7 真跑时出现过:刚跑完的 pluginval 被当成别的程序)。
+    function Get-CimInstance { [pscustomobject]@{ ProcessId = 4; ParentProcessId = 0 } }
+    Assert-Cell 'D 查进程表时已经退出的不算' (@(Get-ScvbPluginHost -Pattern $pattern -OwnRootId 4).Count -eq 0)
+    function Get-CimInstance { }
+    Assert-Cell 'D 进程表查不到时仍算有人在用' (@(Get-ScvbPluginHost -Pattern $pattern -OwnRootId 4).Count -eq 1)
+    Remove-Item function:Get-CimInstance
     $p.Kill(); $p.WaitForExit()
 
     # 两样接起来:命令运行期间,另一个进程才加载插件。
