@@ -578,11 +578,13 @@ try {
         IN(`w.addEventListener("pointerdown", (ev) => {
                 const r = gb("master-pancurve-canvas").getBoundingClientRect();
                 const t = ev.target;
+                // 换成顶层页面坐标,与 CDP 按下用的(即「取坐标」那一组)同一套,才好直接对比。
+                const fr = f.getBoundingClientRect();
                 w.__undoScopeDown = {
-                    x: ev.clientX,
-                    y: ev.clientY,
+                    x: fr.left + ev.clientX,
+                    y: fr.top + ev.clientY,
                     hit: (t.getAttribute && t.getAttribute("data-gb")) || t.className || t.tagName,
-                    canvas: { left: r.left, top: r.top, w: r.width, h: r.height },
+                    canvas: { left: fr.left + r.left, top: fr.top + r.top, w: r.width, h: r.height },
                     fonts: d.fonts.status,
                 };
             }, true);

@@ -316,7 +316,7 @@ const chrome = spawn(
 //     它真正吃劲的地方是 **Linux**:`web-smoke` 跑在 ubuntu-latest,而 POSIX 下父进程退出
 //     **不会**自动收掉 spawn 的子进程 —— 尤其 `smoke-seg-restore-page.mjs` **连 try/finally 都没有**,
 //     一次抛错就再没有任何地方会 `chrome.kill()`(本文件是那一套)。
-//   · 临时目录:交给 `lib/browser-profile.mjs` —— 先结束整棵浏览器进程树,再轮询删除
+//   · 临时目录:交给 `lib/browser-profile.mjs` —— 先结束浏览器(Windows 上是整棵进程树),再轮询删除
 //     (`kill()` 后立刻删,Windows 上多半撞上 EBUSY)。删不掉会打印一行 [WARN],不判红。
 //     本进程自己被强杀(SIGKILL / taskkill /F)时跑不到这里,那种情况仍会留下目录。
 let tornDown = false;
