@@ -435,6 +435,20 @@ try {
         "=== ① ?scenario=occupied 首帧(channel-conflict:channel_id=0,全占用位)===",
     );
     await open("scenario=occupied");
+    // 夹具自带一条 channelConflict{ch:4},壳页在 iframe `load` 之后才推,可能晚于 open() 返回。
+    // 不先等它落地,它会在 ③ 点击之后到达,盖掉「通道 3」那条文案且不再变回来。
+    // 只看文案、不看显隐:toast 4s 后自动收起,文案留着。
+    const fixtureToast = String(T.zh["ch.occupied"])
+        .replace("{n}", "4")
+        .replace("{g}", "A");
+    check(
+        await waitFor(
+            IN(`const x = gb("input.toast.occupied.text");
+                return !!x && x.textContent === ${JSON.stringify(fixtureToast)};`),
+            6000,
+        ),
+        "① 夹具自带的「通道 4」冲突提示已落地(点击之前)",
+    );
     assertClean("① 首帧");
 
     // =========================================================================
@@ -499,10 +513,16 @@ try {
     );
 
     // ---- 红 toast:文案逐字等于词条 ch.occupied 填上 {n:3,g:"A"} ----
+    // 此刻屏上可能还留着夹具那条「通道 4」,只等「有 toast」会空转,所以等到文案就是这次点击的那一条。
+    const wantToast = String(T.zh["ch.occupied"])
+        .replace("{n}", "3")
+        .replace("{g}", "A");
     check(
         await waitFor(
             IN(`const t = gb("input.toast.occupied");
-                return !!t && t.hidden === false;`),
+                const x = gb("input.toast.occupied.text");
+                return !!t && t.hidden === false &&
+                    !!x && x.textContent === ${JSON.stringify(wantToast)};`),
             6000,
         ),
         "红 toast 在 6s 内上屏(旧代码这里永远等不到:异常挡在 showOccupiedToast 之前)",
@@ -511,9 +531,6 @@ try {
         IN(`const t = gb("input.toast.occupied.text");
             return t ? t.textContent : null;`),
     );
-    const wantToast = String(T.zh["ch.occupied"])
-        .replace("{n}", "3")
-        .replace("{g}", "A");
     eq(toastText, wantToast, "toast 文案逐字等于词条 ch.occupied(n=3, g=A)");
 
     // ---- 卡片抖动:闩锁曾经合过一次,不读此刻的属性值(见上方挂闩锁的注释) ----
@@ -551,8 +568,7 @@ try {
     // 去重只配对「一次 RPC + 一次事件」,不能吞掉用户的第二次点击:等上一次抖动动画放完
     // (animationend 摘掉 data-shake)后再点同一张卡,计数必须到 2。删除式(未提交,人工核过):
     // 把配对条件里 `last.src !== src` 与 `!last.paired` 去掉(退回按时间窗滑动去重)⇒ 本条读到 1。
-    // 前提:夹具首帧那条 channelConflict{ch:4}(壳页在 iframe load 时才起 driver 推出)已在第一次
-    // 点击之前落地。它若晚到,会覆写去重记录,那次注入下本条仍读到 2 —— 这一格对该注入不是每跑必红。
+    // 前提是夹具首帧那条 channelConflict{ch:4} 已在第一次点击之前落地(晚到会覆写去重记录),由 ① 的等待保证。
     await waitFor(
         IN(`const c = card(3); return !!c && !c.hasAttribute("data-shake");`),
         6000,

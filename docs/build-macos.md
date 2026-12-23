@@ -87,7 +87,7 @@ ctest --test-dir build --output-on-failure --no-tests=error --timeout 300 \
 - **不要加 `-j`。** `scvb_ipc_tests`、`scvb_monitor_tests`、host 各片与 `scvb_tests` 用真实的共享内存段名建段并拉对端进程,靠 `tests/support/exclusive_guard.h` 的 `flock` 互斥,串行跑是设计。
 - **跑测试时退出 DAW,且别同时开着另一份在跑的 SCVB。** 段名前缀 `SynchainSCVB.v1.` 全机唯一,测试和真实插件会抢同名段,抢到时的红不是回归。
 - `--timeout 300` 只给没有 `TIMEOUT` 属性的条目兜底;每个 `add_test` 另有自己的上界,CI 用 `pwsh -NoProfile -File scripts/check-ctest-timeouts.ps1 -BuildDir build` 检查(先跑 `-SelfTest`);装了 `pwsh` 的 Mac 上同样能跑。
-- 条目数量的下限在 workflow 里另有一道(`scvb_ipc_tests` ≥ 40、`scvb_monitor_tests` ≥ 11、`scvb_host_tests` ≥ 246、`[sched]` ≥ 49 个用例),防某个用例被平台条件挡掉后「整套绿」掩盖它不在场。这道下限只列不跑,两档都核,快档也一样。手动核:`"$(find build -type f -name scvb_host_tests -perm -u+x -not -path '*/_deps/*' -print -quit)" --list-tests | tail -n 2`。
+- 条目数量的下限在 workflow 里另有一道(`scvb_ipc_tests` ≥ 41、`scvb_monitor_tests` ≥ 11、`scvb_host_tests` ≥ 246、`[sched]` ≥ 49 个用例),防某个用例被平台条件挡掉后「整套绿」掩盖它不在场。这道下限只列不跑,两档都核,快档也一样。手动核:`"$(find build -type f -name scvb_host_tests -perm -u+x -not -path '*/_deps/*' -print -quit)" --list-tests | tail -n 2`。
 
 ### 4.2 host 在 mac 上分四片
 

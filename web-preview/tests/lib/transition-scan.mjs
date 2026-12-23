@@ -7,6 +7,7 @@
 //
 // 扫描面 = 选择器里含 `.dist-bar` / `.dist-span` 的**全部**规则块:重复声明的同名规则、
 // 派生选择器(`[data-hi="0"]`、`::after` …)、`@media` 等 at-rule 内层都算;
+// 从容器选进去的写法(`.dist-bars > *`、`.dist-bars div`,含 CSS 嵌套)也算:容器里只有柱体和横线。
 // 简写 `transition` 与长手 `transition-property` 都查。
 // 反向例子常驻在 smoke-transition-scan.mjs。
 //
@@ -19,6 +20,9 @@ export const DIST_BASES = [".dist-bar", ".dist-span"];
 
 // 后面不许再跟标识符字符:`.dist-bars` 是容器,不是柱体。
 const TARGET = /\.dist-(?:bar|span)(?![\w-])/;
+
+// 容器后面接后代 / 子代组合符。容器自己(含 `:hover`、`::after`)与它的兄弟元素不算。
+const INSIDE_BARS = /\.dist-bars(?![\w-])[^\s>+~]*(?:\s*>\s*|\s+)[^\s>+~]/;
 
 /** 按**顶层**逗号拆:括号里的逗号属于 cubic-bezier() / :is() 这类函数记法,不是分隔符。 */
 function topLevelSplit(s) {
@@ -77,6 +81,42 @@ function cssRules(html) {
     return rules;
 }
 
+/** 把嵌套规则还原成完整选择器:有 `&` 就代入父选择器,没有就按后代接上。 */
+function resolvedSelectors(path) {
+    let out = [""];
+    for (const p of path) {
+        if (p.startsWith("@")) continue;
+        const own = topLevelSplit(p);
+        out = out.flatMap((parent) =>
+            own.map((s) =>
+                s.includes("&")
+                    ? s.replaceAll("&", () => parent)
+                    : `${parent} ${s}`.trim(),
+            ),
+        );
+    }
+    return out;
+}
+
+/** 选择器是否从 `.dist-bars` 选到了它里面的元素。 */
+function selectsInsideBars(selector) {
+    // 属性值里的空格和组合符不是选择器结构,先换成占位 `[]`(不能删空:`.dist-bars > [data-hi]`
+    // 后面那一截就是被选中的元素)。
+    // 再由内到外处理函数记法:`:not()` 的参数选的是别处,同样换成占位;其余的参数逐项先判
+    // (`:is(.dist-bars > *)`),再把里面的空格和组合符压成 `_`,免得被当成外层的组合符。
+    let s = selector.replace(/\[[^\]]*\]/g, "[]");
+    let hit = false;
+    for (let prev = ""; prev !== s;) {
+        prev = s;
+        s = s.replace(/(:not)?\(([^()]*)\)/g, (_, not, arg) => {
+            if (not) return "[]";
+            hit ||= topLevelSplit(arg).some((a) => INSIDE_BARS.test(a));
+            return `[${arg.replace(/[\s>+~]+/g, "_")}]`;
+        });
+    }
+    return hit || INSIDE_BARS.test(s);
+}
+
 /**
  * 扫一份页面 HTML,返回问题清单(空 = 合格)。
  * 用**白名单**而不是黑名单:`all`、translate、padding …… 黑名单永远补不全。
@@ -87,7 +127,11 @@ export function distTransitionProblems(html) {
     const problems = [];
     const seen = new Set();
     for (const { path, decls } of cssRules(html)) {
-        if (!path.some((p) => !p.startsWith("@") && TARGET.test(p))) continue;
+        if (
+            !path.some((p) => !p.startsWith("@") && TARGET.test(p)) &&
+            !resolvedSelectors(path).some(selectsInsideBars)
+        )
+            continue;
         for (const d of decls) {
             const m =
                 /^(?:-webkit-)?transition(?:-property)?\s*:([\s\S]*)$/i.exec(d);
