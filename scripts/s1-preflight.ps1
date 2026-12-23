@@ -36,6 +36,15 @@ if (-not $SkipBuild -and -not $UnitTestsOnly -and -not $StressOnly) {
   if ($LASTEXITCODE -ne 0) { throw "构建失败(exit=$LASTEXITCODE)" }
 }
 
+# 下面两步会建真实共享内存段;有别的程序(典型是开着的 DAW)在用时不跑(issue #493)。
+# 只在起跑前查一次,运行期间才打开的宿主不查。
+. (Join-Path $PSScriptRoot "lib/shared-memory-guard.ps1")
+$shmUse = @(Get-ScvbSharedMemoryUse)
+if ($shmUse.Count -gt 0) {
+  Write-ScvbSharedMemoryUse -Use $shmUse -Headline "有别的进程在用 SCVB 共享内存,单元测试与压测都没有执行:"
+  exit 1
+}
+
 # ---------- 2) 单元测试 ----------
 if (-not $StressOnly) {
   Write-Step "unit tests: scvb_s1_tests"

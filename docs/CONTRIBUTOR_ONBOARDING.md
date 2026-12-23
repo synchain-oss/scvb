@@ -54,6 +54,7 @@ pwsh scripts/build.ps1 -Target Output -Config Debug -SkipTests
 ```
 
 `build.ps1` 会先做依赖预检(cmake / MSVC / JUCE tag),缺什么直接告诉你缺什么,不会让你对着一屏 CMake 报错猜。
+开着加载了 SCVB 的 DAW 时它会跳过 ctest 并给警告(测试会写进 DAW 正在用的共享内存),构建照常完成。
 产物在 `build/` 下,三个 bundle:`SCVB Input.vst3`、`SCVB Output.vst3` 与 `SCVB Monitor.vst3`(都是**目录**,不是单文件;路径形如 `build/src/input/SCVBInput_artefacts/Release/VST3/SCVB Input.vst3`)。
 
 ## 4. 装到 DAW 里
@@ -135,6 +136,7 @@ pwsh scripts/gates.ps1 -Quick -BuildDir build-mine   # 跳过 pluginval,快速�
 | 链接期报 CRT 冲突(`MT_StaticRelease` vs `MD_DynamicRelease`) | 本项目全程静态 CRT `/MT`。任何手工加进来的第三方库都必须用静态 CRT 变体重新编 |
 | 编辑器窗口空白 | WebView2 Evergreen Runtime 没装,或被安全软件拦。先用 §5 的浏览器预览排除是不是 UI 代码本身的问题 |
 | `clang-format` gate 红但代码看着没问题 | 版本不对。必须正好 **18.1.8**(J38 钉死),别的版本格式化结果不同 |
+| gate 6/7/8 报「有程序在用 SCVB 共享内存,未执行」 | 关掉加载了 SCVB 的 DAW(输出里会列出程序名和 pid)再重跑。这几道会写进它正在用的共享内存,所以判 **FAIL** 而不是照跑 |
 | ctest 全绿但 pluginval 红 | 大概率是插件层(参数、state、编辑器生命周期)的问题,不是 `scvb_core`。带上 pluginval 的完整输出开 issue |
 
 还是卡住的话,开一个 issue 并附上 `pwsh scripts/gates.ps1 -Quick` 的完整输出 —— 依赖预检那一段通常已经指出了问题。

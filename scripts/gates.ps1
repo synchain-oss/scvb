@@ -22,6 +22,9 @@
   (本档位下本来要跑的记 FAIL、本来就跳过的仍记 SKIP),整条 gates 以 1 退出。
   绝不无锁硬跑 —— 无锁跑会去抢隔壁持锁 agent 的共享内存段,让那一侧收到查不出的假红。
   逃生口 `-NoIpcLock` 只在确认无并行 agent 时用。
+  [issue #493] gate 6/7/8 另查「有没有别的程序在用 SCVB 共享内存」(典型是开着的 DAW;IPC 锁管不到它)。
+  有就不跑、记 FAIL,并列出要关掉的程序;运行期间才打开的也会中止或作废。判据见 scripts/lib/shared-memory-guard.ps1。
+  `-AllowOpenDaw` 照跑,但会写进那个会话正在用的共享内存,汇总表里会写明。
 .EXAMPLE   pwsh scripts/gates.ps1
 .EXAMPLE   pwsh scripts/gates.ps1 -PluginOnly -BuildDir build-T15
 #>
@@ -48,13 +51,17 @@ param(
   [string]$Generator = $env:SCVB_CMAKE_GENERATOR,
   # [SL-277] 逃生口:确认本机没有第二个 agent 在跑 gate 3e / 6/7/8 时才用。
   # 平时**不要**加 —— 关掉互斥后并行跑出来的红大概率是抢共享内存段,不是回归。
-  [switch]$NoIpcLock
+  [switch]$NoIpcLock,
+  # [issue #493] 逃生口:有别的程序在用 SCVB 共享内存时仍跑 gate 6/7/8。会干扰那个会话,结果也不可信;
+  # 汇总表会多一行并在相应的 gate 上标注。与 -NoIpcLock 互不相干:那个只管同机的别的 agent。
+  [switch]$AllowOpenDaw
 )
 
 $ErrorActionPreference = 'Continue'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
 . (Join-Path $PSScriptRoot 'lib/vst3-bundles.ps1')
+. (Join-Path $PSScriptRoot 'lib/shared-memory-guard.ps1')
 
 $ClangFormatVersion = '18.1.8'
 $juceVersion = (Get-Content .juce-version -Raw).Trim()
@@ -76,6 +83,12 @@ function Set-Skip {
   param([string]$Name)
   $results.Add([pscustomobject]@{ Gate = $Name; Result = 'SKIP' })
   Write-Host ("[SKIP] {0}" -f $Name) -ForegroundColor Yellow
+}
+
+# [issue #493] 显式放行要在汇总表里看得见,不管这一次有没有真的碰上别的程序。
+if ($AllowOpenDaw) {
+  $results.Add([pscustomobject]@{ Gate = 'SCVB 共享内存占用检查(-AllowOpenDaw:有占用也照跑)'; Result = 'OVERRIDE' })
+  Write-Host '[OVERRIDE] -AllowOpenDaw:有别的程序在用 SCVB 共享内存时,gate 6/7/8 仍会执行' -ForegroundColor Yellow
 }
 
 # 「哪个档位跑哪几道」的**单一真源**([SL-277] PR#176 复审采纳)。gate 7/8 的正常路径
@@ -1517,6 +1530,14 @@ else {
       Write-Host '  check-vst3-bundles.ps1:' -ForegroundColor Red
       $vbOut | ForEach-Object { Write-Host ("  " + $_) }
     }
+    # ---- [issue #493] 共享内存占用检查的自测(测试专用段名,不碰真实段)----
+    $global:LASTEXITCODE = 1
+    $smOut = (& pwsh -NoProfile -File (Join-Path 'scripts' 'check-shared-memory-guard.ps1') 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+      $parityOk = $false
+      Write-Host '  check-shared-memory-guard.ps1:' -ForegroundColor Red
+      $smOut | ForEach-Object { Write-Host ("  " + $_) }
+    }
   }
 
   $parityLabel = '3i 桥面/曲线/设计盒/native 路径/冒烟写法/预写条目/源码编码/守卫完备对拍'
@@ -1834,8 +1855,15 @@ else {
       # ⚠ 别只 grep `tests/CMakeLists.txt` 一个文件就下结论 —— SL-320 第 1 轮复审就是这么栽的:
       # 漏扫 `tests/**` 于是把 ipc 写成「没有属性」,而它的属性一直在 `tests/ipc/CMakeLists.txt`。
       # 要问「谁有属性」请扫全树,或直接读生成物 `build*/**/CTestTestfile.cmake`。
-      $ct = (& ctest --test-dir $BuildDir -C $Config --output-on-failure --no-tests=error --timeout 300 2>&1)
-      $ctestRc = $LASTEXITCODE
+      #
+      # [issue #493] ctest 的 ipc / host 套件会建真实共享内存段(组 3-8),所以与 gate 7/8 同走占用检查。
+      # 没跑成(Status 不是 ok / override)时退出码按失败算:没跑过不能算通过。
+      $ctestRun = Invoke-ScvbExclusive -FilePath $ctestCmd.Source -Allow:$AllowOpenDaw -ArgumentList @(
+        '--test-dir', $BuildDir, '-C', $Config, '--output-on-failure', '--no-tests=error', '--timeout', '300')
+      # 但只要它自己以非 0 退出过,失败用例名和尾部输出照常打($ctestShow):残留的测试进程也会触发「有人占用」。
+      $ct = $ctestRun.Output
+      $ctestRc = if ($ctestRun.Status -in @('ok', 'override')) { $ctestRun.ExitCode } else { 1 }
+      $ctestShow = $null -ne $ctestRun.ExitCode -and $ctestRun.ExitCode -ne 0
 
       # [SL-309 后半] **失败用例名要完整,而且要进汇总表**。此前这里只有 `-Last 40` 一刀 ——
       # 汇总表那行永远是「6 ctest」,滚屏上的失败清单又可能被这一刀切掉(七套里几套一起红、
@@ -1847,7 +1875,7 @@ else {
       # —— 那样会让人以为 gate 6 是因为别的原因红的(本仓「SKIP 吞掉判据」的同族形态)。
       $ctestFailed = @()
       $ctestReported = $null   # 在 if 外声明:下面拼汇总标签时要用
-      if ($ctestRc -ne 0) {
+      if ($ctestShow) {
         # ⚠ **不在首个不匹配行上关掉块态**(#222 复审):`2>&1` 会把 ctest 自己的 stderr 行
         #   插进块中间(顺序不保证),用例名带空格时 `(\S+)` 也抓不住 —— 早退会把后面的失败行
         #   **整段丢掉**,而滚屏仍打「失败 N 套」,读起来像一个权威计数。所以见到块起点之后
@@ -1912,7 +1940,7 @@ else {
       #   · 清单为空而自报数**恰为 0**(rc≠0 但 ctest 说 0 失败,例如 ctest 自身出错而用例全过)
       #     —— 此前会打成「失败 **0** 套,用例名未抠到」,字面自相矛盾,读的人会以为脚本算错了。
       $ctestLabel = '6 ctest'
-      if ($ctestRc -ne 0) {
+      if ($ctestShow) {
         if ($ctestFailed.Count -eq 0) {
           # `-gt 0` 而不是 `-ne $null`:自报 0 时带数字那支会写出「失败 **0** 套」。
           # 自报 0 也不并进「未知」—— 「退出码非 0 而 ctest 说没有用例失败」是**另一件事**
@@ -1939,6 +1967,7 @@ else {
           $ctestLabel = '6 ctest(失败:{0})' -f ($ctestFailed -join '、')
         }
       }
+      $ctestLabel += (Get-ScvbExclusiveNote $ctestRun.Status)
       Set-Gate $ctestLabel ($ctestRc -eq 0)
 
       # [SL-311] **跑完再扫一次,把这一轮可能留下的孤儿收掉**。不收就等着毒下一轮 ——
@@ -1998,21 +2027,26 @@ else {
     # [issue #24] 只数正式插件、且只数 $Config 这一种配置的产物;gate 8 用同一个函数。
     $bundles = @(Find-ScvbVst3Bundle -BuildDir $BuildDir -Config $Config)
     $pv = $true
+    $pvNote = ''
     if ($bundles.Count -ne $ScvbVst3BundleCount) {
       Write-Host ("  期望 {0} 个 {1} 配置的 .vst3 bundle(SCVB Input / SCVB Output / SCVB Monitor),实际 {2} 个" -f $ScvbVst3BundleCount, $Config, $bundles.Count) -ForegroundColor Red
       $pv = $false
     }
     else {
       foreach ($b in $bundles) {
-        & $PluginvalExe --strictness-level 5 --timeout-ms 60000 --skip-gui-tests --output-dir $logDir $b.FullName 2>&1 | Out-Host
-        if ($LASTEXITCODE -ne 0) {
+        $run = Invoke-ScvbExclusive -FilePath $PluginvalExe -Allow:$AllowOpenDaw -Echo -ArgumentList @(
+          '--strictness-level', '5', '--timeout-ms', '60000', '--skip-gui-tests', '--output-dir', $logDir, $b.FullName)
+        if ($run.Status -ne 'ok') { $pvNote = Get-ScvbExclusiveNote $run.Status }
+        # 没跑成(有程序占用 / 检查失败)就停在这里:后面的 bundle 会碰上同一个占用者。
+        if ($run.Status -notin @('ok', 'override')) { $pv = $false; break }
+        if ($run.ExitCode -ne 0) {
           Write-Host ("  pluginval FAIL: {0}" -f $b.Name) -ForegroundColor Red
           $pv = $false
         }
         else { Write-Host ("  pluginval PASS: {0}" -f $b.Name) -ForegroundColor Green }
       }
     }
-    Set-Gate '7 pluginval 非 GUI' $pv
+    Set-Gate ('7 pluginval 非 GUI' + $pvNote) $pv
   }
 }
 
@@ -2056,6 +2090,7 @@ else {
     }
     else {
       $pv = $true
+      $pvNote = ''
       try {
         $logDir = Join-Path $BuildDir 'pluginval-gui-logs'
         New-Item -ItemType Directory -Force $logDir | Out-Null
@@ -2066,8 +2101,12 @@ else {
         }
         else {
           foreach ($b in $bundles) {
-            & $PluginvalExe --strictness-level 5 --timeout-ms 60000 --output-dir $logDir $b.FullName 2>&1 | Out-Host
-            if ($LASTEXITCODE -ne 0) {
+            $run = Invoke-ScvbExclusive -FilePath $PluginvalExe -Allow:$AllowOpenDaw -Echo -ArgumentList @(
+              '--strictness-level', '5', '--timeout-ms', '60000', '--output-dir', $logDir, $b.FullName)
+            if ($run.Status -ne 'ok') { $pvNote = Get-ScvbExclusiveNote $run.Status }
+            # 没跑成(有程序占用 / 检查失败)就停在这里:后面的 bundle 会碰上同一个占用者。
+            if ($run.Status -notin @('ok', 'override')) { $pv = $false; break }
+            if ($run.ExitCode -ne 0) {
               Write-Host ("  pluginval FAIL: {0}" -f $b.Name) -ForegroundColor Red
               $pv = $false
             }
@@ -2079,7 +2118,7 @@ else {
         $mutex.ReleaseMutex()
         $mutex.Dispose()
       }
-      Set-Gate '8 pluginval 全量含 GUI' $pv
+      Set-Gate ('8 pluginval 全量含 GUI' + $pvNote) $pv
     }
   }
 }
@@ -2110,5 +2149,6 @@ if ($script:fatal) {
   exit 1
 }
 Write-Host ''
+if ($AllowOpenDaw) { Write-Host 'gates: 用了 -AllowOpenDaw,gate 6/7/8 可能是在有别的程序占用共享内存时跑的' -ForegroundColor Yellow }
 Write-Host 'gates: 全部 PASS' -ForegroundColor Green
 exit 0

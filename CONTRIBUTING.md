@@ -83,6 +83,8 @@ pwsh scripts/gates.ps1 -Quick -BuildDir build-mine               # 跳过 plugin
 
 **含 GUI 的全量校验只能在本地真机做** —— CI 的 runner 是无头的,跑不了 WebView2 编辑器,所以 PR 模板里那一项勾选有实际意义,请不要不跑就勾。并行开工时每个人各用独立的 git worktree 与 `-BuildDir`;GUI pluginval 全局串行。
 
+跑 gate 6–8 之前先关掉加载了 SCVB 的 DAW:测试和 pluginval 会写进它正在用的共享内存。脚本查到有程序在用时不执行这几道、记 FAIL,并列出要关掉的程序。
+
 只改文档时,请至少跑一次死链检查:
 
 ```powershell
