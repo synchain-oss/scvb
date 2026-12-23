@@ -3093,8 +3093,8 @@ struct MonoMultiRig
     // (`kMaxGroups = 8`,`docs/IPC_CONTRACT.md`「§1 registry:G=1..8」与冻结那节),
     // 而 `Input/OutputSession::setGroupId` 对越界值**不报错、静默回落到默认组 1**:
     //     groupId_ = (g >= 1 && g <= kMaxGroups) ? g : kOutputDefaultGroup;  // 默认 = 1
-    // 所以这 24 个用例一直跑在 **g1** 上 —— 而 g1 是 ipc 套件砸得最狠的组
-    // (`--group=1` 三十余处 + `resetRegistry(backend, 1)` 六处,后者**重置 registry**),
+    // 所以这 24 个用例一直跑在 **g1** 上 —— 而 g1 当时是 ipc 套件砸得最狠的组
+    // (`--group=1` 三十余处 + `resetRegistry(backend, 1)` 六处,后者**重置 registry**;#490 起 ipc 套件不再碰 g1),
     // 也是 `scvb_tests` 的 lifecycle 用例和**真 DAW 实例**的默认组。代码、注释、日志
     // 三处都会告诉你它在 g9,只有读回 `groupId()` 才看得见真相 —— 见下面的读回断言。
     //
