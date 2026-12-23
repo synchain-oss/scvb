@@ -41,10 +41,10 @@ git rebase --signoff      # 一段区间
 
 ## 3. 分支模型
 
-默认主干是 `dev`(研发分支);`prod` 跟最新一个已发布版本(含预发布 rc),插件里的文档链接固定指向它(J149,见 [docs/RELEASE.md](docs/RELEASE.md));`staging` 是 `prod` 之前的预演一级(J163a)。这两个分支只由维护者在发版时经 PR 前移:`dev` → `staging` → `prod`,tag 打在 `prod` 的合并提交上,rc 与正式版一样(J184,取代 J163 / J180)。每个功能从最新的 `dev` 新开自己的主支线 `feature/<名字>`,几个功能可以同时各有一条(ADR-013 v2.5 / J190)。原来的 `feature/v1` 用到手上的工作合进 `dev` 为止,之后停用。
+默认主干是 `dev`(研发分支);`prod` 跟最新一个已发布版本(含预发布 rc),插件里的文档链接固定指向它(J149,见 [docs/RELEASE.md](docs/RELEASE.md));`staging` 是 `prod` 之前的预演一级(J163a)。这两个分支只由维护者在发版时经 PR 前移:`dev` → `staging` → `prod`,tag 打在 `prod` 的合并提交上,rc 与正式版一样(J184,取代 J163 / J180)。每个功能从最新的 `dev` 新开自己的主支线 `feature/<名字>`,几个功能可以同时各有一条(ADR-013 v2.5 / J190)。原来的 `feature/v1` 已停用,不从它开分支,也不往它开 PR。
 
 - **内部贡献者**:从所属功能的 `feature/<名字>` 开 `feat/<slug>` 子支线(slug 可带任务编号),PR 回同一条。一张卡一条子支线一个 PR。same-repo 提到 `dev` 的 PR 只接受 `feat/*` / `feature/*`(外加 `dependabot/*`)。
-- **外部贡献者(J31 / J41)**:fork 本仓 → 用**任意分支名**(请不要用 `dev` / `stage` / `staging` / `prod` / `feature/v1` / `feature/extraction`)→ PR 到 `dev`。
+- **外部贡献者(J31 / J41)**:fork 本仓 → 用**任意分支名**(请不要用 `dev` / `stage` / `staging` / `prod`)→ PR 到 `dev`。
 
 **fork PR 的门禁政策**(与 [CLAUDE.md](./CLAUDE.md) §1 同一份,不存在第二套):
 

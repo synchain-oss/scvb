@@ -36,8 +36,8 @@
 //     预写条目,就会被自己判成漏搬。代价是「本 PR 合并时没搬」要等**下一次** run 才照得出来
 //     (`push` 到 `dev` / `feature/**` 也跑这个 job,所以合并后那一次 push 就会照出来)。
 //     base 由 CI 透传 `SCVB_CHANGELOG_BASE=origin/<base_ref 或 ref_name>`;脚本里的默认值
-//     `origin/feature/v1` 只作本地兜底 —— 把分支名写死在判据里的话,等 v1 收口、该分支被删,
-//     所有 run 会一起硬红在「解析不出 base ref」上(#197 复审【建议】①)。
+//     `origin/dev` 只作本地兜底(子 PR 在本地跑时要自己给所属的 `feature/<名字>`)。这里不写
+//     功能支线的名字:等它收口、被删,所有 run 会一起硬红在「解析不出 base ref」上(#197 复审【建议】①)。
 //   · **本地跑时 base 可能是陈旧的** remote-tracking ref(谁也不保证跑 gates 之前 fetch 过),
 //     陈旧 ⇒ 已上线集合变小 ⇒ **静默变绿**。在 gates 里联网去挡不合适,所以改为**显形**:
 //     **红绿都打**一行 `[BASE] <base>@<sha> (<date>) —— N 条提交标题、A 条 Landed-PRs 尾注
@@ -115,13 +115,17 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CHANGELOG = path.join(ROOT, "CHANGELOG.md");
-const DEFAULT_BASE = "origin/feature/v1";
+const DEFAULT_BASE = "origin/dev";
 // [SL-576] 里程碑 squash 提交正文末段的 git 尾注键:列出被压进来的那条支线上已落地的 PR 号。
 const TRAILER_KEY = "Landed-PRs";
-// 删除式夹具:压缩写法的**真标题**,不手抄(手抄的夹具会跟着真源漂,漂完还一直绿)。
+// 删除式夹具:压缩写法的**真标题**。那个提交在里程碑 squash 之前的支线历史里,不在 `dev` 上,
+// 支线删掉之后就取不到,所以原文写在这里;提交标题不会变,不存在跟着真源漂的问题。
+// 本地还取得到那个提交时,自测照样拿它的标题逐字核对,手误改了原文会红。
 // 写满 40 位而不写缩写:`git log -1 <缩写>` 在缩写歧义时会直接失败,而那条红的原因与被守护的
 // 判据毫无关系,排查成本全落在下一个人身上(#197 复审【建议】②)。
 const FIXTURE_SHA = "d8ef5b95ffefd7130dc56588603cc72b91ae8b3d";
+const FIXTURE_TITLE =
+    "fix(ui): [R3] SL-204/205/207 + 增补 SL-211/213/214 + J88 改名;SL-206 定谳报统筹 (#123)";
 const FIXTURE_EXPECT = ["204", "205", "207", "211", "213", "214"];
 // 「从未合并」的真样本:PR #83 已 CLOSED,主线没有任何 subject 带 `(#83)`。它必须恒绿。
 const FIXTURE_UNMERGED_PR = "83";
@@ -783,16 +787,19 @@ if (selfTest) {
     const mark = (tok) => "(pend" + "ing #" + tok + ")";
     const wrap = (body) => "<!-- =====\n" + body + "\n===== -->";
 
-    let fixtureTitle = null;
-    try {
-        fixtureTitle = git(["log", "-1", "--format=%s", FIXTURE_SHA]).trim();
-    } catch (e) {
-        bad.push(
-            "取不到夹具提交 " + FIXTURE_SHA + " 的标题(浅克隆?):" + e.message,
-        );
-    }
+    const fixtureTitle = FIXTURE_TITLE;
+    const fixtureInGit = git(["log", "-1", "--format=%s", FIXTURE_SHA], {
+        allowFail: true,
+    });
+    check(
+        fixtureInGit === null || fixtureInGit.trim() === fixtureTitle,
+        "FIXTURE_TITLE 与提交 " +
+            FIXTURE_SHA +
+            " 的标题不一致:" +
+            (fixtureInGit || "").trim(),
+    );
 
-    if (fixtureTitle) {
+    {
         const titles = [{ sha: FIXTURE_SHA.slice(0, 7), title: fixtureTitle }];
         const exp = cardsExpanded(fixtureTitle);
         const nai = cardsNaive(fixtureTitle);
@@ -1609,7 +1616,11 @@ if (selfTest) {
     console.log(
         "check-changelog-drafts --self-test:全部通过(压缩写法夹具 = " +
             FIXTURE_SHA.slice(0, 7) +
-            " 的真标题;未合并样本 = 真 CHANGELOG 里的 #" +
+            " 的真标题" +
+            (fixtureInGit === null
+                ? "(提交不在本地,用脚本里的原文)"
+                : "(与提交核对过)") +
+            ";未合并样本 = 真 CHANGELOG 里的 #" +
             FIXTURE_UNMERGED_PR +
             ")",
     );

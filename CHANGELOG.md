@@ -26,6 +26,7 @@
 - **中央 review workflow 升级到 v2.2.0**:四个调用方改钉中央 `v2.2.0`(commit SHA),中央的 `claude-code-action` 随之升到 `v1.0.298`(安全修复,GHSA-3p87-cmgv-85j2)。调用方的输入都不变;`pr-agent` 的 `review_labels` 默认值在中央改为 `false`,DeepSeek 那一路不再自动打 Review effort / Possible security concern 标签。每个评审多一个 `route` 检查,默认 skipped,原有检查名不变。`review-dispatch` 的工具黑名单随中央补上 `DesignSync`、`EnterWorktree`、`ExitWorktree`。(#475)
 - **issue 与 PR 标签改用组织统一的标准**:词表登记在 `.github/labels.json`。`ci:full` / `ci:mac-full` 改名为 `ci/full` / `ci/mac-full`,`status/frozen-contract` 改名为 `flag/frozen-contract`,workflow、issue 模板、Dependabot 与文档里的引用同步改名;判定逻辑不变。发版清单加一步:有未关闭的 `flag/release-blocker` 或 `prio/P0` 就暂停发版。(#495)
 - **给 dev PR 打标签不再多出一条 skipped 的 `build-and-validate`**:它是必需检查,GitHub 把 skipped 当作通过,可能盖住 Windows 的红。`ci/full` 与 `ci/mac-full` 改由单独的 `label-build.yml` 起构建,检查名带前缀;两个标签的用法不变(#499)
+- **仓库不再依赖 `feature/v1`**:`build-vst3` 手动触发不填 `ref` 时改为构建 `dev`,CHANGELOG 机检在本地默认和 `origin/dev` 比;它的自测不再需要只存在于 `feature/v1` 历史里的提交,那条分支删掉之后 `docs-truth` 不会变红。fork PR 的保留分支名去掉 `feature/v1` 与 `feature/extraction`,贡献说明同步。(#507)
 
 ### 修复
 

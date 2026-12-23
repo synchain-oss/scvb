@@ -1278,7 +1278,7 @@ Write-Host '=== Gate 3i: 桥面/曲线/设计盒/native 路径/冒烟写法/预�
 # 拿不到全仓文件清单就无从对拍)。所以本地绿不等于这几档验过,它们以 CI(ubuntu)为准。
 # [SL-295] check-changelog-drafts.mjs:断言 CHANGELOG.md 注释块里没有「卡已经合了、
 # 预写条目却还留着」的条目。它是这一圈里**唯一要读 git 历史**的一条 —— 已上线集合取自
-# base 分支的提交标题(默认 `origin/feature/v1`,可用 SCVB_CHANGELOG_BASE 改;PR 号另认提交
+# base 分支的提交标题(默认 `origin/dev`,可用 SCVB_CHANGELOG_BASE 改;PR 号另认提交
 # 正文末段的 `Landed-PRs` 尾注,[SL-576] 里程碑 squash 用,见脚本头注 §边界)。取不到那个
 # ref、或仓库是浅克隆时它**判负而不是跳过**:近乎空的已上线集合会让门禁永远绿,正是本仓
 # 「SKIP 吞掉判据」那一族的形态。它的**自测**要单独跑一条(下面那圈只跑裸命令)。
