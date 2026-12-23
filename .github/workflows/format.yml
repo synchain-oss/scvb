@@ -44,7 +44,7 @@ jobs:
     # 加载的真源。与 scripts/gates.ps1 的 Gate 3e 同口径。
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # 测试用到 node 内建 fetch 与全局 WebSocket;与 web-preview/README
           # 的「node ≥ 22」口径一致。
@@ -201,7 +201,7 @@ jobs:
           # 是「**拉到别的分支**」。嫌慢的人最可能改成 `fetch-depth: 50` —— 那会先撞浅克隆那道
           # 判据(红);要是有人把浅克隆判据也一起放宽,就会掉进这第二个坑(#197 复审【建议】)。
           fetch-depth: 0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
