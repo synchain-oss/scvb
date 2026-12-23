@@ -612,14 +612,8 @@ jobs:
               echo "- mac CI tier: **full** - ctest runs all ${#want[@]} listed entries" >> "$GITHUB_STEP_SUMMARY" ;;
             false)
               run=("${want_fast[@]}")
-              # dev PR 上打标签有个坑(build-vst3.yml 的 concurrency 注释):标签 run 会在这个 commit 上多留一条
-              # skipped `build-and-validate`(dev 的 required check),可能盖住 Windows 的红。提示里照实说。
-              hint=""
-              if [ "${GITHUB_BASE_REF:-}" = "dev" ]; then
-                hint="On a PR to dev every label run, ci/mac-full included, also adds a skipped build-and-validate (a required check on dev) to this commit, which can hide a red Windows result; if Windows is red, dispatch build-vst3 instead of labelling."
-              fi
-              echo "::notice title=mac CI fast tier::ctest runs ${#run[@]} of ${#want[@]} entries. Not run (registration, case counts and a --list-tests dry run of each registered command checked above): ${want_host[*]}. They run on push to dev, workflow_dispatch, release tags and PRs labelled ci/mac-full; add that label to this PR to start a full mac run. $hint"
-              echo "- mac CI tier: **fast** - ctest runs ${#run[@]} of ${#want[@]} listed entries; **not run**: \`${want_host[*]}\` (registration, case counts and a \`--list-tests\` dry run of each registered command checked above). Add PR label \`ci/mac-full\` (or dispatch build-vst3) for the full tier. $hint" >> "$GITHUB_STEP_SUMMARY" ;;
+              echo "::notice title=mac CI fast tier::ctest runs ${#run[@]} of ${#want[@]} entries. Not run (registration, case counts and a --list-tests dry run of each registered command checked above): ${want_host[*]}. They run on push to dev, workflow_dispatch, release tags and PRs labelled ci/mac-full; add that label to this PR to start a full mac run."
+              echo "- mac CI tier: **fast** - ctest runs ${#run[@]} of ${#want[@]} listed entries; **not run**: \`${want_host[*]}\` (registration, case counts and a \`--list-tests\` dry run of each registered command checked above). Add PR label \`ci/mac-full\` (or dispatch build-vst3) for the full tier." >> "$GITHUB_STEP_SUMMARY" ;;
             *) echo "::error::HOST_TESTS is '$HOST_TESTS', expected true or false"; exit 1 ;;
           esac
           re="^($(IFS='|'; echo "${run[*]}"))\$"

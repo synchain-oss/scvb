@@ -1,0 +1,36 @@
+name: Label Build
+
+# 两个手动入口:给 PR 打上 `ci/full` 或 `ci/mac-full` 标签,就在这里起一次构建(#498)。
+#
+# **为什么不放在 build-vst3.yml 里**:`build-and-validate` 是 dev 的必需检查。build-vst3.yml 若监听标签事件,
+# 打任何标签都会让它在同一个 head SHA 上多留一条 skipped 的 `build-and-validate`,而 GitHub 把 skipped 当作
+# 通过,可能盖住 Windows 的红。经 workflow_call 调用时,检查名带调用方前缀(`ci-mac-full / build-and-validate`),
+# 永远盖不住必需的那条。所以**不要**给下面的 job 加 `name: build-and-validate`,也不要把 labeled 加回
+# build-vst3.yml。
+#
+# 只监听 labeled:摘掉标签不起任何构建,也不取消已经起跑的那个。
+# 并发由被调的 build-vst3.yml 管(它的组名带 github.workflow 与 lane,在这里求值为 `Label Build-<PR 号>-<lane>`)。
+# 本文件自己不能再写一个同名的组:调用方与被调方抢同一个组会互相取消。
+
+on:
+  pull_request:
+    branches: [dev, "feature/**"]
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  # 子 PR 专用:Windows 全量,不看路径。dev PR 每次推送本来就跑全量,所以不认;想临时再编一次用 dispatch。
+  ci-full:
+    if: github.event.label.name == 'ci/full' && github.base_ref != 'dev'
+    uses: ./.github/workflows/build-vst3.yml
+    with:
+      lane: windows
+
+  # mac 全档(macos-build → macos-oop):不看路径,base 是 dev 还是 feature/** 都认,不起 Windows。
+  ci-mac-full:
+    if: github.event.label.name == 'ci/mac-full'
+    uses: ./.github/workflows/build-vst3.yml
+    with:
+      lane: mac

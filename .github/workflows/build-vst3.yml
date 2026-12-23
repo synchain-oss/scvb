@@ -22,50 +22,39 @@ name: Build & Validate
 #   重档  **出包前硬门**:`workflow_dispatch`(input `ref`,默认 `feature/v1`)必须跑一次
 #         并绿,才允许打包。这是 feature/v1 主支线唯一的机器编译证据 —— push→`feature/**`
 #         触发已在本卡撤掉(每次子 PR 合入都冷编译 20 分钟,正是用户要省掉的那笔)。
-#   逃生口 **子 PR** 打上 `ci/full` 标签即照跑全量(`types` 含 labeled/unlabeled,
-#         job 的 `if:` 判标签)。**[SL-283] 之后它的用途收窄了**:碰了 native 路径的子 PR
+#   逃生口 **子 PR** 打上 `ci/full` 标签即照跑全量:打上那一次由 label-build.yml 起,之后每次推送由本文件的
+#         job `if:` 判标签。**[SL-283] 之后它的用途收窄了**:碰了 native 路径的子 PR
 #         已由 `detect-native` 自动照编,所以这个标签剩下的用处是「**没碰** native
 #         (纯文档 / 脚本 / `web-preview/`)但仍想手动编一次」。
-#         base=`dev` 的 PR **不吃**这个标签:它每次 synchronize 本来就跑全量,标签再起
-#         一次只会在同一个 concurrency group 里排队重编;想临时再编一次用 dispatch。
-#         **别靠反复打标签「刷新」构建**:标签事件的 `cancel-in-progress` 是 `false`
-#         (见下面 concurrency 的注释 —— 那是为了不让无关标签打断构建而刻意选的),
-#         所以在构建进行中重新打 `ci/full`,得到的是**排队再编一遍**,不是替换掉在跑的那个。
-#         想替换只能用 `workflow_dispatch`,或者等它跑完。下面的 `ci/mac-full` 也一样不替换在跑的
-#         那个:重打一次就多跑一遍 mac 全档(它在自己的 concurrency 组里,前一个 `ci/mac-full` 标签 run
-#         还在跑就排队,否则立刻与 PR 的 run 并行起跑)。
+#         base=`dev` 的 PR **不吃**这个标签:它每次 synchronize 本来就跑全量;想临时再编一次用 dispatch。
+#         **别靠反复打标签「刷新」构建**:标签 run 不取消在跑的前一个,重打一次就排队多跑一遍。
 #   mac 两档 PR 上的 mac(macos-build → macos-oop)默认是**快档**:build-macos.yml 的 ctest 不执行 host 四片
 #         与 scvb_host_sched_tests(只核它们恰好登记一次、登记的命令行能空跑 `--list-tests`、用例数下限),
 #         整个 mac(macos-build 加 macos-oop)估计约 14–19 分钟,与 Windows 持平;push→dev、dispatch 与 tag
 #         (release.yml 的 build-mac)是**全档**,十二条全跑,macos-build 约 45–50 分钟,加上 macos-oop
 #         约 46–51 分钟。
-#         PR 上要全档就打 **`ci/mac-full`** 标签:打上即起一次 mac 全档,**不看** detect-native,base 是 `dev`
-#         还是 `feature/**` 都认(dev PR 也吃,它们本来也只有快档;到 `staging` / `prod` 的晋升 PR 不触发本
-#         工作流,那里要 mac 全档用 dispatch),**不起** Windows;之后 PR 带着它的每次 synchronize 都是
-#         mac 全档(纯文档改动也跑)。摘掉它不起任何 job,也不取消已经起跑的标签 run(只顶掉还在排队的那个),
-#         之后回到快档(且只在碰了 native 时跑)。它与 `ci/full` 互不相干:`ci/full` 不起 mac,`ci/mac-full`
-#         不起 Windows。打上与摘掉它的 run 进自己的 concurrency 组(组名多一段 `-mac-full`),与 PR 的 run
-#         并行、互不取消、互不顶替:PR 正有 run 在跑时打上它,mac 全档立刻起;之后推提交也不取消它;推完提交
-#         马上打上或摘掉,也不会顶掉推提交那个还在排队的 run。建 PR 时就
-#         带上它(`gh pr create --label`)也不会丢全档,只是 opened 的 run 可能再跑一份 mac,所以仍建议 PR
-#         开好之后再打,并看 job summary 的 `mac CI tier` 一行是不是 full。dev PR 上打它另有一个坑。
-#         这几条的细节都见下面 concurrency 的注释。
+#         PR 上要全档就打 **`ci/mac-full`** 标签:打上即由 label-build.yml 起一次 mac 全档,**不看**
+#         detect-native,base 是 `dev` 还是 `feature/**` 都认(到 `staging` / `prod` 的晋升 PR 不触发,
+#         那里要 mac 全档用 dispatch),**不起** Windows;之后 PR 带着它的每次 synchronize 都是 mac 全档
+#         (纯文档改动也跑)。摘掉它不起任何 job,也不取消已经起跑的标签 run,之后回到快档(且只在碰了
+#         native 时跑)。它与 `ci/full` 互不相干:`ci/full` 不起 mac,`ci/mac-full` 不起 Windows。标签 run 是
+#         另一个 workflow 的 run,与 PR 的 run 并行、互不取消、互不顶替;所以建 PR 时就带上它
+#         (`gh pr create --label`),opened 的 run 可能再跑一份 mac,想省这一份就 PR 开好之后再打。
 #
 # 分支保护 required contexts 不由本卡改(用户待办)。2026-12 核对:`dev` 的 required contexts 是
 # `build-and-validate` / `docs-truth` / `branch-gate` / `web-smoke`;`feature/v1` 的只有两个 review bot
 # (`pr-agent / pr-agent`、`claude-pr-review / review`)。被 `if:` 跳过的 job 照样留一条 conclusion 为
-# skipped 的 check run,GitHub 把它当作通过。所以子 PR 上本 job 跑不跑都不卡 pending;dev PR 的非标签
-# 事件一律跑本 job,也不卡。代价在 dev PR 的**标签事件**上:那个 run 里本 job 被跳过,同一个 head SHA 上
-# 就多出一条 skipped 的 `build-and-validate`,可能盖住 Windows 的红(见下面 concurrency 的注释)。
+# skipped 的 check run,GitHub 把它当作通过。所以子 PR 上本 job 跑不跑都不卡 pending;dev PR 的每个事件
+# 都真的跑本 job。**本文件因此不监听标签事件**(#498):标签 run 里本 job 会被跳过,同一个 head SHA 上多出一条
+# skipped 的 `build-and-validate`,可能盖住 Windows 的红。标签入口在 label-build.yml,那边的检查名带调用方前缀。
 
 on:
   pull_request:
     # feature/** 留在触发面上有两个理由:**主要**是让 `detect-native` 有机会在子 PR 上做
-    # 路径判定([SL-283] —— 碰了 native 路径就照编),**其次**才是 `ci/full` / `ci/mac-full` 两个逃生口
-    # 要有事件可挂(事件级过滤掉就没有任何办法在子 PR 上手动开全量)。跑不跑由下面 job 的 `if:` 决定。
+    # 路径判定([SL-283] —— 碰了 native 路径就照编),**其次**才是带着 `ci/full` / `ci/mac-full` 的
+    # PR 每次推送都要照跑。跑不跑由下面 job 的 `if:` 决定。labeled / unlabeled 不要加回来(见文件头)。
     branches: [dev, "feature/**"]
-    types:
-      [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [dev] # dev 快照 artifact(D3 通道2);feature/** 改由 workflow_dispatch 出
   workflow_dispatch:
@@ -79,54 +68,25 @@ on:
   # 所以 detect-native 直通(非 pull_request)、build-and-validate 的 `if:` 为真、checkout 取 tag
   # 指向的提交;产物由下面「Upload VST3 (release)」那一步按 tag 名上传给 release.yml 取用。
   # 本文件自己的 `push` 触发只列了 branches,tag push 不会直接触发它 —— 那一步只在被调用时跑。
+  # label-build.yml 也以 reusable workflow 调用本文件,`lane` 选只跑哪一边;那时 event_name 是 `pull_request`、
+  # action 是 `labeled`。不传(release.yml)与直接触发时 lane 是空串 = 两边都按各自的 `if:` 判。
   workflow_call:
+    inputs:
+      lane:
+        description: "只跑一边:windows / mac;空 = 不限"
+        type: string
+        required: false
+        default: ""
 
 concurrency:
   # dispatch 也进 group:同一 ref 连点两次只留最后一次;不同 ref 的两次 dispatch 互不取消。
-  # 组名末尾那一段只在**打上或摘掉 `ci/mac-full` 的标签事件**(labeled / unlabeled,标签名是它)上是 `-mac-full`;
-  # 其余一切事件(push、dispatch、PR 的非标签事件、别的标签的打上与摘掉)上是空串,组名与 cancel-in-progress
-  # 都和加这一段之前一字不差。为什么单独成组见下面「`ci/mac-full` 单独成组」。
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.inputs.ref || github.ref }}${{ ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci/mac-full') && '-mac-full' || '' }}
-  # **标签事件永不取消在跑的 run**(PR#176 复审采纳)。取消发生在 job `if:` **求值之前**,
-  # 所以在 `cancel-in-progress: true` 下,给一个 base=dev 的 PR 加个无关标签
-  # (`bug` / `Review effort 4/5` …)就会打断正在跑的全量构建 —— 而那正是本卡要省的
-  # 那 20 分钟。只在 `if:` 里收窄标签名救不了:取消照样先发生,新 run 又被跳过,
-  # 结果是构建被杀掉且没有任何东西顶上,比不改还差。
-  # **`ci/mac-full` 单独成组**(macos-build 的注释里有简版)。GitHub 每个组最多一跑一等:新排进来的 run
-  # 一律顶掉组里 pending 的那个,与 cancel-in-progress 无关。打上 `ci/mac-full` 的标签 run 若与 PR 共用
-  # 一组,会两头出事:① PR 正有 run 在跑时打上它,标签 run 只能排成 pending、等前一个整个跑完,等待期间
-  # 任何别的标签事件(bot 的也算)都会把它顶掉,而顶上来的 run 不起 mac,全档请求静默丢失;② 推提交后新
-  # run 要等前一个取消完才开跑(实测约 10 秒,其间是 pending),这几秒里打上它,标签 run 就把推提交的 run
-  # 顶掉,而标签 run 不起 Windows,新 head 上 build-and-validate 一次都不编。单独成组之后:
-  #   - 标签 run 与 PR 组里的 run 互不取消、互不顶替。PR 正有 run 在跑时打上它,mac 全档立刻起,与在跑的
-  #     那个并行(那个 run 里若有 mac 快档,照样跑完);
-  #   - 推提交(synchronize)只取消 PR 组里在跑的与 pending 的,**不取消**标签 run:标签 run 跑完它起跑时
-  #     的那个 commit,新 run 因标签还在,mac 直接是全档。旧 commit 的结果不要了,就手动取消标签 run
-  #     (`gh run cancel <run id>`);
-  #   - 摘掉 `ci/mac-full` 的 unlabeled run 也进 `-mac-full` 组(它不起任何 job,只跑 detect-native),同样
-  #     不碰 PR 的组:推完提交马上摘,也不会顶掉推提交那个 pending run。它不取消已经起跑的标签 run,只会
-  #     顶掉组里还在排队的那个标签 run(标签已经摘了,排着的全档本来也不该再跑);
-  #   - 打上与摘掉 `ci/mac-full` 的事件都落在这个 `-mac-full` 组里。标签事件的 cancel-in-progress 仍是
-  #     false:后一个不取消在跑的前一个,而是排成 pending;再来一个就顶掉这个 pending,组里最多一跑一等。
-  #     重打一次(摘掉再打上)时最后排着的是打上那次,同样是 mac 全档,请求不丢;
-  #   - 建 PR 时就带上它(`gh pr create --label`):opened 与 labeled 不在一组,谁也不取消谁。标签 run 一定
-  #     是 mac 全档;opened 的 run 照自己的规则跑(gh 是建完 PR 再另调一次接口加标签,opened 的 payload
-  #     多半还没有这个标签:native PR 多跑一份 mac 快档,非 native PR 不跑 mac;payload 已带上则多跑一份
-  #     全档)。全档不会丢,只是 mac 可能多跑一份,所以仍建议 PR 开好之后再打。
-  # 别的标签仍进 PR 的组,上面的顶替对它们照旧成立:`ci/full` 排着的 run 照样可能被别的标签事件顶掉;
-  # 推提交后十秒内打的任何别的标签,都可能顶掉推提交那个 pending run,新 head 上 build-and-validate 与 mac
-  # 都可能没跑 —— 看 head SHA 上 build-and-validate 跑没跑,没跑就再推一次或 dispatch
-  # (`gh workflow run build-vst3.yml --ref <PR 分支> -f ref=<PR 分支>`)。只把 `ci/mac-full` 拿出来,是因为
-  # 只有它的标签 run 要起一个四五十分钟的 job,而且是有人特意要的;摘掉它也一起拿出来,是因为它的用法里
-  # 本来就有「用完摘掉」这一步。
-  # dev PR 上还有一层:`build-and-validate` 是 dev 的 required check,而**任何**标签事件(含 bot 的
-  # `Review effort N/5`,也含 `ci/mac-full`)的 run 里它被跳过,同一个 head SHA 上就多出一条 skipped 的
-  # `build-and-validate`。GitHub 把 skipped 当作通过,它可能盖住同一个 SHA 上 Windows 的红,合并按钮
-  # 变绿(本仓尚未实测到盖住,按 GitHub 的规则推断)。打上、摘掉 `ci/mac-full` 的 run 不等 PR 组里在跑的
-  # run 跑完,这条 skipped 可能在 Windows 还没跑完时就出现(别的标签的 run 要排在 PR 组里,等在跑的那个
-  # 结束)。所以 dev PR 合并前看最近一次**跑过**的 build-and-validate 结论,不只看合并按钮;Windows 红着
-  # 时想要 mac 全档,用 dispatch 而不是打标签。
-  cancel-in-progress: ${{ github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
+  # `github.workflow` 是**调用方**的名字,`lane` 只有 label-build.yml 会传:所以两种标签 run 各占一组
+  # (`Label Build-<PR 号>-windows` / `-mac`),与 PR 自己的组(`Build & Validate-<PR 号>`)互不取消、互不顶替。
+  # PR 正有 run 在跑时打上 `ci/mac-full`,mac 全档立刻起;之后推提交也不取消它,它跑完起跑时的那个 commit
+  # (旧 commit 的结果不要了就 `gh run cancel <run id>`)。
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.inputs.ref || github.ref }}${{ inputs.lane && format('-{0}', inputs.lane) || '' }}
+  # 标签 run 不取消在跑的前一个:重打一次标签,后一个在组里排队,不会把跑了一半的 mac 全档打断。
+  cancel-in-progress: ${{ github.event.action != 'labeled' }}
 
 jobs:
   # ── detect-native([SL-283]):这个 PR 碰没碰「会影响 native 构建」的路径 ───────────
@@ -135,7 +95,7 @@ jobs:
   # 本 job 把这个缺口补回来:命中 native 路径的子 PR 照跑全量,纯文档 / 脚本 PR 仍跳过。
   #
   # **为什么不用 `on.pull_request.paths`**:那是**事件级**过滤,纯文档 PR 根本不会创建 run,
-  # 于是给它打 `ci/full` 也**起不来** —— 逃生口会被一起过滤掉。路径判断必须在 job 级做,
+  # 于是带着 `ci/full` 推提交也**起不来** —— 逃生口会被一起过滤掉。路径判断必须在 job 级做,
   # 才能与标签支路、dispatch 支路并存。
   #
   # **为什么不用 `dorny/paths-filter` 之类**:org 的 action 白名单不放行 marketplace action
@@ -268,33 +228,10 @@ jobs:
   build-and-validate:
     name: build-and-validate # ← 这个字符串就是 required check 的 context,永不改名
     needs: detect-native
-    # 三档 + 逃生口的唯一判定处。push / workflow_dispatch 一律跑;pull_request 只在
-    # base=dev 或带 `ci/full` 标签时跑。**不要**把这条搬去 `on:` 的事件过滤 —— 标签
-    # 是 PR 的属性而不是事件的属性,只有 job 级 `if:` 看得见。
-    #
-    # 写成**按 `action` 分家的两条互斥支路**,而不是「常规判据 || 标签判据」的嵌套
-    # `||`(PR#176 复审采纳,三个 bot 同指)。理由是 `||` 从左往右短路:上一版把标签名
-    # 的收窄放进第三个分支,而 base=`dev` 的 PR 在第二个分支 `github.base_ref == 'dev'`
-    # 就已经为真,那段收窄**根本求不到** —— pr-agent 更新 `Review effort N/5`(bot 打
-    # 标签是必然事件,本 PR 自己就有这个标签)即起一次 20 分钟全量,方向与本卡相反。
-    # 改造前 `labeled` 不在 `types` 里 = 0 次,别把它变成每个里程碑 PR 多烧一次。
-    # 分家写法让「标签事件」只有一个入口,以后往另一路加判据也不会被短路绕过去。
-    #
-    #   标签事件(labeled / unlabeled):只认 `ci/full` 这一个名字,**且**要求 PR 上此刻
-    #     仍带着它,**且** base 不是 `dev` —— 打上 → 起一次全量;摘掉(`contains` 已为假)
-    #     → 不起;别的标签增删 → 什么都不发生。收窄之所以安全,是因为上面的 concurrency
-    #     已经保证标签事件不取消在跑的 run;两者顺序颠倒就会变成「构建被杀掉且没有东西
-    #     顶上」,别拆开只留一行。
-    #     `base_ref != 'dev'` 那一项:`ci/full` 是**子 PR 专用**的逃生口,dev PR 本来每次
-    #     synchronize 就跑全量,再给它加标签只会在同一个 concurrency group 里排队重编
-    #     一遍 —— 与被修掉的那条同形,只是触发者从 bot 换成了人。dev PR 上想临时再编一次
-    #     用 `workflow_dispatch`,不要靠标签。
-    #   非标签事件(opened / synchronize / reopened / ready_for_review):维持三档判据 ——
-    #     base=`dev` 的里程碑 PR 跑全量;子 PR 在带 `ci/full` **或**碰了 native 路径时跑
-    #     ([SL-283],见 detect-native 的头注)。
-    #
-    # `github.event.label.name` 在非标签事件上求值为 null(不是报错),所以两条支路各自
-    # 的 `action` 判据就是它们互斥的保证。
+    # 三档 + 逃生口的唯一判定处。push / workflow_dispatch / tag 一律跑;pull_request 在 base=`dev`、带
+    # `ci/full` 标签、或碰了 native 路径([SL-283],见 detect-native 的头注)时跑。**不要**把这条搬去 `on:` 的
+    # 事件过滤 —— 标签是 PR 的属性而不是事件的属性,只有 job 级 `if:` 看得见。
+    # `lane`(只有 label-build.yml 会传,见 workflow_call 的注释):`mac` 一律不跑本 job,`windows` 一律跑。
     #
     # **`!cancelled()` 与 `!= 'false'` 是一对**([SL-283]):默认的 `success()` 会在
     # detect-native 挂掉时把本 job 一起跳过 —— 那是「因为探测坏了所以不编译」,方向反了。
@@ -304,23 +241,13 @@ jobs:
     # 取消仍然有效:`!cancelled()` 不覆盖 concurrency 的取消。
     if: >
       !cancelled() &&
+      inputs.lane != 'mac' &&
       (
       github.event_name != 'pull_request' ||
-      (
-      (github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
-      github.event.label.name == 'ci/full' &&
-      contains(github.event.pull_request.labels.*.name, 'ci/full') &&
-      github.base_ref != 'dev'
-      ) ||
-      (
-      github.event.action != 'labeled' &&
-      github.event.action != 'unlabeled' &&
-      (
+      inputs.lane == 'windows' ||
       github.base_ref == 'dev' ||
       contains(github.event.pull_request.labels.*.name, 'ci/full') ||
       needs.detect-native.outputs.native != 'false'
-      )
-      )
       )
     runs-on: windows-2022
     timeout-minutes: 60
@@ -713,25 +640,14 @@ jobs:
   #                                       release.yml 自己的 build-mac → release-macos(M16;Windows 的
   #                                       build / release 不 needs 任何 mac job),一次 tag push 里
   #                                       build-macos.yml 只跑那一次。
-  #   标签事件只认 `ci/mac-full` —— 与 build-and-validate 同一种「按 `action` 分家的两条互斥支路」:
-  #     标签支路:action 是 labeled、标签名是 `ci/mac-full`、且 PR 上此刻仍带着它 ⇒ 起一次 mac 全档,
-  #       不看 detect-native、不看 base。unlabeled 一律不起;别的标签一律不起 —— bot 每改一次
-  #       `Review effort N/5` 就是一次 labeled 事件,而标签事件不取消在跑的 run(见上面 concurrency),
-  #       放行就是每个标签多排一轮 mac 构建。
-  #     非标签支路(opened / synchronize / reopened / ready_for_review,以及 push / dispatch):PR 带着
-  #       `ci/mac-full` **或** detect-native 不是明确的 false 就跑。带着标签时纯文档改动也跑,这是标签的本意。
-  #     与 build-and-validate 的 `ci/full` 支路故意不同的两处:① 不看 base(`dev` 与 `feature/**` 都认;
-  #     到 staging / prod 的 PR 不触发本工作流)—— dev PR 的 mac 平时也只有
-  #     快档,不像 Windows 那样每次 synchronize 本来就是全量;② 两个标签互不相干:`ci/full` 不起 mac,
-  #     `ci/mac-full` 不起 Windows。
+  #   `lane`(只有 label-build.yml 会传):`windows` 一律不跑,`mac`(打上 `ci/mac-full` 那一次)一律跑,
+  #     不看 detect-native、不看 base。
+  #   其余 PR 事件:带着 `ci/mac-full` **或** detect-native 不是明确的 false 就跑。带着标签时纯文档改动也跑,
+  #     这是标签的本意。两个标签互不相干:`ci/full` 不起 mac,`ci/mac-full` 不起 Windows。
   #   `host-tests`(选 build-macos.yml 的档,见那个文件的头注)—— 不是 pull_request 的事件(push→dev、
-  #     dispatch)一律 true(全档);pull_request 上 PR 带着 `ci/mac-full` 才 true,否则 false(快档:ctest
+  #     dispatch)一律 true(全档);pull_request 上 `lane` 是 `mac` 或 PR 带着 `ci/mac-full` 才 true,否则 false(快档:ctest
   #     不执行 host 四片与 scvb_host_sched_tests,只核登记、命令行与用例数)。表达式不加引号,本身就是布尔值;
   #     失效方向倒向全档 —— 漏传时 build-macos.yml 的默认值是 true。
-  #   并发:打上与摘掉 `ci/mac-full` 的 run 进自己的 concurrency 组(组名多一段 `-mac-full`),
-  #     与 PR 的 run 并行、互不取消、互不顶替 —— PR 正有 run 在跑时打上它,mac 全档立刻起;之后推提交、
-  #     摘标签都不取消它;这两种标签事件在自己的组里最多一跑一等,更新的那个顶掉排着的那个。dev PR 上
-  #     标签 run 仍会留一条 skipped 的 required `build-and-validate`(都详见上面 concurrency 的注释)。
   # 必须写成 `if: >` 折叠块:YAML 里行首裸写 `!` 会被当成 tag,整个文件 startup_failure。
   # 两个 job 名都不是 required context,mac 失败不挡任何 PR 的合并按钮。
   # 出包前那次 dispatch 的 run 里也有它们:run 的整体结论会被 mac 拖红,而 Windows 出包只看
@@ -742,27 +658,18 @@ jobs:
     if: >
       !cancelled() &&
       !startsWith(github.ref, 'refs/tags/') &&
+      inputs.lane != 'windows' &&
       (
-      (
-      github.event.action == 'labeled' &&
-      github.event.label.name == 'ci/mac-full' &&
-      contains(github.event.pull_request.labels.*.name, 'ci/mac-full')
-      ) ||
-      (
-      github.event.action != 'labeled' &&
-      github.event.action != 'unlabeled' &&
-      (
+      inputs.lane == 'mac' ||
       contains(github.event.pull_request.labels.*.name, 'ci/mac-full') ||
       needs.detect-native.outputs.native != 'false'
-      )
-      )
       )
     permissions:
       contents: read
     uses: ./.github/workflows/build-macos.yml
     with:
       ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || '' }}
-      host-tests: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci/mac-full') }}
+      host-tests: ${{ github.event_name != 'pull_request' || inputs.lane == 'mac' || contains(github.event.pull_request.labels.*.name, 'ci/mac-full') }}
 
   # [B 线 M13] macos-oop 另 needs macos-build:它的 scvb-auhost 测的就是 macos-build 在同一个 run 里上传的
   # bundle(设计稿写者链「从 M13 起 needs macos-build,并下载同一个 run 的 artifact」)。条件三件:`!cancelled()`、
