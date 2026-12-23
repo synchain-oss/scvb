@@ -226,7 +226,7 @@ What to do instead:
 
 The Input's first-run guide covers this too (it appears the first time you open an Input; click the "?" at the bottom right of the Input window to see it again at any time). The full entry is KI-4 in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
-An offline export from the REAPER window can occasionally come out completely silent: once in 68 tries in testing, with a one-level project. The cause hasn't been found yet; see KI-27 in [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Look at the waveform after exporting, and export again if it's silent.
+An offline export from the REAPER window can occasionally come out completely silent: once in 68 tries in testing, with a one-level project. It also happened in a project with no plugins at all. The cause hasn't been found yet; see KI-27 in [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Look at the waveform after exporting, and export again if it's silent. Two silent exports in a row have been seen too, so it can take another try or two.
 
 ## Nesting: two levels of SCVB
 
@@ -392,7 +392,7 @@ The full list is in `docs/KNOWN_ISSUES.md`. The main points:
 
 - 15 tracks per group, 2 version slots;
 - one active Output per group at a time;
-- **one project using SCVB open at a time on the same computer.** The plugins find each other by group (A–H) only, not by project, so two projects open at once (in two DAWs, or two projects in the same DAW) that use the same group land on the same bus and fight over channels. If you really need both open, give them different groups. Details in `docs/KNOWN_ISSUES.md` (KI-5);
+- **one project using SCVB open at a time on the same computer.** The plugins find each other by group (A–H) only, not by project, so two projects open at once (in two DAWs, or two projects in the same DAW) that use the same group land on the same bus and fight over channels, and the project opened later may be silent. If you really need both open, give them different groups. Details in `docs/KNOWN_ISSUES.md` (KI-5);
 - **rendering a vocal track that has SCVB Input on it by itself gives a silent file**, and a render that replaces the original audio replaces it with silence; what to do is under "Exporting and rendering" above, details in KI-4 of `docs/KNOWN_ISSUES.md`;
 - the Output reports no additional latency (by design, not a limitation);
 - up to 40 ms at the tail of an old run may be missed when runs switch; replaying restores it;
