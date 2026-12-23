@@ -56,7 +56,7 @@
 - **跑 gate 6/7/8 之前先关掉加载了 SCVB 的 DAW**(issue #493):它们会写进那个会话正在用的共享内存段,IPC 锁管不到 DAW。`gates.ps1` 自己会查(段是否存在 + 有没有别的进程加载着 SCVB 插件文件),查到就不执行、记 **FAIL** 并列出要关的程序;每个 pluginval / ctest 运行期间每隔几秒再查一次,跑完再查一次,中途才打开的宿主会让这一步中止或作废。
   - 中途打开的宿主在被查到之前(几秒),它的段可能已经被写过,要重新打开工程;查不出的情形写在 `scripts/lib/shared-memory-guard.ps1` 头注。
   - `-AllowOpenDaw` 照跑,汇总表会多一行 `OVERRIDE`;它会干扰开着的会话,结果也不可信,不要拿它当门禁证据。
-  - 手跑 `ctest` / `pluginval` 走 `scripts/with-ipc-lock.ps1`(同一把锁、同一个检查);直接裸跑没有任何检查。
+  - 手跑 `ctest` / `pluginval` 走 `scripts/with-ipc-lock.ps1`(同一把锁、同一个检查);`scripts/build.ps1` 的 ctest 只有这个检查、没有锁;直接裸跑两样都没有。
 
 ## 3. 评审规则
 

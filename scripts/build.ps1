@@ -78,8 +78,14 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # ---- 单测(默认开;失败不阻止产物生成,但黄字警告)----
 if (-not $SkipTests) {
   Write-Host '== ctest =='
-  & ctest --test-dir $BuildDir -C $Config --output-on-failure --no-tests=error
-  if ($LASTEXITCODE -ne 0) {
+  # 测试会写真实共享内存段;有别的程序(典型是开着的 DAW)在用时不跑(issue #493)。
+  . (Join-Path $PSScriptRoot 'lib/shared-memory-guard.ps1')
+  $run = Invoke-ScvbExclusive -FilePath (Get-Command ctest -CommandType Application | Select-Object -First 1).Source -Echo -ArgumentList @(
+    '--test-dir', $BuildDir, '-C', $Config, '--output-on-failure', '--no-tests=error')
+  if ($run.Status -ne 'ok') {
+    Write-Host ('警告: ctest 没有有效结果{0}(产物已生成,见下方路径)。' -f (Get-ScvbExclusiveNote $run.Status)) -ForegroundColor Yellow
+  }
+  elseif ($run.ExitCode -ne 0) {
     Write-Host '警告: ctest 失败(产物已生成,见下方路径)。' -ForegroundColor Yellow
   }
 }

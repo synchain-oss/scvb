@@ -1,5 +1,5 @@
 # issue #493:会加载真插件、或会写 SCVB 真实共享内存段的步骤,运行前后都要确认没有别的进程在用这些段。
-# 由 scripts/gates.ps1(gate 6/7/8)、scripts/with-ipc-lock.ps1、scripts/s1-preflight.ps1 dot-source;
+# 由 scripts/gates.ps1(gate 6/7/8)、scripts/with-ipc-lock.ps1、scripts/build.ps1、scripts/s1-preflight.ps1 dot-source;
 # 自测在 scripts/check-shared-memory-guard.ps1。
 #
 # 为什么需要:段名全机唯一,插件默认在组 1。开着加载了 SCVB 的 DAW 时跑 pluginval,会写进那个会话
@@ -121,7 +121,9 @@ namespace ScvbGuard
         }
 
         // 上一次扫描没命中的进程 → 当时的模块总字节数。总数没变就不重读模块名(读名字占绝大部分时间)。
+        // 只对同一个匹配模式有效,换了模式就清空。
         static readonly Dictionary<int, uint> clean = new Dictionary<int, uint>();
+        static string cleanPattern;
 
         // 0 = 段存在;2(ERROR_FILE_NOT_FOUND)= 不存在;其余 = 打不开的原因。
         public static int ProbeSegment(string name)
@@ -138,6 +140,7 @@ namespace ScvbGuard
         {
             var re = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             var hits = new List<string>();
+            if (cleanPattern != pattern) { clean.Clear(); cleanPattern = pattern; }
             int session = Process.GetCurrentProcess().SessionId;
             foreach (Process p in Process.GetProcesses())
             {
@@ -149,8 +152,10 @@ namespace ScvbGuard
                         uint size = ModuleBytes(p.Id);
                         uint last;
                         if (onlyChanged && size != 0 && clean.TryGetValue(p.Id, out last) && last == size) continue;
+                        List<string> names = ModuleNames(p.Id);
+                        if (names == null) { clean.Remove(p.Id); continue; } // 没读到不等于没有,下次要重读
                         int found = hits.Count;
-                        foreach (string m in ModuleNames(p.Id))
+                        foreach (string m in names)
                             if (re.IsMatch(m)) hits.Add(p.Id + "|" + p.ProcessName + "|" + m);
                         if (hits.Count == found) clean[p.Id] = size; else clean.Remove(p.Id);
                     }
@@ -171,6 +176,7 @@ namespace ScvbGuard
             return ok ? needed : 0;
         }
 
+        // 读不到时返回 null。
         static List<string> ModuleNames(int pid)
         {
             var names = new List<string>();
@@ -180,9 +186,10 @@ namespace ScvbGuard
             for (int i = 0; i < 20 && snap == invalid; i++)
             {
                 snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-                if (snap == invalid && Marshal.GetLastWin32Error() != 24) return names;
+                if (snap == invalid && Marshal.GetLastWin32Error() != 24) return null;
+                if (snap == invalid) Thread.Sleep(10);
             }
-            if (snap == invalid) return names;
+            if (snap == invalid) return null;
             var e = new ModuleEntry();
             e.Size = (uint)Marshal.SizeOf(typeof(ModuleEntry));
             for (bool ok = Module32FirstW(snap, ref e); ok; ok = Module32NextW(snap, ref e)) names.Add(e.Name);

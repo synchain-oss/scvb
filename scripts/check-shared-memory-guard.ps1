@@ -203,6 +203,8 @@ try {
     $changed = @(Get-ScvbPluginHost -Pattern $pattern -OnlyChanged)
     Assert-Cell 'D 上次扫描之后才加载,运行期间的检查要查到' ($changed.Count -eq 1 -and $changed[0] -match "pid $($p.Id)") ($changed -join ';')
     Assert-Cell 'D 全量检查要查到' (@(Get-ScvbPluginHost -Pattern $pattern).Count -eq 1)
+    $null = Get-ScvbPluginHost -Pattern '^no-such-module$'
+    Assert-Cell 'D 用别的模式扫过之后,-OnlyChanged 仍要查到' (@(Get-ScvbPluginHost -Pattern $pattern -OnlyChanged).Count -eq 1)
     $ScvbIgnoredHosts += (Get-Process -Id $p.Id).ProcessName
     Assert-Cell 'D 例外名单里的程序不算' (@(Get-ScvbPluginHost -Pattern $pattern).Count -eq 0)
     $ScvbIgnoredHosts = @('juce_vst3_helper')
