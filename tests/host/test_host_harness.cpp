@@ -270,9 +270,9 @@ struct Rig
 
     // 等到注入在、逐轨 fade 到 1、busXfade 稳在替换态:先等 Output 真读到这一轨,再走完两条 80ms 淡入。
     //
-    // 用例要量 Output 的波形或幅度时用它。只写 `waitUntilInjected` + 定长跑块不够:注入要等 Input 的 muted 确认位
-    // 或 200ms(真实时间),而跑 40 块只泵 80ms 消息。主线程一卡,注入就落在最后一次泵里,被测的那一块从两条淡入的
-    // 0 起混(SL-523 的 0.7669 就是这么来的)。淡入按样本推进,读到之后 40 块(两条淡入各 7.5 块)是确定的,不看机器快慢。
+    // 用例要量 Output 的波形或幅度时用它。只写 `waitUntilInjected` + 定长跑块不够:注入要等 Input 的 muted
+    // 确认位或 200ms(真实时间),而跑 40 块只泵 80ms 消息。定时器晚一两拍,注入就落在最后一次泵里,被测的那一块
+    // 从两条淡入的 0 起混(SL-523 偶发红的 0.7669)。淡入按样本推进,读到之后 40 块(两条淡入各 7.5 块)是确定的。
     bool waitUntilMixSettled(float amplitude = 0.5f)
     {
         if (!waitUntilInjected() || !waitUntilOutputReads(amplitude))
