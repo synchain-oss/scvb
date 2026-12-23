@@ -416,37 +416,49 @@ const IN_ASYNC = (js) => `(async () => {
     ${js}
 })()`;
 
-// 取画布坐标之前先等布局停下来(拼进 IN_ASYNC 的片段,用到其中的 c / d / w)。
+// 取画布坐标之前先等布局停下来(拼进 IN_ASYNC 的片段,用到其中的 c / d / f / w)。
 //
-// 为什么:坐标在页内算好、再由 CDP 按下,中间布局一动就按空。自带字体是 `font-display: swap`,
-// 加载完那一刻画布实测下移约 45 px、高度也变,而曲线点的命中半径只有 12 px ——
-// 表现就是「没进拖动态」且 commits / aborts 都是 0(机器忙时偶发;扣住字体、取完坐标再放行可稳定复现)。
+// 为什么:坐标在页内算好、再由 CDP 按下,中间布局一动就按空,表现是「没进拖动态」且
+// commits / aborts 都是 0。实测会动它的有两件事,到得早晚都看机器忙不忙:
+//   · demo 的第一份状态到了,「采集中」横幅上屏:画布下移约 45 px,曲线点约 22 px,
+//     超过 12 px 的命中半径。①末尾已专门等它上屏;
+//   · 自带字体是 `font-display: swap`,加载完时曲线点动约 11 px,贴着命中半径的边。
 //
-// 条件 = 字体加载完,且画布位置与尺寸**连续两帧不变**。只等 `document.fonts.ready` 不够:
-// 实测它变成 loaded 之后画布还会再动一次。等不到就抛错,不带着一个不可靠的坐标往下走。
+// 条件 = 字体加载完,且画布位置与尺寸**持续 400 ms 不变**(与 smoke-zoom-legacy-page 同一口径)。
+// 等不到就抛错,不带着一个不可靠的坐标往下走。
 const SETTLED = `{
     w.__undoScopeDown = null; // 清掉上一次按下的记录:这次若没进 iframe,downInfo 要显示 null
-    const box = () => {
-        const b = c.getBoundingClientRect();
-        return [b.left, b.top, b.width, b.height].join(",");
-    };
     const t0 = w.performance.now();
     let last = "";
-    let same = 0;
-    while (same < 2) {
-        if (w.performance.now() - t0 > 10000)
-            throw new Error("画布 10s 内没停下来:" + last + ",字体 " + d.fonts.status);
+    let since = t0;
+    for (;;) {
         await new Promise((ok) => w.requestAnimationFrame(ok));
-        const now = box();
-        same = d.fonts.status === "loaded" && now === last ? same + 1 : 0;
+        const b = c.getBoundingClientRect();
+        const now = [b.left, b.top, b.width, b.height].join(",");
+        const t = w.performance.now();
+        if (now !== last || d.fonts.status !== "loaded") since = t;
         last = now;
+        if (t - since >= 400) {
+            const fr = f.getBoundingClientRect();
+            w.__undoScopeAim = { left: fr.left + b.left, top: fr.top + b.top, w: b.width, h: b.height };
+            break;
+        }
+        if (t - t0 > 10000)
+            throw new Error("画布 10s 内没停下来:" + last + ",字体 " + d.fonts.status);
     }
 }`;
 
-// 「没进拖动态」时附在失败信息里:算坐标时的画布、按下那一刻的画布、真正命中的元素。
+// 「没进拖动态」时附在失败信息里:按下点、取坐标时的画布、按下那一刻的画布、真正命中的元素。
+// 位置全部是顶层页面坐标,可以直接对比。
 const downInfo = async (aim) =>
-    `取坐标 ${JSON.stringify(aim)};按下时 ` +
-    JSON.stringify(await evaluate(IN(`return w.__undoScopeDown || null;`)));
+    `按下点 ${JSON.stringify(aim)};取坐标时的画布与实际按下 ` +
+    JSON.stringify(
+        await evaluate(
+            IN(
+                `return { aimCanvas: w.__undoScopeAim || null, down: w.__undoScopeDown || null };`,
+            ),
+        ),
+    );
 
 // 首帧判据:曲线画布挂上了(mount 跑完会把 role/tabindex 写上去),
 // 且诊断面已经挂出(app.js 末尾那句 `window.__SCVB_OUTPUT__ = {...}`)。
@@ -573,6 +585,15 @@ try {
             6000,
         ),
         "画布中心点此刻**命中画布本身**(无遮挡;④⑤ 的真鼠标事件由此才有意义)",
+    );
+    // demo 的第一份状态什么时候到不固定,到了之后横幅上屏、画布下移。等它真的上屏,
+    // 后面取的坐标才不会被它顶掉(见 SETTLED 头注)。
+    check(
+        await waitFor(
+            IN(`const b = gb("banner-fpPausedByCapture");
+                return !!b && b.getBoundingClientRect().height > 0;`),
+        ),
+        "demo 的第一份状态已到(「采集中」横幅已上屏)",
     );
     await evaluate(
         IN(`w.addEventListener("pointerdown", (ev) => {
