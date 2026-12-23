@@ -18,7 +18,7 @@
 .PARAMETER Command
   要跑的命令(字符串,交给 pwsh -Command)。退出码原样透传。
   命令里出现 `ctest` / `pluginval` / `scvb_` 时(会碰真实共享内存段),还要确认没有别的程序(典型是开着的
-  DAW)在用这些段,有就**不跑**并以 98 退出;运行期间才打开的也会中止(98)。只按命令文字判断:把这些命令
+  DAW)在用这些段,有就**不跑**并以 98 退出;运行期间才打开的也会中止(98);检查本身出错以 97 退出。非 Windows 不查。只按命令文字判断:把这些命令
   藏进别的脚本里就认不出来。冒烟这类不碰段的命令不查。判据见 scripts/lib/shared-memory-guard.ps1([issue #493])。
 .PARAMETER AllowOpenDaw
   有别的程序在用 SCVB 共享内存时仍然跑。会写进那个会话正在用的段,结果也不可信。
@@ -72,10 +72,10 @@ try {
     }
     Write-Stamp ("已获得(等锁 {0:N1} 秒)" -f $sw.Elapsed.TotalSeconds) 'Green'
 
-    if ($Command -match 'ctest|pluginval|scvb_') {
-        $run = Invoke-ScvbExclusive -FilePath (Get-Process -Id $PID).Path -Allow:$AllowOpenDaw -ArgumentList @('-NoProfile', '-Command', $Command)
-        $run.Output | Out-Host
+    if ($IsWindows -and $Command -match 'ctest|pluginval|scvb_') {
+        $run = Invoke-ScvbExclusive -FilePath (Get-Process -Id $PID).Path -Allow:$AllowOpenDaw -Echo -ArgumentList @('-NoProfile', '-Command', $Command)
         if ($run.Status -in @('ok', 'override')) { $rc = $run.ExitCode }
+        elseif ($run.Status -eq 'error') { $rc = 97 }
         else { $rc = 98 }
         if ($run.Status -ne 'ok') { Write-Stamp ('共享内存占用检查:{0}{1}' -f $run.Status, (Get-ScvbExclusiveNote $run.Status)) 'Red' }
     }

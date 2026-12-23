@@ -1860,9 +1860,10 @@ else {
       # 没跑成(Status 不是 ok / override)时退出码按失败算:没跑过不能算通过。
       $ctestRun = Invoke-ScvbExclusive -FilePath $ctestCmd.Source -Allow:$AllowOpenDaw -ArgumentList @(
         '--test-dir', $BuildDir, '-C', $Config, '--output-on-failure', '--no-tests=error', '--timeout', '300')
-      $ctestRan = $ctestRun.Status -in @('ok', 'override')
+      # 但只要它自己以非 0 退出过,失败用例名和尾部输出照常打($ctestShow):残留的测试进程也会触发「有人占用」。
       $ct = $ctestRun.Output
-      $ctestRc = if ($ctestRan) { $ctestRun.ExitCode } else { 1 }
+      $ctestRc = if ($ctestRun.Status -in @('ok', 'override')) { $ctestRun.ExitCode } else { 1 }
+      $ctestShow = $null -ne $ctestRun.ExitCode -and $ctestRun.ExitCode -ne 0
 
       # [SL-309 后半] **失败用例名要完整,而且要进汇总表**。此前这里只有 `-Last 40` 一刀 ——
       # 汇总表那行永远是「6 ctest」,滚屏上的失败清单又可能被这一刀切掉(七套里几套一起红、
@@ -1874,7 +1875,7 @@ else {
       # —— 那样会让人以为 gate 6 是因为别的原因红的(本仓「SKIP 吞掉判据」的同族形态)。
       $ctestFailed = @()
       $ctestReported = $null   # 在 if 外声明:下面拼汇总标签时要用
-      if ($ctestRan -and $ctestRc -ne 0) {
+      if ($ctestShow) {
         # ⚠ **不在首个不匹配行上关掉块态**(#222 复审):`2>&1` 会把 ctest 自己的 stderr 行
         #   插进块中间(顺序不保证),用例名带空格时 `(\S+)` 也抓不住 —— 早退会把后面的失败行
         #   **整段丢掉**,而滚屏仍打「失败 N 套」,读起来像一个权威计数。所以见到块起点之后
@@ -1939,7 +1940,7 @@ else {
       #   · 清单为空而自报数**恰为 0**(rc≠0 但 ctest 说 0 失败,例如 ctest 自身出错而用例全过)
       #     —— 此前会打成「失败 **0** 套,用例名未抠到」,字面自相矛盾,读的人会以为脚本算错了。
       $ctestLabel = '6 ctest'
-      if ($ctestRan -and $ctestRc -ne 0) {
+      if ($ctestShow) {
         if ($ctestFailed.Count -eq 0) {
           # `-gt 0` 而不是 `-ne $null`:自报 0 时带数字那支会写出「失败 **0** 套」。
           # 自报 0 也不并进「未知」—— 「退出码非 0 而 ctest 说没有用例失败」是**另一件事**
@@ -2033,9 +2034,8 @@ else {
     }
     else {
       foreach ($b in $bundles) {
-        $run = Invoke-ScvbExclusive -FilePath $PluginvalExe -Allow:$AllowOpenDaw -ArgumentList @(
+        $run = Invoke-ScvbExclusive -FilePath $PluginvalExe -Allow:$AllowOpenDaw -Echo -ArgumentList @(
           '--strictness-level', '5', '--timeout-ms', '60000', '--skip-gui-tests', '--output-dir', $logDir, $b.FullName)
-        $run.Output | Out-Host
         if ($run.Status -ne 'ok') { $pvNote = Get-ScvbExclusiveNote $run.Status }
         # 没跑成(有程序占用 / 检查失败)就停在这里:后面的 bundle 会碰上同一个占用者。
         if ($run.Status -notin @('ok', 'override')) { $pv = $false; break }
@@ -2101,9 +2101,8 @@ else {
         }
         else {
           foreach ($b in $bundles) {
-            $run = Invoke-ScvbExclusive -FilePath $PluginvalExe -Allow:$AllowOpenDaw -ArgumentList @(
+            $run = Invoke-ScvbExclusive -FilePath $PluginvalExe -Allow:$AllowOpenDaw -Echo -ArgumentList @(
               '--strictness-level', '5', '--timeout-ms', '60000', '--output-dir', $logDir, $b.FullName)
-            $run.Output | Out-Host
             if ($run.Status -ne 'ok') { $pvNote = Get-ScvbExclusiveNote $run.Status }
             # 没跑成(有程序占用 / 检查失败)就停在这里:后面的 bundle 会碰上同一个占用者。
             if ($run.Status -notin @('ok', 'override')) { $pv = $false; break }

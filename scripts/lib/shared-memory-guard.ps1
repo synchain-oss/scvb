@@ -12,6 +12,9 @@
 #   ② 模块:本登录会话里有别的进程加载着 SCVB 的插件文件。只有 ① 会漏掉「插件已经加载、还没建段」
 #      的宿主(例如没选 channel 的 Input);也靠它说出该关掉哪个程序。
 #
+# 例外:juce_vst3_helper 不算。它是编译时生成 moduleinfo.json 的 JUCE 工具,会短暂加载刚编出来的插件、
+# 只读工厂信息;而别的 agent 编译本来就允许与 gate 6/7/8 并行(CLAUDE.md §2)。
+#
 # 查不出来的情形:
 #   · 宿主以管理员身份运行(模块列表读不到)且此刻一个段都没开;
 #   · 插件文件被改了名,且此刻一个段都没开;
@@ -23,6 +26,7 @@ $ScvbSegmentPrefix = 'SynchainSCVB.v1.'
 $ScvbSegmentGroups = 8
 $ScvbSegmentChannels = 15
 $ScvbPluginModulePattern = '^SCVB (Input|Output|Monitor)\.(vst3|aaxplugin)$'
+$ScvbIgnoredHosts = @('juce_vst3_helper')
 
 function Get-ScvbSegmentName {
   param([string]$Prefix = $ScvbSegmentPrefix)
@@ -41,14 +45,46 @@ function Initialize-ScvbNativeProbe {
   # Toolhelp 快照约 3 秒。
   Add-Type -ErrorAction Stop -TypeDefinition @'
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace ScvbGuard
 {
+    // 边跑边收子进程的两路输出,按到达顺序排队。
+    public sealed class OutputSink
+    {
+        readonly ConcurrentQueue<string> lines = new ConcurrentQueue<string>();
+        readonly CountdownEvent open = new CountdownEvent(2);
+
+        public OutputSink(Process p)
+        {
+            p.OutputDataReceived += OnLine;
+            p.ErrorDataReceived += OnLine;
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+        }
+
+        void OnLine(object sender, DataReceivedEventArgs e)
+        {
+            if (e.Data == null) open.Signal(); else lines.Enqueue(e.Data);
+        }
+
+        public string[] Take()
+        {
+            var got = new List<string>();
+            string line;
+            while (lines.TryDequeue(out line)) got.Add(line);
+            return got.ToArray();
+        }
+
+        public bool WaitClosed(int milliseconds) { return open.Wait(milliseconds); }
+    }
+
     public static class Native
     {
         const uint FILE_MAP_READ = 0x0004;
@@ -183,6 +219,7 @@ function Get-ScvbPluginHost {
   }
   foreach ($h in $hits) {
     $procId, $procName, $module = $h -split '\|'
+    if ($procName -in $ScvbIgnoredHosts) { continue }
     $own = $false
     $at = [int]$procId
     for ($i = 0; $OwnRootId -ne 0 -and $i -lt 32; $i++) {
@@ -196,11 +233,16 @@ function Get-ScvbPluginHost {
 
 # 两条判据合起来。段在上一个进程退出后可能晚一点才消失,所以命中时等一等、再查一次才定论。
 function Get-ScvbSharedMemoryUse {
-  param([int]$SettleSeconds = 2)
-  $use = @(Get-ScvbPluginHost) + @(Get-ScvbSegmentInUse)
-  if ($use.Count -eq 0) { return }
+  param([int]$SettleSeconds = 2, [string]$Prefix = $ScvbSegmentPrefix)
+  if ((@(Get-ScvbPluginHost) + @(Get-ScvbSegmentInUse -Prefix $Prefix)).Count -eq 0) { return }
   Start-Sleep -Seconds $SettleSeconds
-  @(Get-ScvbPluginHost) + @(Get-ScvbSegmentInUse)
+  Get-ScvbPluginHost
+  $segments = @(Get-ScvbSegmentInUse -Prefix $Prefix)
+  if ($segments.Count -eq 0) { return }
+  # 占着段的也可能是本仓自己的测试程序(例如 ctest 超时留下的),它们不加载插件文件,单独点名。
+  Get-Process -Name 'scvb_*' -ErrorAction SilentlyContinue |
+    ForEach-Object { '{0}(pid {1})是本仓的测试程序,可能是它占着下面的段' -f $_.ProcessName, $_.Id }
+  $segments
 }
 
 function Write-ScvbSharedMemoryUse {
@@ -208,7 +250,7 @@ function Write-ScvbSharedMemoryUse {
   Write-Host ('  [shm-guard] {0}' -f $Headline) -ForegroundColor Red
   $Use | Select-Object -First 8 | ForEach-Object { Write-Host ('    ' + $_) -ForegroundColor Red }
   if ($Use.Count -gt 8) { Write-Host ('    …… 共 {0} 条' -f $Use.Count) -ForegroundColor Red }
-  Write-Host '    请先关掉加载了 SCVB 的 DAW(或上面列出的程序),再重跑。只移除插件不一定够:DAW 可能还占着段。' -ForegroundColor Yellow
+  Write-Host '    请先关掉加载了 SCVB 的 DAW(上面列了程序名的就关那一个;scvb_* 是测试残留或别人正在跑的测试),再重跑。只移除插件不一定够:DAW 可能还占着段。' -ForegroundColor Yellow
 }
 
 # 在「没有别人用 SCVB 共享内存」的前提下跑一个外部命令。
@@ -220,7 +262,7 @@ function Write-ScvbSharedMemoryUse {
 #            'after'  = 命令跑完了,但还有别人开着段,结果作废
 #            'error'  = 检查本身或启动失败,命令没有执行或已中止
 #            'override' = 给了 -Allow 而且确实发现有人在用;命令照跑,结果不可信
-#   Use / ExitCode / Output 按字面。
+#   Use / ExitCode / Output 按字面;Output 按到达顺序混合两路输出。-Echo 时边跑边打印(仍会放进 Output)。
 # 调用方只有在 Status 是 'ok'(或显式放行的 'override')时才能看 ExitCode。
 #
 # -FindUse / -FindHost 只给自测换成假探针用。
@@ -229,13 +271,17 @@ function Invoke-ScvbExclusive {
     [Parameter(Mandatory)][string]$FilePath,
     [string[]]$ArgumentList = @(),
     [switch]$Allow,
+    [switch]$Echo,
     [double]$PollSeconds = 2,
     [scriptblock]$FindUse = { Get-ScvbSharedMemoryUse },
     [scriptblock]$FindHost = { param($ownRootId) Get-ScvbPluginHost -OwnRootId $ownRootId -OnlyChanged }
   )
   $r = [pscustomobject]@{ Status = 'error'; Use = @(); ExitCode = $null; Output = @() }
   $proc = $null
+  $captured = [System.Collections.Generic.List[string]]::new()
+  $drain = { foreach ($line in $sink.Take()) { $captured.Add($line); if ($Echo) { Write-Host $line } } }
   try {
+    Initialize-ScvbNativeProbe
     $before = @(& $FindUse)
     if ($before.Count -gt 0) {
       $r.Use = $before
@@ -254,20 +300,24 @@ function Invoke-ScvbExclusive {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $proc = [System.Diagnostics.Process]::Start($psi)
-    $stdout = $proc.StandardOutput.ReadToEndAsync()
-    $stderr = $proc.StandardError.ReadToEndAsync()
+    $sink = [ScvbGuard.OutputSink]::new($proc)
 
     $foreign = @()
     while (-not $proc.WaitForExit([int]($PollSeconds * 1000))) {
+      . $drain
       if ($Allow) { continue }
       $foreign = @(& $FindHost $proc.Id)
-      if ($foreign.Count -gt 0) { $proc.Kill($true); [void]$proc.WaitForExit(10000); break }
+      if ($foreign.Count -gt 0) {
+        try { $proc.Kill($true) } catch {}   # 扫描的几秒里它可能已经自己退出了
+        [void]$proc.WaitForExit(10000)
+        break
+      }
     }
-    # 孙进程可能还握着管道,所以读输出要有上界。
-    if ([System.Threading.Tasks.Task]::WaitAll(@($stdout, $stderr), 30000)) {
-      $r.Output = @(($stdout.Result + "`n" + $stderr.Result) -split '\r?\n' | Where-Object { $_ -ne '' })
-    }
-    else { $r.Output = @('[shm-guard] 命令已退出,但输出管道 30 秒内没有关闭,输出没有读到') }
+    # 孙进程可能还握着管道,所以要有上界;到点时已经收到的照样保留。
+    $closed = $sink.WaitClosed(30000)
+    . $drain
+    if (-not $closed) { $captured.Add('[shm-guard] 命令已退出,但输出管道 30 秒内没有关闭,上面的输出可能不全') }
+    $r.Output = $captured.ToArray()
     $r.ExitCode = $proc.ExitCode
 
     if ($foreign.Count -gt 0) {

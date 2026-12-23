@@ -52,6 +52,10 @@ try {
   $parts = @([regex]::Matches($fn, 'L"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
   $want = @(($ScvbSegmentPrefix + 'g'), '.', 'registry', 'audio.ch', 'feat.ch', 'ctrl', 'viz')
   Assert-Cell 'A 段名的组成' (($parts -join '|') -ceq ($want -join '|')) ("SegmentLayout.h 里是 " + ($parts -join '|'))
+  # 探针查的是 `Local\` 命名空间,产品建段的每一处都得是它。
+  $made = @(Get-ChildItem (Join-Path $RepoRoot 'src') -Recurse -File -Include '*.cpp', '*.h' | Select-String -Pattern 'return (.*)segmentLogicalName\(' |
+      ForEach-Object { $_.Matches[0].Groups[1].Value })
+  Assert-Cell 'A 命名空间' ($made.Count -gt 0 -and @($made | Where-Object { $_ -cne 'L"Local\\" + ' }).Count -eq 0) ($made -join ';')
   $names = @(Get-ScvbSegmentName)
   Assert-Cell 'A 段名个数' (@($names | Select-Object -Unique).Count -eq 8 * (3 + 2 * 15)) ("实得 {0}" -f $names.Count)
   foreach ($n in @('g1.registry', 'g1.ctrl', 'g8.viz', 'g1.audio.ch1', 'g8.feat.ch15')) {
@@ -83,6 +87,8 @@ try {
   $r = Invoke-Case
   Assert-Cell 'B 没有占用:照跑' ($r.Status -eq 'ok' -and $r.ExitCode -eq 0 -and $r.Finished) "Status=$($r.Status)"
   Assert-Cell 'B 两路输出都要拿到' (($r.Output -contains 'to-out') -and ($r.Output -contains 'to-err')) ($r.Output -join '|')
+  $echoed = @(Invoke-ScvbExclusive -Echo -FilePath $pwshExe -ArgumentList @('-NoProfile', '-Command', "'echo-me'") -FindUse $none -FindHost $none 6>&1 | Where-Object { "$_" -eq 'echo-me' })
+  Assert-Cell 'B -Echo 要打印出来' ($echoed.Count -eq 1)
   $r = Invoke-Case -ExitCode 3
   Assert-Cell 'B 命令自己失败:退出码要透传' ($r.Status -eq 'ok' -and $r.ExitCode -eq 3) "ExitCode=$($r.ExitCode)"
   $r = Invoke-Case -FindUse $busy
@@ -125,7 +131,7 @@ try {
     '8 pluginval 全量含 GUI' = Get-GateBlock '-not $runGate8'
   }
   function Invoke-GateBlock {
-    param([string]$Text, [string]$FakeStatus, $FakeExit, [bool]$AllowOpenDaw)
+    param([string]$Text, [string]$FakeStatus, $FakeExit, [bool]$AllowOpenDaw, [string[]]$FakeOutput = @())
     # 下面这些名字都是 gate 原文要用到的;在本函数的作用域里换成替身。
     $BuildDir = Join-Path $tmp 'build'; $Config = 'Release'; $ScvbVst3BundleCount = 3; $NoIpcLock = $false
     $PluginvalExe = $pwshExe; $runGate7 = $true; $runGate8 = $true
@@ -139,9 +145,9 @@ try {
     function Set-Skip { param($Name) $rows.Add([pscustomobject]@{ Name = $Name; Pass = 'SKIP' }) }
     function Set-Gate { param($Name, [bool]$Pass) $rows.Add([pscustomobject]@{ Name = $Name; Pass = $Pass }) }
     function Invoke-ScvbExclusive {
-      param($FilePath, $ArgumentList, [switch]$Allow, $FindUse, $FindHost)
+      param($FilePath, $ArgumentList, [switch]$Allow, [switch]$Echo, $FindUse, $FindHost)
       $calls.Add([pscustomobject]@{ Allow = [bool]$Allow; Faked = ($null -ne $FindUse -or $null -ne $FindHost) })
-      [pscustomobject]@{ Status = $FakeStatus; Use = @(); ExitCode = $FakeExit; Output = @() }
+      [pscustomobject]@{ Status = $FakeStatus; Use = @(); ExitCode = $FakeExit; Output = $FakeOutput }
     }
     $null = . ([scriptblock]::Create($Text)) 6>$null
     return [pscustomobject]@{ Rows = $rows; Calls = $calls }
@@ -162,6 +168,9 @@ try {
       Assert-Cell "$what 的参数" ($g.Calls.Count -gt 0 -and @($g.Calls | Where-Object { $_.Allow -ne $allow -or $_.Faked }).Count -eq 0)
     }
   }
+  $g = Invoke-GateBlock -Text $gateBlocks['6 ctest'] -FakeStatus 'after' -FakeExit 8 -AllowOpenDaw $false -FakeOutput @(
+    '86% tests passed, 1 tests failed out of 7', 'The following tests FAILED:', '  3 - scvb_host_tests (Timeout)')
+  Assert-Cell 'C ctest 失败且结果作废:失败用例名仍要进汇总表' ($g.Rows[0].Name -match 'scvb_host_tests' -and -not $g.Rows[0].Pass) $g.Rows[0].Name
   $notes = @('before', 'during', 'after', 'override', 'error' | ForEach-Object { Get-ScvbExclusiveNote $_ })
   Assert-Cell 'C 各种结果的标签互不相同且非空' (@($notes | Where-Object { $_ } | Select-Object -Unique).Count -eq 5)
 
@@ -194,6 +203,9 @@ try {
     $changed = @(Get-ScvbPluginHost -Pattern $pattern -OnlyChanged)
     Assert-Cell 'D 上次扫描之后才加载,运行期间的检查要查到' ($changed.Count -eq 1 -and $changed[0] -match "pid $($p.Id)") ($changed -join ';')
     Assert-Cell 'D 全量检查要查到' (@(Get-ScvbPluginHost -Pattern $pattern).Count -eq 1)
+    $ScvbIgnoredHosts += (Get-Process -Id $p.Id).ProcessName
+    Assert-Cell 'D 例外名单里的程序不算' (@(Get-ScvbPluginHost -Pattern $pattern).Count -eq 0)
+    $ScvbIgnoredHosts = @('juce_vst3_helper')
     Assert-Cell 'D 不相干的 -OwnRootId 不得排除它' (@(Get-ScvbPluginHost -Pattern $pattern -OwnRootId 4).Count -eq 1)
     Assert-Cell 'D 自己启动的进程不算' (@(Get-ScvbPluginHost -Pattern $pattern -OwnRootId $p.Id).Count -eq 0)
     Assert-Cell 'D 自己启动的进程的子孙也不算' (@(Get-ScvbPluginHost -Pattern $pattern -OwnRootId $PID).Count -eq 0)
