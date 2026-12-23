@@ -28,9 +28,11 @@
 // 前置:pwsh web-preview/serve.ps1 -Port <端口>
 // 退出码:0 = 量完并打印;2 = 本机没有 Chrome/Edge;3 = 页面没起来。
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import {
+    createProfileDir,
+    disposeBrowserOnExit,
+} from "./lib/browser-profile.mjs";
 
 const PORT_PREVIEW = Number(process.argv[2] || 8823);
 const URL_ = `http://127.0.0.1:${PORT_PREVIEW}/web-preview/output.html?fixture=fifteen-tracks`;
@@ -45,12 +47,13 @@ if (!EXE) {
 }
 
 const PORT = 9500 + Math.floor(Math.random() * 200);
+const userDataDir = createProfileDir("scvb-wheel-");
 const chrome = spawn(
     EXE,
     [
         "--headless=new",
         `--remote-debugging-port=${PORT}`,
-        `--user-data-dir=${mkdtempSync(join(tmpdir(), "scvb-wheel-"))}`,
+        `--user-data-dir=${userDataDir}`,
         "--window-size=1500,950",
         "--no-first-run",
         "--no-default-browser-check",
@@ -60,6 +63,7 @@ const chrome = spawn(
     ],
     { stdio: "ignore" },
 );
+disposeBrowserOnExit(chrome, userDataDir);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let wsUrl = null;
@@ -313,5 +317,4 @@ try {
 } catch {
     /* 已关 */
 }
-chrome.kill();
 process.exit(0);

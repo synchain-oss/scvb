@@ -32,9 +32,11 @@
 // ⚠ 只跑 Windows:`EXE` 候选是两条 Windows 绝对路径,Linux/macOS 上恒 2 退出。手动测量台,
 // 不进 CI,故不去做跨平台发现;要在别处跑就自己把 `EXE` 指到本机浏览器上。
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import {
+    createProfileDir,
+    disposeBrowserOnExit,
+} from "./lib/browser-profile.mjs";
 
 const PORT_PREVIEW = Number(process.argv[2] || 8823);
 const URL_ = `http://127.0.0.1:${PORT_PREVIEW}/web-preview/output.html?fixture=fifteen-tracks`;
@@ -50,12 +52,13 @@ if (!EXE) {
 }
 
 const PORT = 9300 + Math.floor(Math.random() * 200);
+const userDataDir = createProfileDir("scvb-230-");
 const chrome = spawn(
     EXE,
     [
         "--headless=new",
         `--remote-debugging-port=${PORT}`,
-        `--user-data-dir=${mkdtempSync(join(tmpdir(), "scvb-230-"))}`,
+        `--user-data-dir=${userDataDir}`,
         "--window-size=1500,950",
         "--no-first-run",
         "--no-default-browser-check",
@@ -65,6 +68,7 @@ const chrome = spawn(
     ],
     { stdio: "ignore" },
 );
+disposeBrowserOnExit(chrome, userDataDir);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let wsUrl = null;
@@ -125,11 +129,6 @@ async function ev(expr) {
 
 let bad = 0;
 const done = async (code) => {
-    try {
-        chrome.kill();
-    } catch {
-        /* 已退出 */
-    }
     process.exit(code);
 };
 const check = (cond, msg) => {

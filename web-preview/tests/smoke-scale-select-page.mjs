@@ -63,16 +63,10 @@
 
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import {
-    existsSync,
-    mkdtempSync,
-    readFileSync,
-    rmSync,
-    statSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createProfileDir, disposeBrowser } from "./lib/browser-profile.mjs";
 
 const ROOT =
     process.argv[2] && !process.argv[2].startsWith("--")
@@ -256,7 +250,7 @@ const exe = chromePath();
 const CDP_PORT = Number(
     argv.get("cdp") || 9400 + Math.floor(Math.random() * 400),
 );
-const userDataDir = mkdtempSync(join(tmpdir(), "scvb-scale-select-"));
+const userDataDir = createProfileDir("scvb-scale-select-");
 // 窗口要装得下「Output 选 125% 档」(1475×975 + 工具条),理由同 smoke-shell-fit-page:
 // iframe 整个留在视区内,躲开无头下对离屏 iframe 的渲染节流;CDP 键鼠事件也要落得进去。
 const chrome = spawn(
@@ -298,14 +292,9 @@ function teardown() {
         cdp?.close();
     } catch {}
     try {
-        chrome?.kill();
-    } catch {}
-    try {
         server.close();
     } catch {}
-    try {
-        rmSync(userDataDir, { recursive: true, force: true });
-    } catch {}
+    disposeBrowser(chrome, userDataDir);
 }
 process.on("exit", teardown);
 for (const sig of ["SIGINT", "SIGTERM"]) {

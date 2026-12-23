@@ -29,9 +29,11 @@
 //   第二次同一个 x ⇒ 命中刚生成的边界 ⇒ 合并,段数 −1 退回原值。
 //   两次都成立,才同时证明「两分支都在」且「边界分支排在分割前面」。
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import {
+    createProfileDir,
+    disposeBrowserOnExit,
+} from "./lib/browser-profile.mjs";
 
 const PORT_PREVIEW = Number(process.argv[2] || 8823);
 const URL_ = `http://127.0.0.1:${PORT_PREVIEW}/web-preview/output.html?fixture=fifteen-tracks`;
@@ -45,12 +47,13 @@ if (!EXE) {
 }
 
 const PORT = 9300 + Math.floor(Math.random() * 200);
+const userDataDir = createProfileDir("scvb-207-");
 const chrome = spawn(
     EXE,
     [
         "--headless=new",
         `--remote-debugging-port=${PORT}`,
-        `--user-data-dir=${mkdtempSync(join(tmpdir(), "scvb-207-"))}`,
+        `--user-data-dir=${userDataDir}`,
         "--window-size=1500,950",
         "--no-first-run",
         "--no-default-browser-check",
@@ -60,6 +63,7 @@ const chrome = spawn(
     ],
     { stdio: "ignore" },
 );
+disposeBrowserOnExit(chrome, userDataDir);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let wsUrl = null;
@@ -337,5 +341,4 @@ try {
 } catch {
     /* 已关 */
 }
-chrome.kill();
 process.exit(0);

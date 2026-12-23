@@ -41,16 +41,10 @@
 
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import {
-    existsSync,
-    mkdtempSync,
-    readFileSync,
-    rmSync,
-    statSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createProfileDir, disposeBrowser } from "./lib/browser-profile.mjs";
 
 const ROOT =
     process.argv[2] && !process.argv[2].startsWith("--")
@@ -240,7 +234,7 @@ const exe = chromePath();
 const CDP_PORT = Number(
     argv.get("cdp") || 9400 + Math.floor(Math.random() * 400),
 );
-const userDataDir = mkdtempSync(join(tmpdir(), "scvb-shell-fit-"));
+const userDataDir = createProfileDir("scvb-shell-fit-");
 // 窗口要装得下「Output 放到 150%」那一格(1770×1170 + 工具条):iframe 比可视区大时
 // 壳页会滚动,但把它整个留在视区内可以躲开无头下对完全离屏 iframe 的渲染节流。
 const chrome = spawn(
@@ -285,17 +279,11 @@ function teardown() {
         cdp?.close();
     } catch {}
     try {
-        chrome?.kill();
-    } catch {}
-    try {
         server.close();
     } catch {}
-    try {
-        rmSync(userDataDir, { recursive: true, force: true });
-    } catch {}
+    disposeBrowser(chrome, userDataDir);
 }
-// `exit` 处理器只能同步收尾(Node 规范):不等句柄、不重试 rmSync —— 留一个空壳目录
-// 是可接受的残渣(系统会清),而**跑着的 headless Chrome 不是**。
+// `exit` 处理器只能同步收尾(Node 规范),所以 `disposeBrowser()` 全程同步。
 process.on("exit", teardown);
 for (const sig of ["SIGINT", "SIGTERM"]) {
     process.on(sig, () => {

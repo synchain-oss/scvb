@@ -3,17 +3,11 @@
 // 退出码 1 断言失败,2 未安装浏览器,3 浏览器启动或 CDP 连接失败。
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import {
-    existsSync,
-    mkdtempSync,
-    readFileSync,
-    rmSync,
-    statSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { setTimeout as pollDelay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { createProfileDir, disposeBrowser } from "./lib/browser-profile.mjs";
 
 // 仅按词元豁免。混合文本里还有任何普通词就必须检查整个文字节点。
 const unitsAndAbbreviations = new Set([
@@ -194,7 +188,7 @@ function chromePath() {
 const exe = chromePath();
 // 让浏览器分配空闲端口,从本套的独立临时目录取回,避免并发时误连其他实例。
 const CDP_PORT = Number(argv.get("cdp") || 0);
-const userDataDir = mkdtempSync(join(tmpdir(), "scvb-latin-font-roles-"));
+const userDataDir = createProfileDir("scvb-latin-font-roles-");
 const chrome = spawn(
     exe,
     [
@@ -225,14 +219,9 @@ function teardown() {
         cdp?.close();
     } catch {}
     try {
-        chrome?.kill();
-    } catch {}
-    try {
         server.close();
     } catch {}
-    try {
-        rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 });
-    } catch {}
+    disposeBrowser(chrome, userDataDir);
 }
 process.on("exit", teardown);
 for (const sig of ["SIGINT", "SIGTERM"]) {

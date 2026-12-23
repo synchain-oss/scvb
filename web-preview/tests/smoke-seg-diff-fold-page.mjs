@@ -63,15 +63,13 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import {
     existsSync,
-    mkdtempSync,
     readFileSync,
-    rmSync,
     statSync,
     writeSync, // [SL-274] 致命错误直写 fd 2,process.exit() 截不掉
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createProfileDir, disposeBrowser } from "./lib/browser-profile.mjs";
 
 const ROOT =
     process.argv[2] && !process.argv[2].startsWith("--")
@@ -339,7 +337,7 @@ const exe = chromePath();
 const CDP_PORT = Number(
     argv.get("cdp") || 9800 + Math.floor(Math.random() * 400),
 );
-const userDataDir = mkdtempSync(join(tmpdir(), "scvb-diff-fold-"));
+const userDataDir = createProfileDir("scvb-diff-fold-");
 const chrome = spawn(
     exe,
     [
@@ -399,20 +397,12 @@ function teardown() {
         cdp?.close();
     } catch {}
     try {
-        chrome?.kill();
-    } catch {}
-    try {
         server.close();
     } catch {}
-    try {
-        rmSync(userDataDir, { recursive: true, force: true });
-    } catch {}
+    disposeBrowser(chrome, userDataDir);
 }
-// ⚠ 收得干净的是**进程**,不保证临时目录:`chrome.kill()` 之后文件句柄未必立刻释放,
-// 紧跟的 `rmSync` 在 Windows 上可能失败,留下一个空的 `scvb-diff-fold-*`。
-// 那是可接受的残渣(系统会清),而**跑着的 headless Chrome 不是** —— 它会占住端口与
-// 机器资源,这次就是它跟着挂死的 node 一起赖了 75 分钟。`exit` 处理器只能同步收尾
-// (Node 规范),所以这里不等、也不重试。
+// 进程与临时目录都由 `lib/browser-profile.mjs` 收:`exit` 处理器只能同步收尾(Node 规范),
+// 所以它全程同步;目录删不掉时打印一行 [WARN],不判红。
 
 process.on("exit", teardown);
 for (const sig of ["SIGINT", "SIGTERM"]) {

@@ -36,14 +36,7 @@
 
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import {
-    existsSync,
-    mkdtempSync,
-    readFileSync,
-    rmSync,
-    statSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import {
     dirname,
     extname,
@@ -55,6 +48,7 @@ import {
 import { fileURLToPath } from "node:url";
 // 判据对词条真源,不在本文件手抄中文(手抄的那句会随 U17 审校漂走)。
 import { T } from "../../web/shared/i18n.js";
+import { createProfileDir, disposeBrowser } from "./lib/browser-profile.mjs";
 
 const ROOT =
     process.argv[2] && !process.argv[2].startsWith("--")
@@ -236,7 +230,7 @@ const exe = chromePath();
 const CDP_PORT = Number(
     argv.get("cdp") || 9400 + Math.floor(Math.random() * 400),
 );
-const userDataDir = mkdtempSync(join(tmpdir(), "scvb-input-claimfail-"));
+const userDataDir = createProfileDir("scvb-input-claimfail-");
 const chrome = spawn(
     exe,
     [
@@ -265,14 +259,9 @@ function teardown() {
         cdp?.close();
     } catch {}
     try {
-        chrome?.kill();
-    } catch {}
-    try {
         server.close();
     } catch {}
-    try {
-        rmSync(userDataDir, { recursive: true, force: true });
-    } catch {}
+    disposeBrowser(chrome, userDataDir);
 }
 process.on("exit", teardown);
 for (const sig of ["SIGINT", "SIGTERM"]) {
@@ -653,18 +642,7 @@ try {
     fail++;
     console.log(`  [FAIL] 冒烟过程抛错:${e && e.message ? e.message : e}`);
 } finally {
-    try {
-        if (cdp) cdp.close();
-    } catch {}
-    try {
-        chrome.kill();
-    } catch {}
-    try {
-        server.close();
-    } catch {}
-    try {
-        rmSync(userDataDir, { recursive: true, force: true });
-    } catch {}
+    teardown();
 }
 
 if (fail > 0) {
