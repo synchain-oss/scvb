@@ -100,15 +100,16 @@ function resolvedSelectors(path) {
 
 /** 选择器是否从 `.dist-bars` 选到了它里面的元素。 */
 function selectsInsideBars(selector) {
-    // 属性值里的空格和组合符不是选择器结构,先抹掉。
-    // 再由内到外处理函数记法:`:not()` 选的是别处,整段丢掉;其余的参数逐项先判
+    // 属性值里的空格和组合符不是选择器结构,先换成占位 `[]`(不能删空:`.dist-bars > [data-hi]`
+    // 后面那一截就是被选中的元素)。
+    // 再由内到外处理函数记法:`:not()` 的参数选的是别处,同样换成占位;其余的参数逐项先判
     // (`:is(.dist-bars > *)`),再把里面的空格和组合符压成 `_`,免得被当成外层的组合符。
-    let s = selector.replace(/\[[^\]]*\]/g, "");
+    let s = selector.replace(/\[[^\]]*\]/g, "[]");
     let hit = false;
     for (let prev = ""; prev !== s;) {
         prev = s;
         s = s.replace(/(:not)?\(([^()]*)\)/g, (_, not, arg) => {
-            if (not) return "";
+            if (not) return "[]";
             hit ||= topLevelSplit(arg).some((a) => INSIDE_BARS.test(a));
             return `[${arg.replace(/[\s>+~]+/g, "_")}]`;
         });
