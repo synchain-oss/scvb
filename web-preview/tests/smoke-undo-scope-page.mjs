@@ -425,7 +425,8 @@ const IN_ASYNC = (js) => `(async () => {
 //   · 自带字体是 `font-display: swap`,加载完时曲线点动约 11 px,贴着命中半径的边。
 //
 // 条件 = 字体加载完,且画布位置与尺寸**持续 400 ms 不变**(与 smoke-zoom-legacy-page 同一口径)。
-// 等不到就抛错,不带着一个不可靠的坐标往下走。
+// 等不到就抛错,不带着一个不可靠的坐标往下走。页面不出帧时这里的 10 秒上界走不到,
+// 由 cdp.send 的 20 秒截止时间(CDP_DEFAULT_TIMEOUT_MS)兜住,同样抛错判红。
 const SETTLED = `{
     w.__undoScopeDown = null; // 清掉上一次按下的记录:这次若没进 iframe,downInfo 要显示 null
     const t0 = w.performance.now();
@@ -1781,12 +1782,12 @@ try {
         const nXY = await evaluate(
             IN_ASYNC(`
             const m = await import("${base}/web/output/canvas/curve-editor.js");
+            const c = gb("master-pancurve-canvas");
+            ${SETTLED}
             const pts = (w.__SCVB_OUTPUT__.curve().curveSig || "").split("|")
                 .map((s) => s.split(":"));
             const bell = pts.find((p) => p[2] === "bell");
             if (!bell) return null;
-            const c = gb("master-pancurve-canvas");
-            ${SETTLED}
             const r = c.getBoundingClientRect();
             const fr = f.getBoundingClientRect();
             return {
@@ -1922,7 +1923,10 @@ try {
         // ---- 正向:松手后**不换版本**,在途窗里闸不许开火 ----
         const k0 = await curveDiag();
         await mouse("mousePressed", kXY.x, kXY.y);
-        check((await curveDiag()).dragging === true, "(k3)进了拖动态");
+        check(
+            (await curveDiag()).dragging === true,
+            `(k3)进了拖动态(${await downInfo(kXY)})`,
+        );
         await mouse("mouseMoved", kXY.x + 18, kXY.y - 9);
         await mouse("mouseReleased", kXY.x + 18, kXY.y - 9);
         // ⚠ 先断**在途窗真的存在**:抄本还挂着 = commit 已发出、回显没到。
@@ -1946,7 +1950,10 @@ try {
         // ⚠ 没有这一臂,上面那条可以靠「把闸修成永不开火」作弊通过。
         const k2 = await curveDiag();
         await mouse("mousePressed", kXY.x + 18, kXY.y - 9);
-        check((await curveDiag()).dragging === true, "(k7)反向臂:进了拖动态");
+        check(
+            (await curveDiag()).dragging === true,
+            `(k7)反向臂:进了拖动态(${await downInfo({ x: kXY.x + 18, y: kXY.y - 9 })})`,
+        );
         await mouse("mouseMoved", kXY.x + 30, kXY.y - 16);
         await mouse("mouseReleased", kXY.x + 30, kXY.y - 16);
         check(
