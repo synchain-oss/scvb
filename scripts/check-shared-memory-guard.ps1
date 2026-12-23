@@ -111,11 +111,14 @@ try {
   # ---- C 接线 ----
   $gatesPath = Join-Path $RepoRoot 'scripts/gates.ps1'
   $ast = [System.Management.Automation.Language.Parser]::ParseFile($gatesPath, [ref]$null, [ref]$null)
-  # 直接调用 ctest / pluginval 就绕过了检查,不管写在哪一道 gate 里。
-  $direct = @($ast.FindAll({ param($n)
-        $n -is [System.Management.Automation.Language.CommandAst] -and
-        $n.CommandElements[0].Extent.Text -match '^["'']?(\$PluginvalExe|\$ctestCmd(\.Source)?|(.*[\\/])?(ctest|pluginval)(\.exe)?)["'']?$' }, $true))
-  Assert-Cell 'C gates.ps1 不得直接调用 ctest / pluginval' ($direct.Count -eq 0) (($direct | ForEach-Object { '行 ' + $_.Extent.StartLineNumber }) -join '、')
+  # 直接调用 ctest / pluginval 就绕过了检查,不管写在哪里。
+  foreach ($file in @('gates.ps1', 'build.ps1')) {
+    $fileAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $file), [ref]$null, [ref]$null)
+    $direct = @($fileAst.FindAll({ param($n)
+          $n -is [System.Management.Automation.Language.CommandAst] -and
+          $n.CommandElements[0].Extent.Text -match '^["'']?(\$PluginvalExe|\$ctestCmd(\.Source)?|(.*[\\/])?(ctest|pluginval)(\.exe)?)["'']?$' }, $true))
+    Assert-Cell "C $file 不得直接调用 ctest / pluginval" ($direct.Count -eq 0) (($direct | ForEach-Object { '行 ' + $_.Extent.StartLineNumber }) -join '、')
+  }
 
   function Get-GateBlock {
     param([string]$Condition)

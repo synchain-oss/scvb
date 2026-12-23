@@ -54,6 +54,7 @@ pwsh scripts/build.ps1 -Target Output -Config Debug -SkipTests
 ```
 
 `build.ps1` 会先做依赖预检(cmake / MSVC / JUCE tag),缺什么直接告诉你缺什么,不会让你对着一屏 CMake 报错猜。
+开着加载了 SCVB 的 DAW 时它会跳过 ctest 并给警告(测试会写进 DAW 正在用的共享内存),构建照常完成。
 产物在 `build/` 下,三个 bundle:`SCVB Input.vst3`、`SCVB Output.vst3` 与 `SCVB Monitor.vst3`(都是**目录**,不是单文件;路径形如 `build/src/input/SCVBInput_artefacts/Release/VST3/SCVB Input.vst3`)。
 
 ## 4. 装到 DAW 里
