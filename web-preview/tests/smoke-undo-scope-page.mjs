@@ -112,14 +112,7 @@
 
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import {
-    existsSync,
-    mkdtempSync,
-    readFileSync,
-    rmSync,
-    statSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import {
     dirname,
     extname,
@@ -129,6 +122,7 @@ import {
     resolve,
 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createProfileDir, disposeBrowser } from "./lib/browser-profile.mjs";
 
 const ROOT =
     process.argv[2] && !process.argv[2].startsWith("--")
@@ -310,7 +304,7 @@ const exe = chromePath();
 const CDP_PORT = Number(
     argv.get("cdp") || 9400 + Math.floor(Math.random() * 400),
 );
-const userDataDir = mkdtempSync(join(tmpdir(), "scvb-undo-scope-"));
+const userDataDir = createProfileDir("scvb-undo-scope-");
 const chrome = spawn(
     exe,
     [
@@ -339,14 +333,9 @@ function teardown() {
         cdp?.close();
     } catch {}
     try {
-        chrome?.kill();
-    } catch {}
-    try {
         server.close();
     } catch {}
-    try {
-        rmSync(userDataDir, { recursive: true, force: true });
-    } catch {}
+    disposeBrowser(chrome, userDataDir);
 }
 process.on("exit", teardown);
 for (const sig of ["SIGINT", "SIGTERM"]) {
@@ -426,6 +415,37 @@ const IN_ASYNC = (js) => `(async () => {
     const gb = (n) => q('[data-gb="' + n + '"]');
     ${js}
 })()`;
+
+// 取画布坐标之前先等布局停下来(拼进 IN_ASYNC 的片段,用到其中的 c / d / w)。
+//
+// 为什么:坐标在页内算好、再由 CDP 按下,中间布局一动就按空。自带字体是 `font-display: swap`,
+// 加载完那一刻画布实测下移约 45 px、高度也变,而曲线点的命中半径只有 12 px ——
+// 表现就是「没进拖动态」且 commits / aborts 都是 0(机器忙时偶发;扣住字体、取完坐标再放行可稳定复现)。
+//
+// 条件 = 字体加载完,且画布位置与尺寸**连续两帧不变**。只等 `document.fonts.ready` 不够:
+// 实测它变成 loaded 之后画布还会再动一次。等不到就抛错,不带着一个不可靠的坐标往下走。
+const SETTLED = `{
+    const box = () => {
+        const b = c.getBoundingClientRect();
+        return [b.left, b.top, b.width, b.height].join(",");
+    };
+    const t0 = w.performance.now();
+    let last = "";
+    let same = 0;
+    while (same < 2) {
+        if (w.performance.now() - t0 > 10000)
+            throw new Error("画布 10s 内没停下来:" + last + ",字体 " + d.fonts.status);
+        await new Promise((ok) => w.requestAnimationFrame(ok));
+        const now = box();
+        same = d.fonts.status === "loaded" && now === last ? same + 1 : 0;
+        last = now;
+    }
+}`;
+
+// 「没进拖动态」时附在失败信息里:算坐标时的画布、按下那一刻的画布、真正命中的元素。
+const downInfo = async (aim) =>
+    `取坐标 ${JSON.stringify(aim)};按下时 ` +
+    JSON.stringify(await evaluate(IN(`return w.__undoScopeDown || null;`)));
 
 // 首帧判据:曲线画布挂上了(mount 跑完会把 role/tabindex 写上去),
 // 且诊断面已经挂出(app.js 末尾那句 `window.__SCVB_OUTPUT__ = {...}`)。
@@ -552,6 +572,20 @@ try {
             6000,
         ),
         "画布中心点此刻**命中画布本身**(无遮挡;④⑤ 的真鼠标事件由此才有意义)",
+    );
+    await evaluate(
+        IN(`w.addEventListener("pointerdown", (ev) => {
+                const r = gb("master-pancurve-canvas").getBoundingClientRect();
+                const t = ev.target;
+                w.__undoScopeDown = {
+                    x: ev.clientX,
+                    y: ev.clientY,
+                    hit: (t.getAttribute && t.getAttribute("data-gb")) || t.className || t.tagName,
+                    canvas: { left: r.left, top: r.top, w: r.width, h: r.height },
+                    fonts: d.fonts.status,
+                };
+            }, true);
+            return true;`),
     );
     assertClean("① 首帧");
 
@@ -774,6 +808,7 @@ try {
             IN_ASYNC(`
             const m = await import("${base}/web/output/canvas/curve-editor.js");
             const c = gb("master-pancurve-canvas");
+            ${SETTLED}
             const r = c.getBoundingClientRect();
             const fr = f.getBoundingClientRect();
             // 点集从**下行状态**取:预览 mock 的 demo 快照是 6 点,取中间那个
@@ -800,7 +835,7 @@ try {
         const dragging0 = await curveDiag();
         check(
             dragging0.dragging === true,
-            `(d1)对照臂:pointerdown 后确实进了拖动态(实得 ${JSON.stringify(dragging0)})`,
+            `(d1)对照臂:pointerdown 后确实进了拖动态(实得 ${JSON.stringify(dragging0)};${await downInfo(where)})`,
         );
         await mouse("mouseMoved", where.x + 30, where.y - 18);
         await mouse("mouseReleased", where.x + 30, where.y - 18);
@@ -826,6 +861,7 @@ try {
             IN_ASYNC(`
             const m = await import("${base}/web/output/canvas/curve-editor.js");
             const c = gb("master-pancurve-canvas");
+            ${SETTLED}
             const r = c.getBoundingClientRect();
             const fr = f.getBoundingClientRect();
             // 换一个**上一臂没碰过**的点(demo 快照第 5 点:angle=28, gain_db=1.8)。
@@ -859,7 +895,7 @@ try {
         const dragging1 = await curveDiag();
         check(
             dragging1.dragging === true,
-            `(d5)实验臂:pointerdown 后确实进了拖动态(实得 ${JSON.stringify(dragging1)})`,
+            `(d5)实验臂:pointerdown 后确实进了拖动态(实得 ${JSON.stringify(dragging1)};${await downInfo(where2)})`,
         );
         await mouse("mouseMoved", where2.x + 25, where2.y - 12);
         const midCommits = (await curveDiag()).commits;
@@ -1128,6 +1164,7 @@ try {
             IN_ASYNC(`
             const m = await import("${base}/web/output/canvas/curve-editor.js");
             const c = gb("master-pancurve-canvas");
+            ${SETTLED}
             const r = c.getBoundingClientRect();
             const fr = f.getBoundingClientRect();
             return {
@@ -1252,6 +1289,7 @@ try {
             IN_ASYNC(`
             const m = await import("${base}/web/output/canvas/curve-editor.js");
             const c = gb("master-pancurve-canvas");
+            ${SETTLED}
             const r = c.getBoundingClientRect();
             const fr = f.getBoundingClientRect();
             // 上面两臂都没动 angle=-72 那个点,拿它当锚。
@@ -1267,7 +1305,7 @@ try {
         const dragging2 = await curveDiag();
         check(
             dragging2.dragging === true,
-            `(e1)pointerdown 后确实进了拖动态(实得 ${JSON.stringify(dragging2)})`,
+            `(e1)pointerdown 后确实进了拖动态(实得 ${JSON.stringify(dragging2)};${await downInfo(where3)})`,
         );
         eq(dragging2.pendingVersion, 1, "(e2)抄本记下了它属于 V1");
         await mouse("mouseMoved", where3.x + 20, where3.y - 10);
@@ -1365,6 +1403,7 @@ try {
             IN_ASYNC(`
             const m = await import("${base}/web/output/canvas/curve-editor.js");
             const c = gb("master-pancurve-canvas");
+            ${SETTLED}
             const r = c.getBoundingClientRect();
             const fr = f.getBoundingClientRect();
             const p = { angle: -50, gain_db: -12 };
@@ -1495,6 +1534,7 @@ try {
                 IN_ASYNC(`
                 const m = await import("${base}/web/output/canvas/curve-editor.js");
                 const c = gb("master-pancurve-canvas");
+                ${SETTLED}
                 const r = c.getBoundingClientRect();
                 const fr = f.getBoundingClientRect();
                 const p = { angle: -24, gain_db: 1.5 };
@@ -1621,6 +1661,7 @@ try {
             IN_ASYNC(`
             const m = await import("${base}/web/output/canvas/curve-editor.js");
             const c = gb("master-pancurve-canvas");
+            ${SETTLED}
             const r = c.getBoundingClientRect();
             const fr = f.getBoundingClientRect();
             const p = { angle: 72, gain_db: -2.2 };
@@ -1635,7 +1676,7 @@ try {
         const hDrag = await curveDiag();
         check(
             hDrag.dragging === true,
-            `(h2)pointerdown 后进了拖动态(实得 ${JSON.stringify(hDrag.dragging)})`,
+            `(h2)pointerdown 后进了拖动态(实得 ${JSON.stringify(hDrag.dragging)};${await downInfo(hXY)})`,
         );
         eq(hDrag.pendingVersion, 1, "(h3)在飞编辑记下了它属于 V1");
         await mouse("mouseMoved", hXY.x - 25, hXY.y - 12);
@@ -1839,6 +1880,7 @@ try {
             IN_ASYNC(`
             const m = await import("${base}/web/output/canvas/curve-editor.js");
             const c = gb("master-pancurve-canvas");
+            ${SETTLED}
             const r = c.getBoundingClientRect();
             const fr = f.getBoundingClientRect();
             const p = { angle: -72, gain_db: -2.5 };

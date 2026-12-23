@@ -35,10 +35,13 @@
 // 退出码:0 = 量完并打印;2 = 本机没有 Chrome/Edge;3/4/5 = 页面没跑起来或几何是假的。
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+    createProfileDir,
+    disposeBrowserOnExit,
+} from "./lib/browser-profile.mjs";
 
 // 默认取本文件所在仓库的根(web-preview/tests/ 往上两级),不写死任何人的本机路径。
 const ROOT =
@@ -207,12 +210,13 @@ if (!EXE) {
 }
 
 const PORT = 9700 + Math.floor(Math.random() * 200);
+const userDataDir = createProfileDir("scvb-pkr-");
 const chrome = spawn(
     EXE,
     [
         "--headless=new",
         `--remote-debugging-port=${PORT}`,
-        `--user-data-dir=${mkdtempSync(join(tmpdir(), "scvb-pkr-"))}`,
+        `--user-data-dir=${userDataDir}`,
         "--window-size=900,300",
         "--no-first-run",
         "--no-default-browser-check",
@@ -222,6 +226,7 @@ const chrome = spawn(
     ],
     { stdio: "ignore" },
 );
+disposeBrowserOnExit(chrome, userDataDir);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let wsUrl = null;
@@ -406,6 +411,5 @@ try {
 } catch {
     /* 已关 */
 }
-chrome.kill();
 server.close();
 process.exit(0);

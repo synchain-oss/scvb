@@ -166,16 +166,10 @@
 
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import {
-    existsSync,
-    mkdtempSync,
-    readFileSync,
-    rmSync,
-    statSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createProfileDir, disposeBrowser } from "./lib/browser-profile.mjs";
 
 const ROOT =
     process.argv[2] && !process.argv[2].startsWith("--")
@@ -400,7 +394,7 @@ const exe = chromePath();
 const CDP_PORT = Number(
     argv.get("cdp") || 9800 + Math.floor(Math.random() * 400),
 );
-const userDataDir = mkdtempSync(join(tmpdir(), "scvb-ui-layout-"));
+const userDataDir = createProfileDir("scvb-ui-layout-");
 const chrome = spawn(
     exe,
     [
@@ -433,10 +427,9 @@ const chrome = spawn(
 //     它真正吃劲的地方是 **Linux**:`web-smoke` 跑在 ubuntu-latest,而 POSIX 下父进程退出
 //     **不会**自动收掉 spawn 的子进程 —— 而本文件的 try/finally 只包住主断言体,
 //     spawn 到进 try 之间那段窗口(CDP 连接、Page.enable、首次导航)在 Linux 上没人收。
-//   · 临时目录:`chrome.kill()` 之后文件句柄未必立刻释放,紧跟的 `rmSync` 在 Windows 上
-//     **会失败**,留下一个空壳目录 —— 实测本 PR 版本与原版在注入失败时**同样各留 1 个**。
-//     这一点不吹:本机 temp 下现有 981 个 `scvb-*` 残留目录,这段收不干净它们。
-//     它保证的是「每条退出路径都**尝试过**收尾」,以及在 Linux 上真的收得掉。
+//   · 临时目录:交给 `lib/browser-profile.mjs` —— 先结束整棵浏览器进程树,再轮询删除
+//     (`kill()` 后立刻删,Windows 上多半撞上 EBUSY)。删不掉会打印一行 [WARN],不判红。
+//     本进程自己被强杀(SIGKILL / taskkill /F)时跑不到这里,那种情况仍会留下目录。
 let tornDown = false;
 function teardown() {
     if (tornDown) return;
@@ -445,17 +438,11 @@ function teardown() {
         cdp?.close();
     } catch {}
     try {
-        chrome?.kill();
-    } catch {}
-    try {
         server.close();
     } catch {}
-    try {
-        rmSync(userDataDir, { recursive: true, force: true });
-    } catch {}
+    disposeBrowser(chrome, userDataDir);
 }
-// `exit` 处理器只能同步收尾(Node 规范),所以这里不等句柄、不重试 rmSync ——
-// 留一个空壳目录是可接受的残渣(系统会清),而**跑着的 headless Chrome 不是**。
+// `exit` 处理器只能同步收尾(Node 规范),所以 `disposeBrowser()` 全程同步。
 process.on("exit", teardown);
 for (const sig of ["SIGINT", "SIGTERM"]) {
     process.on(sig, () => {
@@ -3509,18 +3496,7 @@ try {
     fail++;
     console.log(`  [FAIL] 冒烟自身抛错:${e && e.stack ? e.stack : e}`);
 } finally {
-    try {
-        if (cdp) cdp.close();
-    } catch {}
-    try {
-        chrome.kill();
-    } catch {}
-    try {
-        server.close();
-    } catch {}
-    try {
-        rmSync(userDataDir, { recursive: true, force: true });
-    } catch {}
+    teardown();
 }
 
 if (fail === 0) {

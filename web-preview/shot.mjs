@@ -22,9 +22,12 @@
 // =============================================================================
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import {
+    createProfileDir,
+    disposeBrowserOnExit,
+} from "./tests/lib/browser-profile.mjs";
 
 // PNG 的八字节魔数。放顶层与 CHROME_CANDIDATES 同档,不是性能考虑 —— 它和用它那处的
 // 注释是一条纪律(落盘前认一次,别写出伪证据),埋在热路径中段容易被下次重构顺手挪没。
@@ -263,9 +266,10 @@ const evalLanded = (() => {
 })();
 
 // ---------------------------------------------------------------- 主流程
-const userDataDir = mkdtempSync(join(tmpdir(), "scvb-shot-"));
+const exe = chromePath(); // 先找浏览器:找不到会直接退出,那时还没建目录
+const userDataDir = createProfileDir("scvb-shot-");
 const chrome = spawn(
-    chromePath(),
+    exe,
     [
         "--headless=new",
         `--remote-debugging-port=${PORT}`,
@@ -280,6 +284,7 @@ const chrome = spawn(
     ],
     { stdio: "ignore" },
 );
+disposeBrowserOnExit(chrome, userDataDir);
 
 let cdp = null;
 let failed = null;
@@ -655,11 +660,6 @@ try {
 } finally {
     try {
         cdp?.close();
-    } catch {}
-    chrome.kill();
-    await sleep(300);
-    try {
-        rmSync(userDataDir, { recursive: true, force: true });
     } catch {}
     process.exit(failed ? (failed instanceof NavigationError ? 2 : 1) : 0);
 }
