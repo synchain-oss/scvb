@@ -27,6 +27,7 @@
 - **issue 与 PR 标签改用组织统一的标准**:词表登记在 `.github/labels.json`。`ci:full` / `ci:mac-full` 改名为 `ci/full` / `ci/mac-full`,`status/frozen-contract` 改名为 `flag/frozen-contract`,workflow、issue 模板、Dependabot 与文档里的引用同步改名;判定逻辑不变。发版清单加一步:有未关闭的 `flag/release-blocker` 或 `prio/P0` 就暂停发版。(#495)
 - **给 dev PR 打标签不再多出一条 skipped 的 `build-and-validate`**:它是必需检查,GitHub 把 skipped 当作通过,可能盖住 Windows 的红。`ci/full` 与 `ci/mac-full` 改由单独的 `label-build.yml` 起构建,检查名带前缀;两个标签的用法不变(#499)
 - **仓库不再依赖 `feature/v1`**:`build-vst3` 手动触发不填 `ref` 时改为构建 `dev`,CHANGELOG 机检在本地默认和 `origin/dev` 比;它的自测不再需要只存在于 `feature/v1` 历史里的提交,那条分支删掉之后 `docs-truth` 不会变红。fork PR 的保留分支名去掉 `feature/v1` 与 `feature/extraction`,贡献说明同步。(#507)
+- **中央 review workflow 升级到 v2.3.0,没有发出 review 的检查会变红**:四个调用方改钉中央 `v2.3.0`(commit SHA),调用方的输入都不变。以前 pr-agent 的模型超时或返回空回答时,检查照样是绿的,PR 上却没有评论;现在检查变红并写出原因,不会自动重试。没有可审的文件时仍为绿,PR 上会有一条「Not reviewed」评论。GitHub 拒收的行内评论合成一条普通评论发出。(#510)
 
 ### 修复
 
