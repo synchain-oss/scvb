@@ -2367,9 +2367,9 @@ TEST_CASE("#473:导出之前就没了的 Input,两拍之后不读", "[output][se
     CHECK(r.out.offlineInjectMask() == kCh3Bit);
 }
 
-// 又一头的边界:Input
-// 在导出中途没了、槽没释放(进程崩了)。判定里还留着它,靠的是写头不动:写头之后的块读不到。环是循环用的,
-// 写头之后那些位置上还躺着一圈以前的声音,当成这一块读出来就混进文件了。
+// 又一头的边界:Input 在导出中途没了、槽没释放(进程崩了)。
+// 判定里还留着它,靠的是写头不动:写头之后的块读不到。
+// 环是循环用的,写头之后那些位置上还躺着上一圈的声音,当成这一块读出来就混进文件了。
 TEST_CASE("#473:导出中途没了的 Input,写头之后的块不读", "[output][session][SL254][473]")
 {
     scvb::SegmentBackendInProcess::resetAll();
@@ -2410,6 +2410,7 @@ TEST_CASE("#473:导出中途没了的 Input,写头之后的块不读", "[output]
     REQUIRE(r.probe.connectedMask() == kCh3Bit);
 
     // Input 从这里起没了:不写,也不刷心跳,槽还占着。先走过心跳还新鲜的那一段,再走过连续陈旧的那一段。
+    REQUIRE(r.probe.inputSlot(3)->state.load() != 0); // 前置:槽还占着
     const scvb::u64 gone = now;
     int blocksRead = 0;
     int blocksDroppedFromVerdict = 0;
@@ -2427,7 +2428,6 @@ TEST_CASE("#473:导出中途没了的 Input,写头之后的块不读", "[output]
     CHECK(loudest == 0.0f);
     CHECK(blocksDroppedFromVerdict == 0); // 判定一直留着它,上面读不到不是因为没去读
     CHECK(r.probe.connectedMask() == 0);
-    REQUIRE(r.probe.inputSlot(3)->state.load() != 0); // 前置:槽没释放
 }
 
 TEST_CASE("SL-254:实时下心跳陈旧当拍就撤", "[output][session][SL254]")
