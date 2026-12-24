@@ -60,7 +60,7 @@
 
 ## 3. 评审规则
 
-- 处理完所有 comment,不止 bot 的(D2);**子 PR(base 为主支线)在评论全部处理完、review 干净后由统筹合并,统筹可以是 AI agent(J190);进 `dev` 的 PR 由用户人工审核并亲自执行**。squash 合并时正文要带 `Signed-off-by:`,GitHub 不会自动加。分支保护按精确分支名配置,`dev` / `staging` / `prod` 各有各的;主支线 `feature/<名字>` 没有必需检查,有红叉或未解决的讨论 GitHub 也不拦,合并的人要自己确认两个 review bot 与 CI 都绿、讨论全部解决,碰了冻结契约的另按 §5 核。实施 agent 把 PR 做到「可以合」就汇报,不自己合并、不推主支线或别人的分支。
+- 处理完所有 comment,不止 bot 的(D2);**子 PR(base 为主支线)在评论全部处理完、review 干净后由统筹合并,统筹可以是 AI agent(J190);进 `dev` 的 PR 由用户人工审核并亲自执行**。squash 合并时正文要带 `Signed-off-by:`,GitHub 不会自动加。分支保护按精确分支名配置,`dev` / `staging` / `prod` 各有各的;主支线 `feature/<名字>` 没有必需检查,有红叉或未解决的讨论 GitHub 也不拦,合并的人要自己确认 `claude-review`、`pr-agent-claude` 与 CI 都绿、讨论全部解决(试用中的 `deepseek-review` 变红不挡合并,但它的意见也要处理完),碰了冻结契约的另按 §5 核。实施 agent 把 PR 做到「可以合」就汇报,不自己合并、不推主支线或别人的分支。
 
 ## 4. CI 三档与各 Workflow 触发范围
 
@@ -68,7 +68,7 @@
 
 | 档  | 触发                                                  | 跑什么                                                                                                      |
 | --- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 轻  | 子 PR(base=`feature/**`)**且没碰 native 路径**        | `format`(clang-format / web-smoke / docs-truth)+ `compliance` + `claude-review` + `pr-agent-claude`+ `deepseek-review`(试用)(`pr-agent` 只在 PR → `dev` 运行)。**不跑 `build-vst3`。** |
+| 轻  | 子 PR(base=`feature/**`)**且没碰 native 路径**        | `format`(clang-format / web-smoke / docs-truth)+ `compliance` + `claude-review` + `pr-agent-claude` + `deepseek-review`(试用)(`pr-agent` 只在 PR → `dev` 运行)。**不跑 `build-vst3`。** |
 | 轻+ | 子 PR **碰了 native 路径**([SL-283])                  | 上面全部 + `build-vst3`(2026-11 实测 Windows 约 17 分钟,缓存热时编译不到 1 分钟、大头是 ctest;mac 快档估计相近)。判定见 `detect-native` job                                        |
 | 中  | 里程碑 PR(base=`dev`)、push→`dev`                    | 上面全部 + `build-vst3` + `branch-gate`(**不看路径**,里程碑 PR 的 Windows 一律全量;mac 两个 job 在 PR 上默认只在碰了 native 时跑**快档**,PR 带着 `ci/mac-full` 时不看路径、跑全档;push→`dev` 是 mac 全档,见下面「mac 两档」);PR → `dev` 另跑 `pr-agent`       |
 | 重  | `workflow_dispatch`(input `ref`,出包时要显式填;不填就是 `dev`)      | `build-vst3` 全量 —— **出包前硬门**                                                                           |

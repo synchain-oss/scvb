@@ -28,7 +28,7 @@
 - **给 dev PR 打标签不再多出一条 skipped 的 `build-and-validate`**:它是必需检查,GitHub 把 skipped 当作通过,可能盖住 Windows 的红。`ci/full` 与 `ci/mac-full` 改由单独的 `label-build.yml` 起构建,检查名带前缀;两个标签的用法不变(#499)
 - **仓库不再依赖 `feature/v1`**:`build-vst3` 手动触发不填 `ref` 时改为构建 `dev`,CHANGELOG 机检在本地默认和 `origin/dev` 比;它的自测不再需要只存在于 `feature/v1` 历史里的提交,那条分支删掉之后 `docs-truth` 不会变红。fork PR 的保留分支名去掉 `feature/v1` 与 `feature/extraction`,贡献说明同步。(#507)
 - **中央 review workflow 升级到 v2.3.0,没有发出 review 的检查会变红**:四个调用方改钉中央 `v2.3.0`(commit SHA),调用方的输入都不变。以前 pr-agent 的模型超时或返回空回答时,检查照样是绿的,PR 上却没有评论;现在检查变红并写出原因,不会自动重试。没有可审的文件时仍为绿,PR 上会有一条「Not reviewed」评论。GitHub 拒收的行内评论合成一条普通评论发出。(#510)
-- **试用 DeepSeek 自动评审**:`deepseek-review` 以前只能手动触发,现在同仓库的普通 PR 打开和每次推送都会审(draft、fork、bot 与晋升 PR 跳过)。每个 PR 只有一条评论,每次推送就地更新,写明审的是哪个提交和用量;历次全文在各次运行的 summary 里。检查名 `deepseek-pr-review / review`,**不是必需检查**,不挡合并。手动触发照旧,每次发新评论。(#PRNUM)
+- **试用 DeepSeek 自动评审**:`deepseek-review` 以前只能手动触发,现在同仓库的普通 PR 打开和每次推送都会审(draft、fork、bot 与晋升 PR 跳过)。每个 PR 只有一条评论,每次推送就地更新,写明审的是哪个提交和用量;历次全文在各次运行的 summary 里。检查名 `deepseek-pr-review / review`,**不是必需检查**,不挡合并。手动触发照旧,每次发新评论。(#511)
 
 ### 修复
 
