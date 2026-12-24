@@ -5,7 +5,7 @@ name: DeepSeek PR Review
 # 每个 PR 只有一条评论，每次推送就地更新，写明审的是哪个提交；历次审查的全文在各次运行的 summary 里。
 # 不是必需检查，不挡合并；它的意见和其他 bot 评论一样逐条处理。
 # 也可以手动触发（Actions → DeepSeek PR Review → Run workflow → 填 PR 号），每次发一条新评论。
-# 结束试用：删掉下面的 pull_request 触发器，或 gh workflow disable "DeepSeek PR Review"。
+# 结束试用：删掉下面的 pull_request 触发器（手动触发还能用）；gh workflow disable 会把手动触发也一起停掉。
 # 模型、工具边界、符号链接拒审等都在 Synchain-oss/ci-workflows 的 deepseek-review.yml 里统一维护；
 # focus / extra_prompt 与 claude-review.yml 保持一致（改一处要同步另一处）；唯一的差别是「输出方式」一节：
 # 这里没有行内评论工具，文件级问题在结论里写 文件:行号。
@@ -28,7 +28,7 @@ jobs:
       contents: read
       pull-requests: write
       issues: write
-    uses: Synchain-oss/ci-workflows/.github/workflows/deepseek-review.yml@f42d44263eb35a4be5b93519ca4c7e493fb2fe82 # v2.3.0 之后的试用提交(待合并)
+    uses: Synchain-oss/ci-workflows/.github/workflows/deepseek-review.yml@cfde6888895738dd2a86f98d8c549c6301a925a9 # v2.3.0 之后的试用提交
     with:
       # 只在手动触发时用;PR 事件的 PR 号由中央 workflow 从事件里取
       pr_number: ${{ inputs.pr_number }}

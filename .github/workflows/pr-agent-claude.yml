@@ -11,7 +11,7 @@
 # 这里每次推送发新评论,两路互不覆盖。
 # 与 pr-agent.yml 一样不写 `branches:`,base 过滤交给被调用方的 job 级 `if`。
 # 引用钉 40 位 SHA、行尾注明 tag;升级中央版本时与另外三个调用方(claude-review / deepseek-review / pr-agent)
-# 一起改 SHA,并复核共享 workflow 仍把「不可信数据」声明放在 extra_instructions 里(CLAUDE.md §0 第 5 条)。
+# 一起改 SHA(试用期间 deepseek-review 单独钉 v2.3.0 之后的一个提交,中央出下一个版本时再对齐),并复核共享 workflow 仍把「不可信数据」声明放在 extra_instructions 里(CLAUDE.md §0 第 5 条)。
 name: PR Agent (Claude Haiku 5.5)
 
 on:
