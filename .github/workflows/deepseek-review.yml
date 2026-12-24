@@ -28,7 +28,7 @@ jobs:
       contents: read
       pull-requests: write
       issues: write
-    uses: Synchain-oss/ci-workflows/.github/workflows/deepseek-review.yml@2e95368e541cd07b31195bd5da408bed3b8a6b2b # v2.3.0 之后的试用提交(待合并)
+    uses: Synchain-oss/ci-workflows/.github/workflows/deepseek-review.yml@f42d44263eb35a4be5b93519ca4c7e493fb2fe82 # v2.3.0 之后的试用提交(待合并)
     with:
       # 只在手动触发时用;PR 事件的 PR 号由中央 workflow 从事件里取
       pr_number: ${{ inputs.pr_number }}
