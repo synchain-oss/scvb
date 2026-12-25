@@ -723,6 +723,7 @@ jobs:
       #     `codesign --verify` 六个全红。这里在构建树里对整个 bundle 签一次,后面装 AU、pluginval、两种打包用的
       #     都是签过的这一份;打包各步只验不签。self-test 拿一个 VST3 和一个 AU 的副本故意弄坏,verify 必须每次都红。
       - name: Sign & verify plugin bundles (scripts/macos-sign.sh, ad-hoc), with a self-test on broken copies
+        id: sign
         if: ${{ !cancelled() && steps.bundles.outcome == 'success' }}
         shell: bash
         run: |
@@ -820,7 +821,7 @@ jobs:
       #     并验每个 bundle 的签名封条([#457])。本步红了就不上传。
       - name: Pack plugin bundles (ditto zip keeps exec bits)
         id: pack
-        if: ${{ !cancelled() && steps.bundles.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1303,7 +1304,7 @@ jobs:
       #     多一段 `package-`。
       - name: Packaging smoke - scripts/package-macos.sh (dry run, negative control, 3 identical runs, INSTALL.txt replay)
         id: package_smoke
-        if: ${{ !cancelled() && steps.bundles.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
         timeout-minutes: 15
         shell: bash
         run: |

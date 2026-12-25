@@ -26,6 +26,8 @@
 set -euo pipefail
 
 IDENTITY="${SCVB_CODESIGN_IDENTITY:--}"
+# 与 package-macos.sh 同一个换桩变量,只给本机脚本自测用。
+PLISTBUDDY="${SCVB_PLISTBUDDY:-/usr/libexec/PlistBuddy}"
 
 die() {
     echo "macos-sign: $*" >&2
@@ -34,12 +36,12 @@ die() {
 
 main_exe() {
     local n
-    n="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$1/Contents/Info.plist")" || return 1
+    n="$("$PLISTBUDDY" -c 'Print :CFBundleExecutable' "$1/Contents/Info.plist")" || return 1
     printf '%s/Contents/MacOS/%s' "$1" "$n"
 }
 
 sign_one() {
-    local b="$1" exe f
+    local b="${1%/}" exe f
     [ -f "$b/Contents/Info.plist" ] || die "'$b' is not a bundle (no Contents/Info.plist)"
     exe="$(main_exe "$b")" || die "cannot read CFBundleExecutable of '$b'"
     while IFS= read -r -d '' f; do
@@ -59,7 +61,7 @@ sign_one() {
 # 除了 codesign 自己的验证,再核:封条文件在、签名绑定了资源、不是链接器那种签名、标识等于 bundle id。逐架构都核
 # (现在只有 arm64;将来出 Universal,每个 slice 都要签好)。
 verify_one() {
-    local b="$1" exe id archs a info rc=0
+    local b="${1%/}" exe id archs a info rc=0
     if ! codesign --verify --deep --strict --all-architectures --verbose=2 "$b"; then
         echo "macos-sign: FAIL '$b': codesign --verify rejected it" >&2
         return 1
@@ -69,7 +71,7 @@ verify_one() {
         return 1
     fi
     if ! exe="$(main_exe "$b")" || ! archs="$(lipo -archs "$exe")" || [ -z "$archs" ] ||
-        ! id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$b/Contents/Info.plist")"; then
+        ! id="$("$PLISTBUDDY" -c 'Print :CFBundleIdentifier' "$b/Contents/Info.plist")"; then
         echo "macos-sign: FAIL '$b': cannot read its executable, architectures or bundle id" >&2
         return 1
     fi
@@ -101,12 +103,12 @@ verify_all() {
 }
 
 self_test() {
-    local work b c how rc
+    local work b c how rc out
     work="$(mktemp -d "${TMPDIR:-/tmp}/scvb-macos-sign.XXXXXX")"
     # shellcheck disable=SC2064
     trap "rm -rf '$work'" EXIT
     for b in "$@"; do
-        for how in extra-resource no-seal edited-plist no-signature; do
+        for how in extra-resource no-seal edited-plist no-signature wrong-identifier; do
             c="$work/$how/$(basename "$b")"
             rm -rf "$c"
             mkdir -p "$work/$how"
@@ -118,11 +120,20 @@ self_test() {
                 no-seal)        rm -rf "$c/Contents/_CodeSignature" ;;
                 edited-plist)   echo >> "$c/Contents/Info.plist" ;;
                 no-signature)   codesign --remove-signature "$c" ;;
+                # codesign 自己认这一份,只有 verify 的附加判据拦得住。
+                wrong-identifier) codesign --force --sign - --identifier not.the.bundle.id "$c" ;;
             esac
             echo "--- self-test: $(basename "$b"), $how"
             rc=0
-            bash "$0" verify "$c" 2>&1 || rc=$?
+            out="$(bash "$0" verify "$c" 2>&1)" || rc=$?
+            printf '%s\n' "$out"
             [ "$rc" = "1" ] || die "self-test: verify exited $rc on a bundle broken by '$how', expected 1"
+            if [ "$how" = "wrong-identifier" ]; then
+                case "$out" in
+                    *"signature identifier is not the bundle id"*) ;;
+                    *) die "self-test: '$how' went red, but not on the identifier check" ;;
+                esac
+            fi
             echo "--- red as expected"
         done
     done
