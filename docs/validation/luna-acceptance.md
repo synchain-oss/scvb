@@ -1,7 +1,7 @@
 # LUNA 轻验收包(macOS beta,约 1 小时)
 
 > 状态:演进中(验收前的模板;结果由统筹脱敏后另存为 `docs/validation/luna-acceptance-<日期>.md`)
-> 最后更新:2026-11-07
+> 最后更新:2026-12-25
 > 适用:SCVB macOS beta(Apple Silicon、arm64、VST3 + Audio Unit,最低 macOS 11)在 LUNA 里的一次真机验收。
 > 口径:本文里所有关于 LUNA 行为的话都是**设计上的预期**,验收之前没有一条是实测结论。唯一的例外是第 3 步里「LUNA 只在系统目录找 VST3」那一句:那是用户 2026-11-07 用 Synchain 的另一个插件实测的,不是 SCVB 的实测。Logic Pro 不在本次验收范围内(beta / 未在 Logic 实测,Tier 3)。
 
@@ -145,7 +145,7 @@ auval -v aufx Scvm Snch | tail -3
 
 | 现象 | 判读 |
 |---|---|
-| Output `publish` ≥ 28Hz、`tick-max` ≤ 50 ms;Monitor `fresh` ≥ 28Hz、`push` ≥ 23Hz、`fresh-max` / `push-max` ≤ 100 ms | 正常:定时器没被拉长 |
+| Output `publish` ≥ 28Hz、`tick-max` ≤ 50 ms;Monitor `fresh` ≥ 28Hz、`push` ≥ 23Hz、`fresh-max` / `push-max` ≤ 100 ms | 正常:定时器没被拉长。只有 `publish` / `fresh` 低于 28Hz 时算**提醒**,不算不过,见表下说明 |
 | Output `publish` < 25Hz,或 `tick-max` > 100 ms | Output 的定时器被拉长 / 合并(CI 里看到的现象出现在真实宿主里) |
 | Output 正常,但 Monitor `tick` / `poll` 远低于 60Hz,或 `poll-max` > 100 ms | Monitor 自己的定时器被拉长 |
 | Monitor `fresh` 正常而 `push` < 20Hz,或 `push-max` > 100 ms | 编辑器的 25Hz tick 被拉长(页面看着会卡) |
@@ -153,6 +153,17 @@ auval -v aufx Scvm Snch | tail -3
 | 某一行 Output 的 `publish` 落在 0 与 30Hz 之间,而 `tick` / `tick-max` 正常 | 多半是窗口中途接管 / 让出了 viz 写方(例如同组第一个 Output 被移除、本实例接过段):`writer=` 只反映收窗那一刻。**不是**定时器被拉长;判定时器本身只看 `tick` / `tick-max` |
 | 某一行 Monitor 的 `poll` / `fresh` / `push` 落在两档之间,而 `tick` / `tick-max` 正常 | 同理:窗口中途 Output 上线 / 掉线、或开关了 Monitor 窗口(`seg=` / `editor=` 只反映收窗那一刻)。换组不会这样(换组即重开一窗) |
 | 带 `clock-back=N` 的行 | 那一窗之前的计数作废(单调时钟正常不会出现);照实记录 |
+
+**`publish` / `fresh` 低于 28Hz 为什么只算提醒**(2026-12-25 起;28Hz 这个数没有改,改的是低于它怎么判):
+
+- `publish` 跟着系统定时器走。两次发布至少隔 25 ms,`tick` 在 40Hz 到 60Hz 之间时就是每两拍发一帧,`publish` 约为 `tick` 的一半:`tick` 47Hz 时约 24Hz。要到 28Hz,`tick` 得有 56Hz。
+- 定时器每一拍都要轮到消息线程执行时才重新计时,所以实得频率低于标称。测试者在一台用电池的 M1 Mac 上(REAPER)测到 `tick` 中位数 47.6Hz、`publish` 23.9Hz、`fresh` 24.6Hz。为什么是 47Hz 还没有查清,接电源的情况也还没测。
+- Monitor 页面每秒最多收 25 帧(WebViewHost 的 25Hz tick),`publish` 从 24Hz 提到 30Hz,页面每秒最多多一帧新数据。
+
+判法:
+
+- **提醒**:`publish` 或 `fresh` 低于 28Hz,而 `tick-max`、`push`、`fresh-max`、`push-max` 都在上表第一行的范围里。记下数值、是否接电源、有没有开低电量模式,不因此判不过。
+- **照旧要查**:`tick-max`、`push`、`fresh-max` 或 `push-max` 超出第一行的范围,或者眼睛看着卡。这几个限值都没有变。
 
 `window=` 明显大于 10.0s 本身也说明定时器被拉长(收窗那一拍晚到)。一行里各字段的数字只看同一行,不跨行相加。
 
