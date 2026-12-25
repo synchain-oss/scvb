@@ -7148,8 +7148,8 @@ TEST_CASE("HOST:先插好后选语言,打开编辑器时跟随全局;工程里�
     namespace ud = scvb::uidefaults;
     struct TempStore
     {
-        juce::File dir = juce::File::createTempFile("scvb-lang")
-                             .getSiblingFile("scvb-lang-" + juce::String(juce::Random::getSystemRandom().nextInt64()));
+        juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                             .getChildFile("scvb-lang-" + juce::String(juce::Random::getSystemRandom().nextInt64()));
         TempStore()
         {
             dir.createDirectory();
