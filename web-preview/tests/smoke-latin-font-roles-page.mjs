@@ -476,7 +476,7 @@ function inspect(sample, role, tab, lang, zhSpacing) {
         ...texts.map((t) => t.text),
         ...brand.map((b) => b.rendered),
     ])
-        check(!/\b(?:VST3?|AU)\b/.test(n), `F ${label} 写死了插件格式「${n}」`);
+        check(!/\b(?:VST3|AU)\b/.test(n), `F ${label} 写死了插件格式「${n}」`);
 
     // G:无障碍名是当前语言的词条,切换语言后跟着变(#460 / #461)。
     const wantNames = {

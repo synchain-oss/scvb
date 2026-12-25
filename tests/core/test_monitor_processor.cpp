@@ -440,13 +440,17 @@ TEST_CASE("Monitor:新实例读语言/缩放的系统级全局默认,工程 stat
         CHECK(p.uiScalePercent() == 100);
     }
 
-    SECTION("全局默认 en / Monitor 150 ⇒ 新实例沿用")
+    // 语言取出厂值 en 以外的两种:写 en 的话,构造函数不读全局默认这一格也照样绿。
+    SECTION("全局默认 zh 或 fr / Monitor 150 ⇒ 新实例沿用")
     {
-        ud::setLangGlobal("en");
         ud::setUiScalePercentMonitor(150);
-        ScvbMonitorAudioProcessor p;
-        CHECK(p.uiLanguage() == "en");
-        CHECK(p.uiScalePercent() == 150);
+        for (const char* lang : {"zh", "fr"})
+        {
+            ud::setLangGlobal(lang);
+            ScvbMonitorAudioProcessor p;
+            CHECK(p.uiLanguage() == lang);
+            CHECK(p.uiScalePercent() == 150);
+        }
     }
 
     SECTION("缩放按角色分键:Output 的缩放默认不串到 Monitor")
