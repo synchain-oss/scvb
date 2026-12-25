@@ -197,7 +197,7 @@ bash scripts/package-macos.sh --build-dir package-in --out-dir dist
 - 脚本断言恰好 3 个 `.vst3` + 3 个 `.component`、名字恰好是 SCVB Input / Output / Monitor、每个 Mach-O 都只有 arm64;打包后重新打开 zip 逐项核对,并用 `.sha256` 自验。同一份输入重跑,zip 的 sha256 不变(CI 连跑三次核这一条)。
 - 合规判据(许可证全文、`THIRD-PARTY-NOTICES.md` 点名的声明文件)由 `pwsh scripts/package.ps1 -Preflight` 负责,所以需要 `pwsh`;`LICENSES/` 缺许可证全文时脚本会红。`--allow-missing-license-texts` **只用于演练 tag**(`v0.0.0-test*`)与本地试打包,不要用在真实版本上。
 - 拷贝与压缩一律是 `ditto`(`cp -r` / `zip -r` 会丢符号链接与可执行位,用户解压后拿到加载不了的死壳)。脚本只用 macOS 自带的 bash 3.2 与 BSD 工具能跑通的写法。
-- **签名封条:`scripts/macos-sign.sh`。** 链接器的签名盖在 bundle 拼完之前,所以全部文件就位之后要对整个 bundle 再签一次(ad-hoc,不需要证书)。CI 在构建树里签,auval、pluginval 与两种 zip 用的都是签过的那一份;`package-macos.sh` 自己不签,只在打包前和解压 zip 之后各验一次,没封好就红。签完再改 bundle 里任何文件都要重签。单独检查用 `bash scripts/macos-sign.sh verify <bundle>...`;`self-test <bundle>...` 拿副本故意弄坏,确认检查会红。以后换正式证书时设环境变量 `SCVB_CODESIGN_IDENTITY`(还没实跑过)。
+- **签名封条:`scripts/macos-sign.sh`。** 构建出来的 bundle 封条都不成立:VST3 是 JUCE 签完整个 bundle 之后又写进 `moduleinfo.json`,AU 只有链接器给可执行文件盖的签名。所以全部文件就位之后要对整个 bundle 再签一次(ad-hoc,不需要证书)。CI 在构建树里签,auval、pluginval 与两种 zip 用的都是签过的那一份;`package-macos.sh` 自己不签,只在打包前和解压 zip 之后各验一次,没封好就红。签完再改 bundle 里任何文件都要重签。单独检查用 `bash scripts/macos-sign.sh verify <bundle>...`;`self-test <bundle>...` 拿副本故意弄坏,确认检查会红。以后换正式证书时设环境变量 `SCVB_CODESIGN_IDENTITY`(还没实跑过)。
 - **mac 包没有 Apple 开发者签名、不公证。** ad-hoc 签名不代表开发者身份,用户安装时仍要执行 `xattr`(见 zip 里的 `INSTALL.txt` 与 README)。本地试打包得到的 zip 也一样。
 
 ## 8. `scvb_auhost`:二进制级调度宿主

@@ -719,8 +719,8 @@ jobs:
             done
           done
 
-      # 8c-2) [#457] 签名封条。链接器的 ad-hoc 签名盖在 bundle 拼完之前,之后放进去的文件不在签名里,
-      #     `codesign --verify` 六个全红。这里在构建树里对整个 bundle 签一次,后面装 AU、pluginval、两种打包用的
+      # 8c-2) [#457] 签名封条。构建出来的六个 bundle `codesign --verify` 全红:VST3 是 JUCE 签完整个 bundle 之后又写进
+      #     moduleinfo.json,AU 只有链接器给可执行文件盖的签名(详见 scripts/macos-sign.sh 头注)。这里在构建树里对整个 bundle 签一次,后面装 AU、pluginval、两种打包用的
       #     都是签过的这一份;打包各步只验不签。self-test 拿一个 VST3 和一个 AU 的副本故意弄坏,verify 必须每次都红。
       - name: Sign & verify plugin bundles (scripts/macos-sign.sh, ad-hoc), with a self-test on broken copies
         id: sign

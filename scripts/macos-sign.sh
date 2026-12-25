@@ -3,9 +3,11 @@
 #
 # scripts/macos-sign.sh —— macOS 插件 bundle 的签名与封条检查,候选构建与发版共用这一份(issue #457)。
 #
-# 为什么需要:链接器只给可执行文件盖一个 ad-hoc 签名(linker-signed),那时 bundle 还没拼完。之后放进去的
-# Contents/Resources/moduleinfo.json 等文件不在签名里,bundle 也没有 Contents/_CodeSignature,于是
-# `codesign --verify` 对六个 bundle 全部报错。所以全部文件就位之后要对**整个 bundle** 再签一次。
+# 为什么需要:构建出来的六个 bundle 封条都不成立,`codesign --verify` 全部报错,原因分两种(JUCE 8.0.8):
+#   · VST3:JUCE 链接后先给整个 bundle 做 ad-hoc 签名,再由 juce_vst3_helper 写入 Contents/Resources/moduleinfo.json,
+#     封条当场失效;
+#   · AU:JUCE 不签,只有链接器给可执行文件盖的 ad-hoc 签名(linker-signed),没有 Contents/_CodeSignature。
+# 所以全部文件就位之后要对**整个 bundle** 再签一次。
 #
 # 签一次、处处只验:build-macos.yml 在构建树里签(auval / pluginval 验的就是签过的那一份),之后的打包
 # (artifact zip 与 scripts/package-macos.sh)只验不签 —— 打包前验一次,从做好的 zip 解压出来再验一次。
