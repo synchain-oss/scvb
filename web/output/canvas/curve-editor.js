@@ -1414,10 +1414,8 @@ export function createCurveEditor(opts) {
         const slopeGroup = document.createElement("div");
         slopeGroup.className = "curve-toolbar__group curve-toolbar__slope";
         slopeGroup.setAttribute("role", "group");
-        slopeGroup.setAttribute(
-            "aria-label",
-            getT()["curve.slopeLabel"] || "slope",
-        );
+        // 组名交给 applyI18n:建工具条时字典还是空的,首帧与切语言都由它刷。
+        slopeGroup.setAttribute("data-t-aria", "curve.slopeLabel");
         slopeGroup.setAttribute("data-curve-slope-group", "1");
         const slopeLabelEl = document.createElement("span");
         slopeLabelEl.className = "curve-toolbar__slope-label";

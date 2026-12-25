@@ -1,7 +1,7 @@
 # RELEASE —— SCVB 发布流程与发布说明模板
 
 > 状态:演进中
-> 最后更新:2026-11-04
+> 最后更新:2026-12-25
 > 真源:12 §4.1–§4.5(版本号 / tag / CHANGELOG / release note / 分发渠道)
 
 本文件是**维护者**发版时照着走的清单,以及发布说明的模板。用户侧的安装说明在 [README](../README.zh-CN.md),使用说明在[用户手册](USER_GUIDE.zh-CN.md)。
@@ -99,7 +99,7 @@ mac 这一路(`build-mac` / `release-macos`,表格见上)和 Windows 平行、�
   ```
 
   `sha256sum -c` 对两个文件一起核,任何一行不是 `OK` 就停在草稿。重跑过的 tag(见上「同一个 tag 重跑」)尤其要核 `sourceCommit`,因为草稿上可能留着上一次的 mac 三件。
-- **mac 演练 tag**:改过 `build-macos.yml` / `macos-oop.yml` 的调用面 / `release.yml` / `scripts/package-macos.sh` 之后,按发版清单第 0 步推一次演练 tag(`v0.0.0-test` 或 `v0.0.0-test.N`)。演练 tag 的 kind 是 `test`,mac 打包会带 `--allow-missing-license-texts`;草稿带 `[pipeline test - delete me]` 前缀。期望:`verify-tag` / `build` / `release` / `build-mac` / `release-macos` 全绿,`build-mac` 的 job summary 里 `mac CI tier` 一行是 full、ctest 十二条全跑,`build` 里的 `macos-build` / `macos-oop` 两个 caller 因 tag 守卫显示 skipped(一次 tag push 里 `build-macos.yml` 只由 `build-mac` 跑一次),草稿恰好 6 件、标题已补成合并标题,上面的核对命令全过。
+- **mac 演练 tag**:改过 `build-macos.yml` / `macos-oop.yml` 的调用面 / `release.yml` / `scripts/package-macos.sh` / `scripts/macos-sign.sh` 之后,按发版清单第 0 步推一次演练 tag(`v0.0.0-test` 或 `v0.0.0-test.N`)。演练 tag 的 kind 是 `test`,mac 打包会带 `--allow-missing-license-texts`;草稿带 `[pipeline test - delete me]` 前缀。期望:`verify-tag` / `build` / `release` / `build-mac` / `release-macos` 全绿,`build-mac` 的 job summary 里 `mac CI tier` 一行是 full、ctest 十二条全跑,`build` 里的 `macos-build` / `macos-oop` 两个 caller 因 tag 守卫显示 skipped(一次 tag push 里 `build-macos.yml` 只由 `build-mac` 跑一次),草稿恰好 6 件、标题已补成合并标题,上面的核对命令全过。
   - 演练 tag 的创建与删除都受 ruleset `protect-release-tags-v` 管(它管 `refs/tags/v*` 的创建与删除),需要仓库管理员的 bypass 才能推与删。
   - **清理顺序**(先草稿后 tag,与第 0 步一致):
 
@@ -116,7 +116,7 @@ mac 这一路(`build-mac` / `release-macos`,表格见上)和 Windows 平行、�
 
 **上线前必做:界面字体换成 Source Sans 3 + DM Mono(#454、#455)**:发版前确认界面字体已改用 Source Sans 3(词语)+ DM Mono(数值),即这两个 issue 的改动已在本次要发布的内容里;**未完成不得发版**。怎么查:CHANGELOG 里有「界面字体换成 Source Sans 3 与 DM Mono」那一条且已带 PR 号;`web/fonts/README.md` 开头的表里 `ScvbSans.woff2` 来源是 Source Sans 3、`ScvbMono.woff2` 来源是 DM Mono;第 4 步的全量门禁里 3h(字体覆盖与度量)、3k(字体保留名)全绿。这一条不编号,免得挪动下面各步在 `CLAUDE.md` 与其他文档里的「第 N 步」引用。
 
-0. **(首次,或改过 `release.yml` / `build-vst3.yml` / `build-macos.yml` / `scripts/package.ps1` / `scripts/package-macos.sh` 之后)演练一次**:`git tag v0.0.0-test <要验的提交> && git push origin v0.0.0-test`。tag push 跑的是**被打 tag 那个提交里**的 `release.yml`,所以要验的提交必须已含 T40(T40 早已进 `dev`,现在的 `dev` 与从它开出的分支都满足;演练 tag 是「不在 feature 分支打 tag」的唯一例外,用完即删)。等 Release workflow 全绿,在 Releases 页打开标着 `[pipeline test - delete me]` 的草稿,下载 zip 与 `.sha256`,核对第 7 步那几项。演练完**删草稿再删 tag**:`gh release delete v0.0.0-test --yes` 然后 `git push origin :refs/tags/v0.0.0-test && git tag -d v0.0.0-test`。要再演练一次就用 `v0.0.0-test.2` 之类的新名字,或先删干净再推。
+0. **(首次,或改过 `release.yml` / `build-vst3.yml` / `build-macos.yml` / `scripts/package.ps1` / `scripts/package-macos.sh` / `scripts/macos-sign.sh` 之后)演练一次**:`git tag v0.0.0-test <要验的提交> && git push origin v0.0.0-test`。tag push 跑的是**被打 tag 那个提交里**的 `release.yml`,所以要验的提交必须已含 T40(T40 早已进 `dev`,现在的 `dev` 与从它开出的分支都满足;演练 tag 是「不在 feature 分支打 tag」的唯一例外,用完即删)。等 Release workflow 全绿,在 Releases 页打开标着 `[pipeline test - delete me]` 的草稿,下载 zip 与 `.sha256`,核对第 7 步那几项。演练完**删草稿再删 tag**:`gh release delete v0.0.0-test --yes` 然后 `git push origin :refs/tags/v0.0.0-test && git tag -d v0.0.0-test`。要再演练一次就用 `v0.0.0-test.2` 之类的新名字,或先删干净再推。
 1. **确认 CHANGELOG**:`## [Unreleased]` 的内容完整(每条带 PR 号),契约变更条目齐全且各自有 `docs/contract-changes/` 文档。同时查未关闭的阻塞项,**后两条命令任一列出 issue 就暂停发版**,关掉再继续。前两条只确认标签在线上存在(各打印一个标签名);标签不存在时它们报 404,而后两条只会返回空,看起来像没有阻塞项。命令报错不算通过:
 
    ```bash

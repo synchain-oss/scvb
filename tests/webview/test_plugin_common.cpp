@@ -1541,6 +1541,21 @@ TEST_CASE("[M07] plugin entry points install the platform log before the first p
     }
 }
 
+TEST_CASE("createEditor re-reads the global language before the editor takes its seed", "[uidefaults][source]")
+{
+    // Input / Output 的 createEditor() 在 *PluginEntry.cpp 里,没有离线目标编得进它们(会带进真 WebView),
+    // 只能读源码判顺序;函数本身的行为由 scvb_host_tests 与 scvb_monitor_tests 的同名用例判。
+    INFO("source-level check: createEditor() must call followGlobalUiLanguage() before constructing the editor");
+    const char* const inputBody = "ScvbInputAudioProcessor::createEditor(){followGlobalUiLanguage();"
+                                  "returnnewscvb::input::InputEditor(*this);}";
+    const char* const outputBody = "ScvbOutputAudioProcessor::createEditor(){followGlobalUiLanguage();"
+                                   "returnnewscvb::output::OutputEditor(*this);}";
+    const char* const monitorBody = "ScvbMonitorAudioProcessor::createEditor(){followGlobalUiLanguage();";
+    CHECK(lexSource("src/input/InputPluginEntry.cpp").code.find(inputBody) != std::string::npos);
+    CHECK(lexSource("src/output/OutputPluginEntry.cpp").code.find(outputBody) != std::string::npos);
+    CHECK(lexSource("src/monitor/MonitorProcessor.cpp").code.find(monitorBody) != std::string::npos);
+}
+
 TEST_CASE("[M07] RotatingLogFile rotates right before a line would cross the limit", "[M07][platformlog]")
 {
     ScratchDir scratch;
@@ -1961,13 +1976,17 @@ TEST_CASE("[M07b] viz-rate counting points: Output vizTimer_ callback, MonitorEd
          "if only the wording of the code changed, update the expected snippet");
 
     // ① Output:publishVizFrame 之后在同一个 vizTimer_ 回调里 onBeat(发布器自己的累计计数);
-    //    prepareToPlay 里 restart 在 startTimerHz 之前;全文件只有这两处碰 vizRate_。
+    //    prepareToPlay 里 restart 在 startTimer 之前;全文件只有这两处碰 vizRate_。
+    //    起表用的是按平台取的请求周期(mac 上的理由见 VizPublisher.h 的 kPublishTimerRequestMs),
+    //    写回 startTimerHz(60) 在 mac 上会掉到约 24 帧/秒。
     const auto out = lexSource("src/output/OutputProcessor.cpp");
     CHECK(out.code.find("vizTimer_=std::make_unique<juce::TimedCallback>([this]{constautonow=scvb::steadyNowMs();"
                         "constjuce::ScopedLocklock(lifecycleMutex_);publishVizFrame(now);vizRate_.onBeat(now,"
                         "vizPublisher_.publishCount(),vizPublisher_.isOpen(),groupId_);});") != std::string::npos);
-    CHECK(out.code.find("vizRate_.restart();vizTimer_->startTimerHz(scvb::output::VizPublisher::kPublishTimerHz);") !=
+    CHECK(out.code.find(
+              "vizRate_.restart();vizTimer_->startTimer(scvb::output::VizPublisher::kPublishTimerRequestMs);") !=
           std::string::npos);
+    CHECK(countOf(out.code, "vizTimer_->startTimer") == 1);
     CHECK(countOf(out.code, "vizRate_.") == 2);
 
     // ② Monitor 编辑器:只在 scvb.viz **真的发出去**(emitIfChanged 返回 true)之后数一次 push。

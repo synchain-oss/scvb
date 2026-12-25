@@ -7138,6 +7138,84 @@ TEST_CASE("HOST SL-208:「保持」过的缩放档位换实例仍在(全局默�
 }
 
 // ---------------------------------------------------------------------------
+// 先插好、后选语言:构造那会儿全局默认还是空的,等在别的插件里选了中文再打开本实例的编辑器,语言卡已因
+// 「选过」不再弹 —— 所以 createEditor() 建编辑器之前要再读一次全局默认(followGlobalUiLanguage)。
+// 载入过工程的实例保持工程里的语言,在本实例选过的保持自己选的。Monitor 那一份在 scvb_monitor_tests;
+// 「createEditor() 真的先调它」由 scvb_plugin_common_tests 的源码判据守(本目标的 createEditor 是桩)。
+// ---------------------------------------------------------------------------
+TEST_CASE("HOST:先插好后选语言,打开编辑器时跟随全局;工程里的和自己选的不变", "[host][uidefaults]")
+{
+    namespace ud = scvb::uidefaults;
+    struct TempStore
+    {
+        juce::File dir = juce::File::createTempFile("scvb-lang")
+                             .getSiblingFile("scvb-lang-" + juce::String(juce::Random::getSystemRandom().nextInt64()));
+        TempStore()
+        {
+            dir.createDirectory();
+            ud::setStorageDirForTesting(dir);
+        }
+        ~TempStore()
+        {
+            ud::setStorageDirForTesting({});
+            dir.deleteRecursively();
+        }
+    } store;
+
+    const auto verifyFor = [](auto makeProcessor, auto languageOf) {
+        // 全局还空着时插好三个实例:一个什么都不做,一个载入工程(存的是 en),一个自己选过 en。
+        const auto fresh = makeProcessor();
+        const auto restored = makeProcessor();
+        const auto chosen = makeProcessor();
+        juce::MemoryBlock blob;
+        makeProcessor()->getStateInformation(blob);
+        restored->setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        chosen->bridgeSetUiLanguage("en");
+        fresh->followGlobalUiLanguage();
+        CHECK(languageOf(*fresh) == "en"); // 全局没选过:保持出厂默认
+
+        ud::setLangGlobal("zh");
+        CHECK(languageOf(*fresh) == "en"); // 只在打开编辑器时读
+        // 选了语言之后没开过窗口就存盘:存的是选的语言,重开工程仍是它;存盘不改当前实例。
+        juce::MemoryBlock savedUnopened;
+        fresh->getStateInformation(savedUnopened);
+        CHECK(languageOf(*fresh) == "en");
+        const auto reopened = makeProcessor();
+        reopened->setStateInformation(savedUnopened.getData(), static_cast<int>(savedUnopened.getSize()));
+        CHECK(languageOf(*reopened) == "zh");
+        fresh->followGlobalUiLanguage();
+        restored->followGlobalUiLanguage();
+        chosen->followGlobalUiLanguage();
+        CHECK(languageOf(*fresh) == "zh");
+        CHECK(languageOf(*restored) == "en");
+        CHECK(languageOf(*chosen) == "en");
+
+        ud::setLangGlobal("fr"); // 还没定的实例再次打开时继续跟随
+        fresh->followGlobalUiLanguage();
+        CHECK(languageOf(*fresh) == "fr");
+
+        // state 被拒载不算载入过。
+        const auto rejected = makeProcessor();
+        const char junk[] = "not a scvb state chunk at all";
+        rejected->setStateInformation(junk, static_cast<int>(sizeof(junk)));
+        ud::setLangGlobal("zh");
+        rejected->followGlobalUiLanguage();
+        CHECK(languageOf(*rejected) == "zh");
+    };
+
+    SECTION("Input")
+    {
+        verifyFor([] { return std::make_unique<ScvbInputAudioProcessor>(); },
+                  [](const ScvbInputAudioProcessor& p) { return p.bridgeUiLanguage(); });
+    }
+    SECTION("Output")
+    {
+        verifyFor([] { return std::make_unique<ScvbOutputAudioProcessor>(); },
+                  [](const ScvbOutputAudioProcessor& p) { return p.uiLanguage(); });
+    }
+}
+
+// ---------------------------------------------------------------------------
 // [J87] PR #124 评审补的两道守卫。
 //
 // ① 工程恢复(setStateInformation)必须复位布防运行时态。布防是纯运行时态(04 §4.2 ③

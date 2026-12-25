@@ -338,6 +338,14 @@ public:
     // 局部值,而 §2.1 的 ui.language / ui.scale 取自这里 —— 不落 processor,下一次 state emit
     // 会把旧值回推给 UI(T37 真机 bug A-1:选中文后切 tab 变回英文)。
     void bridgeSetUiLanguage(const juce::String& lang); // 已由桥层 normalize({zh,en,fr})
+    // [M] 语言还没定的实例(没载入过工程里的语言、也没在本实例选过)改用系统级全局默认。
+    // 构造时调一次,createEditor() 建编辑器之前再调一次:先插好、后在别的插件里选语言时,本实例构造那会儿
+    // 全局默认还是空的,而语言卡又因「已选过」不再弹 —— 不重读就一直停在出厂的 en。
+    void followGlobalUiLanguage();
+    // 语言还没定的实例此刻该用的语言:有全局默认用全局默认,没有就用出厂的;已定的就是它自己的。
+    // 存盘写的是这个值:选了语言之后还没开过本实例的窗口就存盘时,成员里仍是旧值,照它存下去,重开工程
+    // 就会被当成「工程里存过的语言」固定住。只算不改成员,所以开着的窗口不会因为存盘当场换语言。
+    juce::String resolveUiLanguage() const;
     void bridgeSetUiScalePercent(int percent); // clamp [MinUiScale, MaxUiScale] × 100
     // 首启已读位(§1.32/§1.33)。**必须走这两个口而不是直接写 runtime()**:两位自 T37 起
     // 随 PRMS 持久化,读方 getStateInformation 持 lifecycleMutex_ 且可能不在消息线程 ——
@@ -941,10 +949,11 @@ private:
     // 打印区间等一整串东西,提频等于给它们全体加 20% 的调用次数 —— 本卡只需要 viz 一件更快。
     // 为什么不把 viz 留在主 tick 上:25Hz < 30Hz,发布率会被 tick 直接卡死在 25Hz。
     //
-    // 频率取 **60Hz 而不是 30Hz**:发布闸门是 `kPublishIntervalMs`(33ms),驱动若也是 30Hz,
-    // 两者同频不同相 —— 定时器抖动让某拍差 1ms 没够着闸门,那一帧就整个丢掉,实得频率掉到
-    // 30Hz 以下还发抖。**这正是本卡在读方那两级栽过的同一个坑**(见 MonitorProcessor.cpp
-    // 的 kVizPollHz 注释),不能在写方这边再犯一次。60Hz 驱动 33ms 闸门 = 稳定每两拍一帧 = 30.0Hz。
+    // 实得频率要 **60Hz**:发布闸门 `kPublishIntervalMs`(25ms)夹在一拍(16.7ms)与两拍(33.3ms)之间,
+    // 两头都留着余量 ⇒ 稳定每两拍一帧 = 30.0Hz。拍距若与闸门贴着(同频不同相),定时器抖动让某拍
+    // 差 1ms 没够着闸门,那一帧就整个丢掉,实得频率掉到 30Hz 以下还发抖 —— **正是本卡在读方那两级
+    // 栽过的同一个坑**(见 MonitorProcessor.cpp 的 kVizPollHz 注释)。
+    // 起表用的请求周期按平台取(mac 13ms,其余 16ms),理由见 VizPublisher.h 的 kPublishTimerRequestMs。
     // 未到闸门的那一拍在 `publishVizFrame` 的 `due()` 处早退:不采输入、不构造任何东西。
     std::unique_ptr<juce::TimedCallback> vizTimer_;
     // [J157] 拖动预览的重试定时器:**只在有待发预览时转**,发出去 / 被撤掉即自停。
@@ -989,6 +998,9 @@ private:
     int versionActive_ = 1;
     int uiScale_ = kFactoryUiScalePercent;
     juce::String uiLanguage_ = "en";
+    // 本实例的语言已经定了:载入过工程里存的语言,或在本实例上选过。之后不再跟随全局默认。
+    // 与 uiLanguage_ 同一把锁(lifecycleMutex_)。
+    bool uiLanguagePinned_ = false;
     juce::String masterChartMode_ = "distribution"; // [J75] T43(ui.master_chart_mode)
     // [SL-215] 会话 GUID:构造时生成一次,setStateInformation 读到工程里存过的合法值就改用那个。
     // 同一工程反复开 → 恒是同一串(sidecar 文件名才稳定);全新实例 → 各自唯一。

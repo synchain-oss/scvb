@@ -23,7 +23,8 @@
 // 实现纪律:不驻留任何进程内状态 —— 每次读写现开一份 juce::PropertiesFile,读完/写完即析构。
 // 同一宿主里两个 Output 实例(或 Output 与将来的其它角色)因此永远看到磁盘上的同一份真值,
 // 无需跨实例广播;调用点稀疏(编辑器开窗一次 / 用户点「不再显示」「保持」各一次),开销可忽略。
-// 只在消息线程调用(桥 native function 与 buildSnapshot 均在消息线程)。
+// 只在消息线程调用(桥 native function 与 buildSnapshot 均在消息线程)。例外:langGlobal 是只读的,Processor
+// 构造和存盘(getStateInformation)时也调,那两处可能在宿主的别的线程上。
 
 #include <juce_core/juce_core.h>
 

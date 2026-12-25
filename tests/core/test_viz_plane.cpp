@@ -551,14 +551,8 @@ TEST_CASE("VizPublisher:发布分频与车道按需重算", "[viz][publisher][ca
 // CI 抖动源(单帧耗时那种必然要看墙钟的测量归隐藏用例,见 test_viz_publish_cost.cpp)。
 namespace
 {
-// 驱动发布器一个逻辑秒,返回真的发出去几帧。
-//
-// `jitterMs` 模拟定时器抖动:第 i 拍落在 `round(i * 1000 / hz) + (i % 3) * jitterMs`。
-// 这不是装饰 —— **没有抖动就测不出「驱动与闸门同频」的危害**:理想时钟下 30Hz 驱动
-// 33ms 闸门每拍都恰好够着,数出来是漂亮的 30 帧,而真机上它会周期性丢帧。
-// (本用例第一版就是无抖动的,于是「驱动退回 30Hz」这条反向验证**没能变红** ——
-// 一条测不出自己要防的东西的断言,等于没有。)
-scvb::u64 publishedInOneSecond(int driverHz, int jitterMs)
+// 依次在给定的逻辑时刻(整数毫秒)各驱动发布器一拍,返回真的发出去几帧。
+scvb::u64 publishedAt(const std::vector<scvb::u64>& beatsMs)
 {
     scvb::SegmentBackendInProcess backend;
     scvb::output::VizPublisher pub(backend, 6);
@@ -577,16 +571,46 @@ scvb::u64 publishedInOneSecond(int driverHz, int jitterMs)
     in.crvsRevision = 1;
 
     scvb::u64 published = 0;
-    for (int i = 1; i <= driverHz; ++i)
+    for (const auto nowMs : beatsMs)
     {
-        const auto nominal = static_cast<scvb::u64>(static_cast<double>(i) * 1000.0 / driverHz);
-        const auto nowMs = nominal + static_cast<scvb::u64>((i % 3) * jitterMs);
         if (pub.tick(nowMs, in))
         {
             ++published;
         }
     }
     return published;
+}
+
+// 驱动发布器一个逻辑秒,返回真的发出去几帧。
+//
+// `jitterMs` 模拟定时器抖动:第 i 拍落在 `round(i * 1000 / hz) + (i % 3) * jitterMs`。
+// 这不是装饰 —— **没有抖动就测不出「驱动与闸门同频」的危害**:闸门若写成 33ms
+// (= 目标周期),30Hz 驱动在理想时钟下每拍都恰好够着,数出来是漂亮的 30 帧,而真机上它会周期性丢帧。
+// (本用例第一版就是无抖动的,于是「驱动退回 30Hz」这条反向验证**没能变红** ——
+// 一条测不出自己要防的东西的断言,等于没有。)
+scvb::u64 publishedInOneSecond(int driverHz, int jitterMs)
+{
+    std::vector<scvb::u64> beats;
+    for (int i = 1; i <= driverHz; ++i)
+    {
+        const auto nominal = static_cast<scvb::u64>(static_cast<double>(i) * 1000.0 / driverHz);
+        beats.push_back(nominal + static_cast<scvb::u64>((i % 3) * jitterMs));
+    }
+    return publishedAt(beats);
+}
+
+// 拍距恒为 `beatMs`(可带小数)时的发布率(帧/秒)。按 10 个逻辑秒平均:只数 1 秒的话,首尾多一帧
+// 少一帧就是 3%。每拍的时刻由拍号乘出来再向下取整到毫秒(与上面同口径),小数不逐拍累积误差。
+// `jitterMs` 与 publishedInOneSecond 同一个模型。
+double publishRateAtBeat(double beatMs, int jitterMs = 0)
+{
+    constexpr double kSpanMs = 10000.0;
+    std::vector<scvb::u64> beats;
+    for (int i = 1; i * beatMs <= kSpanMs; ++i)
+    {
+        beats.push_back(static_cast<scvb::u64>(i * beatMs) + static_cast<scvb::u64>((i % 3) * jitterMs));
+    }
+    return static_cast<double>(publishedAt(beats)) * 1000.0 / kSpanMs;
 }
 } // namespace
 
@@ -603,7 +627,7 @@ TEST_CASE("VizPublisher:单位时间发布帧数 >= 28(SL-192 升频)", "[viz][p
     REQUIRE(clean >= 28);
     REQUIRE(clean <= 34);
 
-    // **带抖动**:生产配置必须扛得住。60Hz 驱动 33ms 闸门 = 每两拍一帧,±2ms 抖动
+    // **带抖动**:生产配置必须扛得住。60Hz 驱动 25ms 闸门 = 每两拍一帧,±2ms 抖动
     // 吃不掉那一整拍的余量。
     const auto jittered = publishedInOneSecond(driver, 2);
     INFO("jittered clock: published = " << jittered);
@@ -632,6 +656,45 @@ TEST_CASE("VizPublisher:驱动周期 == 闸门时,抖动会周期性丢帧(故�
 
     // 出厂配置(60Hz 驱动 + 夹在一拍与两拍之间的闸门)在同样的抖动下毫发无伤。
     REQUIRE(publishedInOneSecond(shipped, 2) >= 28);
+}
+
+// mac 会合并定时器:请求 P 毫秒,实得一拍约 P + P/4 + 0.5 毫秒(依据见 VizPublisher.h 的
+// kPublishTimerRequestMsMac)。上面两条都假设「请求多少得多少」,所以看不见这件事。
+// 本条按这个模型推逻辑时钟,不看墙钟;它证的是「在这个模型下请求周期选得对」,不是真机实测。
+TEST_CASE("VizPublisher:定时器被系统推迟 1/4 时,mac 的请求周期仍给出约 30 帧/秒", "[viz][publisher][rate]")
+{
+    using Pub = scvb::output::VizPublisher;
+    const auto deferredBeat = [](int requestMs) { return requestMs + requestMs / 4.0 + 0.5; };
+
+    // 缺陷本身:照默认的 16 请求,两拍要 41ms ⇒ 约 24 帧/秒,到不了 30。
+    const double withDefault = publishRateAtBeat(deferredBeat(Pub::kPublishTimerRequestMsDefault));
+    INFO("16 ms request, deferred: " << withDefault << " frames/s");
+    CHECK(withDefault < 28.0);
+
+    // mac 的请求周期:推迟之后正好回到两拍约 33ms。
+    const double withMac = publishRateAtBeat(deferredBeat(Pub::kPublishTimerRequestMsMac));
+    INFO("mac request, deferred: " << withMac << " frames/s");
+    CHECK(withMac >= 28.0);
+    CHECK(withMac <= 34.0);
+    // 推迟之上再加 ±2ms 抖动也不掉帧:两拍约 33.5ms,离闸门还有余量。
+    const double withMacJittered = publishRateAtBeat(deferredBeat(Pub::kPublishTimerRequestMsMac), 2);
+    INFO("mac request, deferred + jitter: " << withMacJittered << " frames/s");
+    CHECK(withMacJittered >= 28.0);
+
+    // 系统一点不推迟时多发几帧,上界防它跑到驱动频率上去。未计抖动:这时两拍只比闸门多 1ms,加上抖动会
+    // 掉到约 26 帧/秒(见 VizPublisher.h 的头注),仍不低于改之前。
+    const double macUndeferred = publishRateAtBeat(Pub::kPublishTimerRequestMsMac);
+    INFO("mac request, not deferred: " << macUndeferred << " frames/s");
+    CHECK(macUndeferred >= 28.0);
+    CHECK(macUndeferred <= 40.0);
+
+    // 平台取值:只有 mac 用短周期,其余平台与 startTimerHz(kPublishTimerHz) 请求的是同一个数。
+    STATIC_REQUIRE(Pub::kPublishTimerRequestMsDefault == 1000 / Pub::kPublishTimerHz);
+#if defined(__APPLE__)
+    STATIC_REQUIRE(Pub::kPublishTimerRequestMs == Pub::kPublishTimerRequestMsMac);
+#else
+    STATIC_REQUIRE(Pub::kPublishTimerRequestMs == Pub::kPublishTimerRequestMsDefault);
+#endif
 }
 
 // ===========================================================================

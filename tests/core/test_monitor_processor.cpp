@@ -404,6 +404,28 @@ TEST_CASE("Monitor:state 往返(组/缩放/语言;不可信字节拒载)", "[mon
     REQUIRE(c.groupId() == 1);
 }
 
+namespace
+{
+// 每个 SECTION 一份空的全局默认:UiDefaultsIsolation 只按**用例**切目录,同一用例的几个 SECTION 会
+// 看到前一个写下的语言。
+struct TempStore
+{
+    juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("scvb-mon-uidefaults-" + juce::String(juce::Random::getSystemRandom().nextInt64()));
+    TempStore()
+    {
+        dir.createDirectory();
+        scvb::uidefaults::setStorageDirForTesting(dir);
+    }
+    ~TempStore()
+    {
+        scvb::uidefaults::setStorageDirForTesting({});
+        dir.deleteRecursively();
+    }
+};
+} // namespace
+
 // ---------------------------------------------------------------------------
 // [rc-misc c] 新实例读系统级全局默认(语言 / Monitor 缩放),工程 state 仍优先。
 //
@@ -414,22 +436,7 @@ TEST_CASE("Monitor:state 往返(组/缩放/语言;不可信字节拒载)", "[mon
 TEST_CASE("Monitor:新实例读语言/缩放的系统级全局默认,工程 state 优先", "[monitor][uidefaults][rcmisc]")
 {
     namespace ud = scvb::uidefaults;
-    struct TempStore
-    {
-        juce::File dir =
-            juce::File::getSpecialLocation(juce::File::tempDirectory)
-                .getChildFile("scvb-mon-uidefaults-" + juce::String(juce::Random::getSystemRandom().nextInt64()));
-        TempStore()
-        {
-            dir.createDirectory();
-            ud::setStorageDirForTesting(dir);
-        }
-        ~TempStore()
-        {
-            ud::setStorageDirForTesting({});
-            dir.deleteRecursively();
-        }
-    } store;
+    const TempStore store;
 
     // 出厂语言与 Input / Output 相同(params-v0:ui.language 默认 "en",#457)。
     SECTION("从没设过 ⇒ 出厂 en / 100")
@@ -474,7 +481,7 @@ TEST_CASE("Monitor:新实例读语言/缩放的系统级全局默认,工程 stat
 
     SECTION("工程 state 压过全局默认")
     {
-        ScvbMonitorAudioProcessor a; // 干净存储下存一份 zh/100 以外的值
+        ScvbMonitorAudioProcessor a; // 干净存储下存一份 en/100 以外的值
         a.setUiLanguage("fr");
         a.setUiScalePercent(75);
         juce::MemoryBlock blob;
@@ -486,6 +493,73 @@ TEST_CASE("Monitor:新实例读语言/缩放的系统级全局默认,工程 stat
         b.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
         CHECK(b.uiLanguage() == "fr");
         CHECK(b.uiScalePercent() == 75);
+    }
+}
+
+// 先插好、后选语言:构造那会儿全局默认还是空的,等在别的插件里选了中文再打开本实例的编辑器,
+// 语言卡已因「选过」不再弹 —— 所以建编辑器时要再读一次。离线目标里 createEditor() 不建编辑器
+// (SCVB_MONITOR_HEADLESS),但它前面那一步是真的在跑。
+TEST_CASE("Monitor:先插好后选语言,打开编辑器时跟随;工程里的和自己选的不变", "[monitor][uidefaults]")
+{
+    namespace ud = scvb::uidefaults;
+    const TempStore store;
+
+    SECTION("没载入过、没选过 ⇒ 跟随,每次打开都重读")
+    {
+        ScvbMonitorAudioProcessor p;
+        CHECK(p.createEditor() == nullptr);
+        CHECK(p.uiLanguage() == "en"); // 全局还没选过:保持出厂默认
+        ud::setLangGlobal("zh");
+        CHECK(p.uiLanguage() == "en"); // 只在打开编辑器时读
+        CHECK(p.createEditor() == nullptr);
+        CHECK(p.uiLanguage() == "zh");
+        ud::setLangGlobal("fr");
+        CHECK(p.createEditor() == nullptr);
+        CHECK(p.uiLanguage() == "fr");
+    }
+
+    SECTION("选了语言之后没开过窗口就存盘 ⇒ 存的是选的语言,重开工程仍是它;存盘不改当前实例")
+    {
+        ScvbMonitorAudioProcessor p;
+        ud::setLangGlobal("zh");
+        juce::MemoryBlock blob;
+        p.getStateInformation(blob);
+        CHECK(p.uiLanguage() == "en"); // 开着的窗口不会因为存盘当场换语言
+        ud::setLangGlobal("fr"); // 之后全局再变,也不影响已经存下的
+        ScvbMonitorAudioProcessor q;
+        q.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        CHECK(q.createEditor() == nullptr);
+        CHECK(q.uiLanguage() == "zh");
+    }
+
+    SECTION("载入过工程 ⇒ 保持工程里的语言(哪怕它就是出厂默认 en)")
+    {
+        juce::MemoryBlock blob;
+        ScvbMonitorAudioProcessor().getStateInformation(blob);
+        ScvbMonitorAudioProcessor p;
+        p.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        ud::setLangGlobal("zh");
+        CHECK(p.createEditor() == nullptr);
+        CHECK(p.uiLanguage() == "en");
+    }
+
+    SECTION("在本实例选过 ⇒ 保持自己选的")
+    {
+        ScvbMonitorAudioProcessor p;
+        p.setUiLanguage("en");
+        ud::setLangGlobal("zh");
+        CHECK(p.createEditor() == nullptr);
+        CHECK(p.uiLanguage() == "en");
+    }
+
+    SECTION("state 被拒载 ⇒ 不算载入过,照样跟随")
+    {
+        ScvbMonitorAudioProcessor p;
+        const char junk[] = "not a scvb state chunk at all";
+        p.setStateInformation(junk, static_cast<int>(sizeof(junk)));
+        ud::setLangGlobal("zh");
+        CHECK(p.createEditor() == nullptr);
+        CHECK(p.uiLanguage() == "zh");
     }
 }
 

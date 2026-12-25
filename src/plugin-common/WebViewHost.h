@@ -30,7 +30,7 @@ public:
         // 也不能引用 JucePlugin_VersionString:本头文件还被非插件 target(scvb_plugin_common_tests)
         // 包含,那里没有这个宏。
         juce::String version;
-        juce::String lang = "zh";
+        juce::String lang = "en"; // 三个编辑器都显式传;默认值只与「没选过语言 = en」保持一致
         float uiScale = 1.0f;
         int channelLimit = 15; // [J59]
         ResourceProvider::Source resourceSource; // 插件自己的 BinaryData::*;暂无可嵌资源则传空 Source

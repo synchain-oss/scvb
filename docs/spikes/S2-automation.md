@@ -54,7 +54,7 @@ last = index(2, 15, freeze) = 3 + 60 + 56 + 3 = 122; total 123 (index 0..122)
 - 挂 Processor(非 Editor,GUI 关闭也打印);juce::Timer 50Hz,写入全在消息线程(ADR-006)。
 - 打印面 = 30 条车道(活跃版本 v1 的 15 轨 × pan/vol;spike 不实现版本切换,恒打 v1)。width/freeze/全局三件恒 host 权威、不入车道(J57/J58/J65)。
 - gesture 三段式,pass 级长 gesture(03 §3.3 方案 A):进打印 beginChangeGesture() ×30 → 每 tick setValueNotifyingHost() → 出打印 endAllGestures()。出口 = stop / 关 Output / 离开窗口 / 析构(RAII 幂等)。
-- deadband 去重:kDeadbandPan=0.5(pan 值域)、kDeadbandVolDb=0.1(dB);lookahead kLookaheadMs=20(补偿 Timer 抖动)。这两个默认值 = 03 待定项⑦,由周日实测校准。
+- deadband 去重:kDeadbandPan=0.5(pan 值域)、kDeadbandVolDb=0.1(dB);lookahead kLookaheadMs=20(补偿 Timer 抖动)。这两个默认值 = 03 待定项⑦,由周日实测校准。0.1 dB 是打印器少写点用的死区,不是「靠宿主车道回放与引擎相差不超过 0.1 dB」的承诺:宿主可能会精简车道上的点,点与点之间怎么连也由宿主决定(REAPER 上的实测见 KNOWN_ISSUES 的 KI-28)。回放一致性的判据是逐声道残差 RMS < −40 dBFS,见 `docs/validation/audio/nulltest-log.md` §1.3。
 - 打印窗口 = 固定 [0, 30s];区间外零 gesture(R5 → S2-A0)。
 - 无 host echo 防回环逻辑(spike 无 DSP,listener 不注册,回吐无引擎可喂;正式版由 03 §3.5 承担)。
 

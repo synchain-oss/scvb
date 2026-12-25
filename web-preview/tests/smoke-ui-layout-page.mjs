@@ -2936,6 +2936,23 @@ try {
                 JSON.stringify(got) === JSON.stringify(want),
                 `${lang}:曲线浮条组名 aria-label 已翻(实得 ${JSON.stringify(got)})`,
             );
+            // [#460] 画布与斜率组的名字也跟着语言走。此前在 mount() 里写,那时字典还是空的,
+            // 画布念出词条代号、斜率组三语都念英文 "slope"。
+            const wantNames = {
+                zh: ["角度域增益曲线编辑器", "斜率"],
+                en: ["Angle-domain gain curve editor", "Slope"],
+                fr: ["Éditeur de courbe de gain angulaire", "Pente"],
+            }[lang];
+            const names = await evaluate(
+                IN(`return [
+                        gb("master-pancurve-canvas"),
+                        d.querySelector("[data-curve-slope-group]"),
+                    ].map((n) => (n ? n.getAttribute("aria-label") : null));`),
+            );
+            check(
+                JSON.stringify(names) === JSON.stringify(wantNames),
+                `${lang}:曲线画布与斜率组的 aria-label 已翻(实得 ${JSON.stringify(names)})`,
+            );
         }
         // [rc-misc h] 点 header 连接 pill 跳 Tab2(05 §2.0 第 1 行);真点击、读页面 data-tab。
         check(await click("header-conn-pill"), `${lang}:连接 pill 可点`);
