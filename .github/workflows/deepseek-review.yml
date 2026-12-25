@@ -1,14 +1,18 @@
 name: DeepSeek PR Review
 
-# 应急备用：Claude 订阅额度用完时，用 DeepSeek V4.1 Flash（经 OpenCode Go，按量计费）代替 claude-review。
-# 只能手动触发，平时保持 disable、不会自己跑。用法：gh workflow enable "DeepSeek PR Review" →
-# Actions → DeepSeek PR Review → Run workflow → 填 PR 号 → 用完 gh workflow disable "DeepSeek PR Review"。
-# 审查结论作为一条 PR 评论发出（手动触发拿不到行内评论工具）。
+# DeepSeek V4.1 Flash 代码审查（Claude Code 驱动，经 OpenCode Go，按量计费）。只审不改。
+# 2026-12-24 起试用自动审查：同仓库的普通 PR 打开和每次推送都审；draft / fork / bot / 晋升 PR 由中央 workflow 跳过。
+# 每个 PR 只有一条评论，每次推送就地更新，写明审的是哪个提交；历次审查的全文在各次运行的 summary 里。
+# 不是必需检查，不挡合并；它的意见和其他 bot 评论一样逐条处理。
+# 也可以手动触发（Actions → DeepSeek PR Review → Run workflow → 填 PR 号），每次发一条新评论。
+# 结束试用：删掉下面的 pull_request 触发器（手动触发还能用）；gh workflow disable 会把手动触发也一起停掉。
 # 模型、工具边界、符号链接拒审等都在 Synchain-oss/ci-workflows 的 deepseek-review.yml 里统一维护；
 # focus / extra_prompt 与 claude-review.yml 保持一致（改一处要同步另一处）；唯一的差别是「输出方式」一节：
 # 这里没有行内评论工具，文件级问题在结论里写 文件:行号。
 
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -24,8 +28,9 @@ jobs:
       contents: read
       pull-requests: write
       issues: write
-    uses: Synchain-oss/ci-workflows/.github/workflows/deepseek-review.yml@c28af56ef0570f9ef1cc6beecc9d5bdf9a330c87 # v2.3.0
+    uses: Synchain-oss/ci-workflows/.github/workflows/deepseek-review.yml@cfde6888895738dd2a86f98d8c549c6301a925a9 # v2.3.0 之后的试用提交
     with:
+      # 只在手动触发时用;PR 事件的 PR 号由中央 workflow 从事件里取
       pr_number: ${{ inputs.pr_number }}
       provider: opencode-go
       focus: |
