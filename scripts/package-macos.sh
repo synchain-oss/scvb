@@ -314,7 +314,8 @@ $COMMIT_LINE
 == English ==
 
 This macOS build is a beta: it has only an ad-hoc signature (no Apple developer certificate), it is
-not notarized, and it has not been tested in Logic Pro (beta / not tested in Logic). Please report problems via the Issues link at the end.
+not notarized, and it has not been tested in Logic Pro (beta / not tested in Logic). Please report
+problems via the Issues link at the end.
 
 What is in this zip
   SCVB Input.vst3    SCVB Input.component     required - goes on every vocal track
