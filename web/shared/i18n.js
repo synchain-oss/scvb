@@ -543,7 +543,7 @@ export const T = {
         // EN/FR 为本卡自译,与 chart.* 同批**待 U17 人工审校**。
         // 分布图标题复用 master.distEyebrow、轨迹空态复用 chart.trajEmpty ——
         // 同一块内容不立第二条词条(否则改文案时只会改一半)。
-        "monitor.brandSub": "SYNCHAIN · 只读监视 · VST3",
+        "monitor.brandSub": "SYNCHAIN · 只读监视",
         "monitor.readOnlyPill": "只读观察",
         "monitor.groupEyebrow": "观察组 · WATCH",
         "monitor.groupAria": "选择要观察的组(只读,不占用该组)",
@@ -1591,7 +1591,7 @@ export const T = {
         "suggest.col.locked": "Locked",
 
         // T46 / [J75] C —— 自译,**待 U17 人工审校**。
-        "monitor.brandSub": "SYNCHAIN · READ-ONLY MONITOR · VST3",
+        "monitor.brandSub": "SYNCHAIN · READ-ONLY MONITOR",
         "monitor.readOnlyPill": "READ-ONLY",
         "monitor.groupEyebrow": "Watching · group",
         "monitor.groupAria":
@@ -2461,7 +2461,7 @@ export const T = {
         // 法语最长 —— 「MONITEUR LECTURE SEULE」+「GROUPE OBSERVÉ」合起来会把语言
         // 胶囊挤出右内边距(960 设计盒下实测溢出)。完整语义由 groupAria 那句承担,
         // 眉标只留最短的那个词。
-        "monitor.brandSub": "SYNCHAIN · LECTURE SEULE · VST3",
+        "monitor.brandSub": "SYNCHAIN · LECTURE SEULE",
         "monitor.readOnlyPill": "LECTURE SEULE",
         "monitor.groupEyebrow": "Groupe",
         "monitor.groupAria":

@@ -1590,10 +1590,8 @@ export function createCurveEditor(opts) {
         canvas.removeAttribute("aria-hidden");
         canvas.setAttribute("role", "application");
         canvas.setAttribute("tabindex", "0");
-        canvas.setAttribute(
-            "aria-label",
-            getT()["curve.canvasLabel"] || "curve.canvasLabel",
-        );
+        // 无障碍名不在这里写:挂载时字典还是空的。它走 HTML 的 data-t-aria,
+        // 由 applyI18n 在字典就绪和每次切换语言时刷新(#460)。
         canvas.addEventListener("pointerdown", onPointerDown);
         canvas.addEventListener("pointermove", onPointerMove);
         canvas.addEventListener("pointerup", onPointerUp);

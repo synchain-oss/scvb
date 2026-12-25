@@ -23,6 +23,7 @@
 #include "diag/VizRateSink.h"
 #include "ipc/PlatformSegmentBackend.h"
 #include "ipc/VizPlane.h"
+#include "state/InputStateCodec.h"
 
 namespace
 {
@@ -84,7 +85,7 @@ bool bitwiseEqual(const juce::AudioBuffer<float>& a, const juce::AudioBuffer<flo
 //
 // MonitorProcessor 构造时会读 `%APPDATA%/Synchain/SCVB/ui-defaults.settings`(语言 / 缩放默认)。
 // 只在新用例里切临时目录的话,其余用例(直通 / 段 / 组 / state 往返 / playhead / harness)照样
-// 打开真实文件 —— 眼下它们不断言默认值,但一旦有人补一条「出厂 zh / 100」,结果就取决于跑在
+// 打开真实文件 —— 眼下它们不断言默认值,但一旦有人补一条「出厂 en / 100」,结果就取决于跑在
 // 哪台机器上(#315 第 1 轮复审【重要】2)。这里给**每个测试用例**切一个独立临时目录,结束即删。
 // 用例体内若自己再切(见「新实例读语言/缩放的系统级全局默认」),以用例体内的为准。
 // ---------------------------------------------------------------------------
@@ -430,10 +431,12 @@ TEST_CASE("Monitor:新实例读语言/缩放的系统级全局默认,工程 stat
         }
     } store;
 
-    SECTION("从没设过 ⇒ 出厂 zh / 100")
+    // 出厂语言与 Input / Output 相同(params-v0:ui.language 默认 "en",#457)。
+    SECTION("从没设过 ⇒ 出厂 en / 100")
     {
         ScvbMonitorAudioProcessor p;
-        CHECK(p.uiLanguage() == "zh");
+        CHECK(p.uiLanguage() == "en");
+        CHECK(p.uiLanguage().toStdString() == scvb::state::InputState{}.uiLanguage);
         CHECK(p.uiScalePercent() == 100);
     }
 
@@ -451,6 +454,18 @@ TEST_CASE("Monitor:新实例读语言/缩放的系统级全局默认,工程 stat
         ud::setUiScalePercent(200); // Output 那一份
         ScvbMonitorAudioProcessor p;
         CHECK(p.uiScalePercent() == 100);
+    }
+
+    SECTION("存着 zh 的工程照旧载入 zh,不被出厂 en 顶掉")
+    {
+        ScvbMonitorAudioProcessor a;
+        a.setUiLanguage("zh");
+        juce::MemoryBlock blob;
+        a.getStateInformation(blob);
+
+        ScvbMonitorAudioProcessor b;
+        b.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        CHECK(b.uiLanguage() == "zh");
     }
 
     SECTION("工程 state 压过全局默认")

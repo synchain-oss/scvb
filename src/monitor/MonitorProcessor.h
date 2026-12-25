@@ -139,7 +139,7 @@ private:
 
     int groupId_ = 1; // 1..8(A-H)
     int uiScalePercent_ = 100;
-    juce::String uiLanguage_ = "zh";
+    juce::String uiLanguage_ = "en"; // 出厂语言,与 Input / Output 相同(params-v0:ui.language 默认 "en")
 
     VizState vizState_ = VizState::kOffline;
     bool vizFresh_ = false;

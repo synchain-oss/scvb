@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #454 / #455 字体分工。node web-preview/tests/smoke-latin-font-roles-page.mjs [仓库根] [--chrome=路径]
+// #454 / #455 字体分工;另查 #457 / #460 / #461:三页逐语言的副标不写插件格式、控件有无障碍名。
+// node web-preview/tests/smoke-latin-font-roles-page.mjs [仓库根] [--chrome=路径]
 // 退出码 1 断言失败,2 未安装浏览器,3 浏览器启动或 CDP 连接失败。
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -7,6 +8,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { setTimeout as pollDelay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { T } from "../../web/shared/i18n.js";
 import { createProfileDir, disposeBrowser } from "./lib/browser-profile.mjs";
 
 // 仅按词元豁免。混合文本里还有任何普通词就必须检查整个文字节点。
@@ -377,6 +379,18 @@ async function collect(d) {
             d.querySelectorAll(".brand__subtitle,.ipt-brand__subtitle"),
             (el) => ({ rendered: el.innerText, ...style(el) }),
         ),
+        // 无障碍名:aria-labelledby 优先于 aria-label,与浏览器的取名顺序一致。
+        names: Object.fromEntries(
+            ["master-pancurve-canvas", "input.group.pills"].flatMap((gb) => {
+                const el = d.querySelector(`[data-gb="${gb}"]`);
+                if (!el) return [];
+                const ref = el.getAttribute("aria-labelledby");
+                const name = ref
+                    ? d.getElementById(ref)?.textContent.trim()
+                    : el.getAttribute("aria-label");
+                return [[gb, name ?? null]];
+            }),
+        ),
         values: read('[data-gb="settings-version-value"] .sc-v'),
         parent: version && style(version),
     };
@@ -396,7 +410,7 @@ const eyebrowFloor = { output: 21, input: 3, monitor: 3 };
 
 function inspect(sample, role, tab, lang, zhSpacing) {
     const label = `${lang}/${tab}`;
-    const { texts, eyebrows, brand, values, parent } = sample;
+    const { texts, eyebrows, brand, names, values, parent } = sample;
     const latin = lang !== "zh";
     check(
         sample.lang === lang && (role !== "output" || sample.tab === tab),
@@ -456,6 +470,24 @@ function inspect(sample, role, tab, lang, zhSpacing) {
             `C ${label} 品牌副标(中文间距 ${zhSpacing}) ${JSON.stringify(n)}`,
         );
     }
+
+    // F:同一份页面既进 VST3 也进 AU,页面拿不到自己是哪种格式,所以哪里都不写(#457)。
+    for (const n of [
+        ...texts.map((t) => t.text),
+        ...brand.map((b) => b.rendered),
+    ])
+        check(!/\b(?:VST3?|AU)\b/.test(n), `F ${label} 写死了插件格式「${n}」`);
+
+    // G:无障碍名是当前语言的词条,切换语言后跟着变(#460 / #461)。
+    const wantNames = {
+        output: { "master-pancurve-canvas": T[lang]["curve.canvasLabel"] },
+        input: { "input.group.pills": T[lang]["group.label"] },
+        monitor: {},
+    }[role];
+    check(
+        JSON.stringify(names) === JSON.stringify(wantNames),
+        `G ${label} 无障碍名 ${JSON.stringify(names)},应为 ${JSON.stringify(wantNames)}`,
+    );
 
     if (tab === "settings") {
         check(
