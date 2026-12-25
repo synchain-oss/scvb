@@ -36,6 +36,8 @@ name: Build macOS (reusable)
 # [M16] release 档(步骤 13):只在 release.yml 的 build-mac 调用时跑 —— 前面每一步都绿之后,用 tag 的版本号
 # (verify-tag 的输出)再跑一次 package-macos.sh,演练 tag 才加 --allow-missing-license-texts;核对三件产物后
 # 上传 artifact,并经 workflow_call 的 outputs 把 artifact 名 / zip 名 / sha256 交给 release.yml。
+# [#457] 封条(步骤 8c-2):全部文件就位后对 6 个 bundle 各签一次(scripts/macos-sign.sh,ad-hoc),并用故意弄坏的副本
+# 证明检查会红;两种 zip 打包前后、INSTALL.txt 实装之后都再验。没封好的 bundle 不上传。
 # [Z1] 真 WebKit 探针(tests/macos/pagezoom-probe,在构建之前,自带负对照):WKWebView.pageZoom 下的视口、rect、
 # elementFromPoint 与真点击坐标系一致;失败不打断后面的门,由 job 末尾的判决步骤把 job 判红。
 # [Z1] 原生缩放接线门(步骤 11i):带 GUI 的 pluginval 开过 Output 编辑器后,output.log 里必须有
@@ -717,6 +719,22 @@ jobs:
             done
           done
 
+      # 8c-2) [#457] 签名封条。链接器的 ad-hoc 签名盖在 bundle 拼完之前,之后放进去的文件不在签名里,
+      #     `codesign --verify` 六个全红。这里在构建树里对整个 bundle 签一次,后面装 AU、pluginval、两种打包用的
+      #     都是签过的这一份;打包各步只验不签。self-test 拿一个 VST3 和一个 AU 的副本故意弄坏,verify 必须每次都红。
+      - name: Sign & verify plugin bundles (scripts/macos-sign.sh, ad-hoc), with a self-test on broken copies
+        if: ${{ !cancelled() && steps.bundles.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set --
+          while IFS= read -r b; do set -- "$@" "$b"; done < plugin-bundles.txt
+          if [ "$#" != "6" ]; then echo "::error::plugin-bundles.txt lists $# bundles, expected 6"; exit 1; fi
+          bash scripts/macos-sign.sh sign "$@"
+          # plugin-bundles.txt 的顺序是每个插件先 .vst3 后 .component,前两个就是一个 VST3 加一个 AU。
+          bash scripts/macos-sign.sh self-test "$1" "$2"
+          echo "- bundle seal: 6 bundles signed and verified (\`codesign --verify --deep --strict\`); self-test: every broken copy was rejected" >> "$GITHUB_STEP_SUMMARY"
+
       # 8d) [M06b] 两个参数 ID 宏(根 CMakeLists.txt 的 SCVB_PLUGIN_PARAM_ID_DEFINITIONS)真的进了**每个
       #     插件的 AU 与 VST3 wrapper 编译单元**。test_au_param_ids.cpp 的 static_assert 只能证明测试目标
       #     拿到了这两个值;真正用它们算参数 ID 的是 juce_audio_plugin_client_{AU,VST3}* 这几个 TU。
@@ -798,8 +816,10 @@ jobs:
       #     内层 zip(VST3/ 与 Components/ 两个目录,对应 ~/Library/Audio/Plug-Ins 下的两个安装位置)。
       #     `--norsrc --noextattr`:bundle 不需要资源叉,而扩展属性会被写进 __MACOSX/ 条目(权限恒为
       #     -rw-r--r--),让下面的可执行位断言误报。核两遍:① zip 元数据里 Contents/MacOS/ 下每个文件条目
-      #     带 x 位;② 真解压一遍(ditto -x -k,与用户双击解压同一条路),逐个 test -x + 再核一次 arm64。
+      #     带 x 位;② 真解压一遍(ditto -x -k,与用户双击解压同一条路),逐个 test -x + 再核一次 arm64,
+      #     并验每个 bundle 的签名封条([#457])。本步红了就不上传。
       - name: Pack plugin bundles (ditto zip keeps exec bits)
+        id: pack
         if: ${{ !cancelled() && steps.bundles.outcome == 'success' }}
         shell: bash
         run: |
@@ -837,11 +857,12 @@ jobs:
             n=$((n + 1))
           done < <(find unpack-check -type f -path '*/Contents/MacOS/*' -print0)
           if [ "$n" != "6" ]; then echo "::error::unpacked zip holds $n Contents/MacOS/ binaries, expected 6"; exit 1; fi
+          bash scripts/macos-sign.sh verify unpack-check/VST3/*.vst3 unpack-check/Components/*.component
           ls -l "$MAC_ZIP"
-          echo "- artifact zip \`$MAC_ZIP\`: 6 bundles, exec bits intact after ditto -x -k" >> "$GITHUB_STEP_SUMMARY"
+          echo "- artifact zip \`$MAC_ZIP\`: 6 bundles, exec bits and signature seals intact after ditto -x -k" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload macOS bundles (pr / dev / preview, named like the Windows artifact)
-        if: ${{ !cancelled() && steps.bundles.outcome == 'success' && env.ARTIFACT_NAME != '' }}
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' && env.ARTIFACT_NAME != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ env.ARTIFACT_NAME }}
@@ -1266,6 +1287,7 @@ jobs:
       #       ① --dry-run 不带 --version:走 CMakeLists.txt 的 BSD sed 回落(脚本自己与 package.ps1 读到的版本对拍),
       #          什么都不写;
       #       ② 负对照:输入里少一个 .component,脚本必须 exit 1,而且红在「恰好 3 个 .component」那条断言上,不留 zip;
+      #          再来一次([#457]):签名之后往一个 bundle 里多放一个文件,脚本必须 exit 1,红在封条检查上,不留 zip;
       #       ③ 正式跑 3 次(各自的输出目录),三份 zip 与 .sha256 逐字节相同(确定性);
       #       ④ .sha256 形态:恰好一行 `<64 位小写 hex><两个空格><zip 名>` + LF(按字节数核,CR / BOM 都会让它变长),
       #          hash 等于 zip 实算值,`shasum -a 256 -c` 通过;
@@ -1276,7 +1298,7 @@ jobs:
       #          zip 先打上 com.apple.quarantine 模拟浏览器下载。第一遍用 zsh(macOS 默认 shell)全新安装;第二遍用 /bin/bash
       #          (系统自带 3.2)模拟升级 —— 先往已装的两个 bundle 里各放一个「旧版本留下的文件」,跑完必须没了(「先 rm -rf」
       #          那步真起作用)。每遍:xattr 之前已装文件上必须带着 quarantine(模拟真的成立,否则下一条恒真),跑完
-      #          6 个 bundle 装到位、与输入逐文件相同、可执行、arm64,已装文件上没有 quarantine。
+      #          6 个 bundle 装到位、与输入逐文件相同、可执行、arm64,已装文件上没有 quarantine,6 个 bundle 的签名封条仍然有效([#457])。
       #     产物(第 1 次的 zip / .sha256 / package-summary-macos.md)上传为 artifact,名字与上面的 bundle artifact 平行,
       #     多一段 `package-`。
       - name: Packaging smoke - scripts/package-macos.sh (dry run, negative control, 3 identical runs, INSTALL.txt replay)
@@ -1318,6 +1340,17 @@ jobs:
           fi
           if [ -e "$root/out-neg/$zip" ]; then echo "::error::negative control left a zip behind"; exit 1; fi
           echo "- ② negative control (one .component removed): exit 1 from the bundle-count assertion, no zip" >> "$GITHUB_STEP_SUMMARY"
+          ditto "$root/input" "$root/neg-seal"
+          echo '{}' > "$root/neg-seal/SCVB Output.vst3/Contents/Resources/added-after-signing.json"
+          rc=0
+          bash scripts/package-macos.sh --version "$ver" --build-dir "$root/neg-seal" --out-dir "$root/out-neg-seal" > "$root/neg-seal.log" 2>&1 || rc=$?
+          cat "$root/neg-seal.log"
+          if [ "$rc" != "1" ]; then echo "::error::negative control: with a broken signature seal package-macos.sh exited $rc, expected 1"; exit 1; fi
+          if ! grep -q "macos-sign: FAIL .*SCVB Output.vst3" "$root/neg-seal.log"; then
+            echo "::error::negative control: exit 1, but not from the signature seal check"; exit 1
+          fi
+          if [ -e "$root/out-neg-seal/$zip" ]; then echo "::error::seal negative control left a zip behind"; exit 1; fi
+          echo "- ② negative control (file added to a signed bundle): exit 1 from the seal check, no zip" >> "$GITHUB_STEP_SUMMARY"
 
           # ③ three runs, byte-identical
           for i in 1 2 3; do
@@ -1439,7 +1472,10 @@ jobs:
                 fi
               done
             done
-            echo "- ⑥ INSTALL.txt replay ($1, \`$2\`): 6 bundles installed under a fake HOME, identical to the packed ones, executable, arm64; quarantine before xattr: $q file(s), after: 0" >> "$GITHUB_STEP_SUMMARY"
+            if ! bash scripts/macos-sign.sh verify "$vst3_dir"/*.vst3 "$au_dir"/*.component; then
+              echo "::error::INSTALL.txt replay ($1): an installed bundle is not sealed correctly"; return 1
+            fi
+            echo "- ⑥ INSTALL.txt replay ($1, \`$2\`): 6 bundles installed under a fake HOME, identical to the packed ones, executable, arm64, signature seals valid; quarantine before xattr: $q file(s), after: 0" >> "$GITHUB_STEP_SUMMARY"
           }
           replay fresh-install zsh
           stale_v="$vst3_dir/SCVB Input.vst3/Contents/Resources/left-over-from-an-older-version"

@@ -162,6 +162,8 @@ const HIT = [
     ".github/workflows/macos-oop.yml",
     // [B 线 M01 预登记,M10 落地] mac 打包脚本,由 build-macos.yml 消费;④ 的 NON_NATIVE_PINNED 放行它。
     "scripts/package-macos.sh",
+    // [#457] bundle 的签名与封条检查,由 build-macos.yml 与 package-macos.sh 消费。
+    "scripts/macos-sign.sh",
     // [B 线 M16] package-macos.sh 调 package.ps1 -Preflight(合规判据与 INSTALL.txt 规则原文的唯一真源),
     // package.ps1 又 dot-source release-version.ps1(版本解析)。只改这两个的 PR 也要跑 mac 打包冒烟。
     "scripts/package.ps1",
@@ -189,10 +191,12 @@ const MISS = [
     ".github/workflows/build-macos.yaml",
     ".github/workflows/build-macosXyml",
     ".github/workflows/macos-oop.yml.bak",
-    // scripts/ 里只有 package-macos.sh、package.ps1、lib/release-version.ps1 三个文件进 native 面:
+    // scripts/ 里只有 package-macos.sh、macos-sign.sh、package.ps1、lib/release-version.ps1 四个文件进 native 面:
     // 同名备份不进(钉住每条分支尾部的 `$`),点号写漏转义时的近邻名不进(钉住 `\.`),
     // 同目录的兄弟脚本不进(check-release-tag.ps1 只被 release.yml 的 verify-tag 调,不进构建)。
     "scripts/package-macos.sh.orig",
+    "scripts/macos-sign.sh.orig",
+    "scripts/macos-signXsh",
     "scripts/package.ps1.bak",
     "scripts/packageXps1",
     "scripts/lib/release-version.ps1.orig",
@@ -398,6 +402,7 @@ const MIXED_EXPECT = {
 const NON_NATIVE_PINNED = {
     "scripts/": [
         "scripts/package-macos.sh",
+        "scripts/macos-sign.sh", // [#457]
         "scripts/package.ps1",
         "scripts/lib/release-version.ps1",
     ],
