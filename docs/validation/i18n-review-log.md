@@ -586,3 +586,21 @@
 - 同第 2 轮:zh 本身过时、三语跟着一起错的那一类核不出来;这是经授权的 AI 核对,不是法语母语者的人工审校。
 - 词本身译得好不好不在这一轮:16 条的词在第 1 轮(全字典)核过,此后没改过,这一轮只核大小写。
 - 界面长度只量了上面那几种画面与窗口尺寸,没有逐宿主、逐缩放档测量。
+
+## 第 5 轮 —— #514 Monitor 副标去掉「VST3」(2026-12-25)
+
+- 范围:这个 PR 只改了 `monitor.brandSub` 一条,zh / en / fr 同时改。
+- 判据:同第 2 轮,以 zh 为准看 en / fr 意思是否一致。
+- 结果:三语一致,没有另外要改的。只核了词条,没有做法语母语者的人工审校。
+
+### 逐条
+
+#### 1. `monitor.brandSub`(改动,#514)
+
+- zh(核前):SYNCHAIN · 只读监视 · VST3
+- en(核前):SYNCHAIN · READ-ONLY MONITOR · VST3
+- fr(核前):SYNCHAIN · LECTURE SEULE · VST3
+- 结论:三语都只去掉末尾的「· VST3」,其余一字未动。
+- 改后 zh:SYNCHAIN · 只读监视
+- 改后 en:SYNCHAIN · READ-ONLY MONITOR
+- 改后 fr:SYNCHAIN · LECTURE SEULE
