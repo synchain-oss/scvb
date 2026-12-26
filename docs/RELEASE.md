@@ -75,7 +75,7 @@ semver 语义(音频插件特化):
 
 mac 这一路(`build-mac` / `release-macos`,表格见上)和 Windows 平行、互不依赖。本节只写 mac 独有的部分;tag 打在哪个提交上、`dev` / `staging` / `prod` 怎么前移,都按下方「发版清单」第 6 步与对应小节,mac 一路只认「被打 tag 的那个提交」。本地怎么编、怎么跑 mac 的测试与打包见 [build-macos.md](build-macos.md)。
 
-- **未签名、未公证。** mac 包不做代码签名也不做公证(与 Windows 同为 U13),用户装完要执行 `xattr` 清掉隔离标记,步骤在 zip 里的 `INSTALL.txt` 与 README。只有 Apple Silicon(arm64),没有 Intel 与 Universal。发布说明里要把这一点写明,别让 mac 用户以为是漏了签名。
+- **没有 Apple 开发者签名、未公证。** mac 包不用开发者证书签名,也不做公证(与 Windows 同为 U13);6 个 bundle 只有 ad-hoc 签名,作用是让 bundle 的封条完整(`scripts/macos-sign.sh`,打包前与解压 zip 后都验,没封好不出包)。它不能让 Gatekeeper 放行,用户装完要执行 `xattr` 清掉隔离标记,步骤在 zip 里的 `INSTALL.txt` 与 README。只有 Apple Silicon(arm64),没有 Intel 与 Universal。发布说明里要把这一点写明,别让 mac 用户以为是漏了签名。
 - **草稿里恰好 6 件**:Windows 3 件 + mac 3 件,缺一件、多一件都不能发:
 
   | 平台 | 资产 |

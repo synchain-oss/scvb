@@ -23,6 +23,8 @@
 #     压缩带 --norsrc --noextattr --noacl,不产生 __MACOSX/ 条目。
 #   - 确定性:暂存区里每个文件与目录的时间戳统一取 SOURCE_DATE_EPOCH / HEAD 提交时间(都取不到才用 1980-01-01),
 #     合规文件与 INSTALL.txt 的权限统一 0644,所以同一份输入重跑,zip 的 sha256 不变(CI 冒烟连跑三次核这一条)。
+#   - 签名封条([#457]):本脚本不签名,只用 scripts/macos-sign.sh 验 —— 输入的 6 个 bundle 验一次,从做好的 zip
+#     解压出来再验一次,没封好就红。签名由调用方在 bundle 拼完之后做(CI 的步骤 8c-2;本地见 docs/build-macos.md 第 7 节)。
 # 只用 macOS 自带的 bash 3.2 与 BSD 工具能跑通的写法:不用关联数组 / mapfile,不展开可能为空的数组,
 # sed 只用 -E 与 POSIX 字符类,`find | head` 一律不用(pipefail 下 SIGPIPE)。
 # 绝不在 workflow 里内联打包命令 —— 打包逻辑只在此处。
@@ -191,7 +193,7 @@ fi
 # ── 3) 工具与输入 ──────────────────────────────────────────────────────────────────────────────
 # PlistBuddy 不在 PATH 上(/usr/libexec);SCVB_PLISTBUDDY 只给本机脚本自测换桩用,CI 与发版不设。
 PLISTBUDDY="${SCVB_PLISTBUDDY:-/usr/libexec/PlistBuddy}"
-for tool in ditto lipo file otool unzip shasum "$PLISTBUDDY"; do
+for tool in ditto lipo file otool unzip shasum codesign "$PLISTBUDDY"; do
     command -v "$tool" >/dev/null 2>&1 || die "required macOS tool not found: $tool"
 done
 [ -d "$BUILD_DIR" ] || die "build dir not found: $BUILD_DIR"
@@ -257,6 +259,12 @@ while IFS= read -r b <&3; do
     echo "bundle ok: $name ($nmacho Mach-O file(s), arm64, minos ${minos:-?})"
 done 3< "$WORK/found.txt"
 
+# 签名封条([#457]):find 的结果逐行变成参数(路径里有空格)。
+set --
+while IFS= read -r b <&3; do set -- "$@" "$b"; done 3< "$WORK/found.txt"
+bash "$REPO_ROOT/scripts/macos-sign.sh" verify "$@" \
+    || die "input bundles are not sealed: run scripts/macos-sign.sh sign on them after the build, before packaging"
+
 # AU 三元组从 bundle 自己的 Info.plist 读(INSTALL.txt 里的 auval 命令按它生成,写的就是包里那一份);
 # 每个 .component 恰好声明一个 AudioComponent。冻结值的核对在 CI 的 auval 门(build-macos.yml 11c)。
 : > "$WORK/au.txt"
@@ -305,8 +313,9 @@ $COMMIT_LINE
 
 == English ==
 
-This macOS build is a beta: it is not code-signed or notarized, and it has not been tested in
-Logic Pro (beta / not tested in Logic). Please report problems via the Issues link at the end.
+This macOS build is a beta: it has only an ad-hoc signature (no Apple developer certificate), it is
+not notarized, and it has not been tested in Logic Pro (beta / not tested in Logic). Please report
+problems via the Issues link at the end.
 
 What is in this zip
   SCVB Input.vst3    SCVB Input.component     required - goes on every vocal track
@@ -352,8 +361,8 @@ Install (in Terminal)
        for b in SCVB\ *.component; do ditto "\$b" $AU_DIR/"\$b"; done
      Monitor is optional: if you do not want it, delete SCVB Monitor.vst3 and SCVB Monitor.component
      from the extracted folder before this step.
-  5. Clear the quarantine flag. SCVB is not code-signed or notarized; skip this and your host refuses
-     to load it:
+  5. Clear the quarantine flag. SCVB is not signed with an Apple developer certificate or notarized;
+     skip this and your host refuses to load it:
        xattr -dr com.apple.quarantine $VST3_DIR/SCVB\ *.vst3
        xattr -dr com.apple.quarantine $AU_DIR/SCVB\ *.component
   6. Make macOS register the Audio Units again, then rescan plugins in your host:
@@ -389,7 +398,7 @@ Issues: $ISSUES_URL
 
 == 中文 ==
 
-这是 macOS 版 beta:没有代码签名、没有公证,也未在 Logic Pro 实测(beta / 未在 Logic 实测)。
+这是 macOS 版 beta:只有 ad-hoc 签名(没有 Apple 开发者证书)、没有公证,也未在 Logic Pro 实测(beta / 未在 Logic 实测)。
 遇到问题请到文末的问题反馈链接提出。
 
 zip 里有什么
@@ -430,7 +439,7 @@ Input 与 Output 是一对,共用一个版本号,请从同一个 zip 里一起�
        for b in SCVB\ *.component; do ditto "\$b" $AU_DIR/"\$b"; done
      Monitor 是可选的:不需要的话,在这一步之前把解压出来的文件夹里的 SCVB Monitor.vst3 与
      SCVB Monitor.component 删掉。
-  5. 去掉隔离属性。SCVB 没有代码签名、没有公证,不做这一步宿主会拒绝加载:
+  5. 去掉隔离属性。SCVB 没有用 Apple 开发者证书签名、没有公证,不做这一步宿主会拒绝加载:
        xattr -dr com.apple.quarantine $VST3_DIR/SCVB\ *.vst3
        xattr -dr com.apple.quarantine $AU_DIR/SCVB\ *.component
   6. 让 macOS 重新登记 Audio Unit,再在宿主里重新扫描插件:
@@ -547,6 +556,8 @@ for r in $ROLES; do
         [ "$(lipo -archs "$f")" = "arm64" ] || die "unpacked '$f' is not arm64-only"
     done
 done
+bash "$REPO_ROOT/scripts/macos-sign.sh" verify "$UNPACK"/*.vst3 "$UNPACK"/*.component \
+    || die "bundles unpacked from the zip are not sealed"
 grep -Fqx -- "$SOURCE_LINE" "$UNPACK/INSTALL.txt" || die "INSTALL.txt in the zip lacks the source line"
 
 # ── 10) .sha256 与 summary(硬要求 3)──────────────────────────────────────────────────────────────

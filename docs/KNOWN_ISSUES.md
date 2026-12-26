@@ -104,12 +104,12 @@
 - **相关(未实测)**:插件若运行在 App Sandbox 里的宿主中,按设计预期也会因同一原因(沙盒对共享内存名和文件位置的限制)连不上;今天已知的目标宿主(LUNA、Logic 的 AUHostingService)没有这个限制,但沙盒宿主没有实测。
 - **彻底修复方向**:段名加入用户号或工程标识,需要改冻结的段名(abi 与段名升 v2),v1 不做。
 
-## KI-13:macOS 版没有签名也没有公证,必须自己执行 xattr
+## KI-13:macOS 版没有开发者签名也没有公证,必须自己执行 xattr
 
 - **适用范围**:macOS beta。
 - **现象**:从浏览器下载的 zip 解压出来的插件带着隔离属性(`com.apple.quarantine`)。不去掉它,宿主可能不列出 SCVB,或者在扫描时把它判为被拒绝(例如 LUNA 的 Plug-In Manager 显示 rejected);系统也可能弹出「无法验证开发者」之类的提示。
-- **原因**:这个 beta 没有 Apple 开发者签名,也没有做公证,macOS 的 Gatekeeper 不放行带隔离属性的未签名代码。
-- **影响**:装完不做处理就用不了;处理完之后行为与签名版没有区别。
+- **原因**:这个 beta 没有 Apple 开发者签名,也没有做公证,macOS 的 Gatekeeper 不放行带隔离属性的这类代码。包里的 ad-hoc 签名只保证 bundle 完整,不算开发者签名。
+- **影响**:装完不做处理就用不了;处理完之后行为与开发者签名版没有区别。
 - **缓解**:照 macOS zip 里 `INSTALL.txt` 的步骤,复制 bundle 之后执行 `xattr -dr com.apple.quarantine`(VST3 与 Component 两个目录各一条),再 `killall -9 AudioComponentRegistrar` 并让宿主重新扫描。用 `ditto` 复制,不要用 `cp -r`。
 - **彻底修复方向**:正式版签名并公证。签名先不做,等评估;不在本条的承诺范围内。
 

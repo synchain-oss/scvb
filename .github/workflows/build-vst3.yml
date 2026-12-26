@@ -7,11 +7,13 @@ name: Build & Validate
 #
 #   轻档  子 PR(base=`feature/**`)**且没碰 native 路径**:不跑本工作流。仍跑 format
 #         (clang-format / web-smoke / docs-truth)、compliance(gitleaks / REUSE /
-#         check-privacy / 设计盒)与 claude-review 一个 review bot
-#         (pr-agent 只在 PR → dev 时运行;deepseek-review 只能手动触发)。
+#         check-privacy / 设计盒)与 claude-review、pr-agent-claude、deepseek-review
+#         三个 review bot(pr-agent 只在 PR → dev 时运行;deepseek-review 试用中:同仓库 PR
+#         打开和每次推送都审,不挡合并,也可手动触发)。
 #         **[SL-283] 修正**:碰了 native 路径(src / tests / cmake / CMakeLists.txt /
 #         **web** / third_party / 钉版文件 / 本文件 / 两个 mac reusable workflow /
-#         scripts/package-macos.sh 及它调用的 scripts/package.ps1、scripts/lib/release-version.ps1)
+#         scripts/package-macos.sh 及它调用的 scripts/macos-sign.sh、scripts/package.ps1、
+#         scripts/lib/release-version.ps1)
 #         的子 PR **照跑全量**(Windows;mac 是快档,要全档打 `ci/mac-full`,见下面「mac 两档」)—— 判定见下面
 #         `detect-native` job。[J96] 原来一刀切跳过,结果是「动了 C++ 的子 PR 在 CI 侧
 #         一次都不编译」,「CI 全绿」不再等价「native 编过」,下一张就可能把没编过的
@@ -157,12 +159,14 @@ jobs:
           #                                         check-native-paths.mjs 的拆法不认嵌套组
           #   scripts/package-macos.sh           —— [B 线 M01 预登记,M10 落地] mac 打包脚本,
           #                                         由 build-macos.yml 消费
+          #   scripts/macos-sign.sh              —— [#457] bundle 的签名与封条检查,由 build-macos.yml 与
+          #                                         package-macos.sh 消费
           #   scripts/package.ps1                —— [B 线 M16] package-macos.sh 调它的 -Preflight(合规判据、
           #   scripts/lib/release-version.ps1       INSTALL.txt 规则原文、版本解析的唯一真源;后者被前者
           #                                         dot-source)。只改它们的 PR 也要跑一遍 mac 打包冒烟,
           #                                         否则 mac 包的判据变了却没人验。两条各占一个顶层分支,
           #                                         理由同上(删除式逐分支有牙);scripts/ 其余仍是 non-native
-          NATIVE_RE='^(src/|tests/|cmake/|web/|third_party/|CMakeLists\.txt$|\.juce-version$|\.pluginval-version$|\.sccache-version$|\.sccache-sha256$|\.github/workflows/build-vst3\.yml$|\.github/workflows/build-macos\.yml$|\.github/workflows/macos-oop\.yml$|scripts/package-macos\.sh$|scripts/package\.ps1$|scripts/lib/release-version\.ps1$)'
+          NATIVE_RE='^(src/|tests/|cmake/|web/|third_party/|CMakeLists\.txt$|\.juce-version$|\.pluginval-version$|\.sccache-version$|\.sccache-sha256$|\.github/workflows/build-vst3\.yml$|\.github/workflows/build-macos\.yml$|\.github/workflows/macos-oop\.yml$|scripts/package-macos\.sh$|scripts/macos-sign\.sh$|scripts/package\.ps1$|scripts/lib/release-version\.ps1$)'
 
           # 两个开关都是**堵静默跳过**用的(PR#180 复审采纳),不是风格问题:
           #  `--no-renames`:改名检测默认开,`--name-only` 对一次改名只打印**目标**路径。
@@ -675,7 +679,7 @@ jobs:
   # [B 线 M13] macos-oop 另 needs macos-build:它的 scvb-auhost 测的就是 macos-build 在同一个 run 里上传的
   # bundle(设计稿写者链「从 M13 起 needs macos-build,并下载同一个 run 的 artifact」)。条件三件:`!cancelled()`、
   # 与 macos-build 同一行的 tag 守卫(纵深防御),以及 macos-build 跑了(success 或 failure)才跑 —— 它被跳过 /
-  # 取消时没有 bundle 可测。macos-build 红也照跑,是因为 build-macos.yml 只要编出来、过了 bundle 断言就上传
+  # 取消时没有 bundle 可测。macos-build 红也照跑,是因为 build-macos.yml 只要编出来、过了 bundle 断言与签名封条就上传
   # bundle(不看 ctest / auval / pluginval 红没红),红在那些门上时 bundle 照样在(没传上来时 scvb-auhost
   # 只出 warning,见 macos-oop.yml 步骤 3);
   # build-result 把这个结论传进去。

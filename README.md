@@ -57,7 +57,7 @@ Up to 15 vocal tracks per group, 8 independent groups (A–H), 2 version slots. 
 - The host must run natively on Apple Silicon: the plugins contain arm64 code only, so a host running under Rosetta does not list them
 - A VST3 or Audio Unit host. GarageBand is not supported. Logic Pro loads Audio Units only
 - The editor UI uses the system WebKit (Safari 15.4 or later). All window scale presets are available and SCVB Output opens at 80% by default; scaling uses WebKit's native page zoom and is not yet confirmed in a real host (see [KI-16](docs/KNOWN_ISSUES.md))
-- The macOS build is a **beta** and is **not code-signed or notarized**: after copying the plugins you have to clear the quarantine flag with `xattr` (see Install)
+- The macOS build is a **beta** and has **no Apple developer signature and is not notarized**: after copying the plugins you have to clear the quarantine flag with `xattr` (see Install)
 
 ## Supported DAWs
 
@@ -93,7 +93,7 @@ Pre-release (rc) builds, and later the stable releases, are published on this re
 
 > The macOS beta zip is uploaded to the Release only after it has passed hands-on acceptance on a real Mac (LUNA); until then the Releases page has only the Windows package.
 
-The macOS zip is `SCVB-v<version>-macos-arm64.zip` (plus a `.sha256`). It holds VST3 and Audio Unit (`.component`) bundles of all three plugins, and an `INSTALL.txt` that is the authoritative version of the steps below. The build is **not code-signed or notarized**, so the steps include clearing the quarantine flag. In Terminal:
+The macOS zip is `SCVB-v<version>-macos-arm64.zip` (plus a `.sha256`). It holds VST3 and Audio Unit (`.component`) bundles of all three plugins, and an `INSTALL.txt` that is the authoritative version of the steps below. The build has **no Apple developer signature and is not notarized**, so the steps include clearing the quarantine flag. In Terminal:
 
 ```
 cd ~/Downloads

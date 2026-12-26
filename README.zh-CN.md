@@ -57,7 +57,7 @@ SCVB 正是为了解决这个问题、节约大家的时间而设计:它采集�
 - 宿主必须以 Apple Silicon 原生方式运行:插件只含 arm64 代码,在 Rosetta 下运行的宿主不会列出它们
 - 支持 VST3 或 Audio Unit 的宿主。不支持 GarageBand。Logic Pro 只加载 Audio Unit
 - 编辑器界面用系统 WebKit(Safari 15.4 或更高)。所有窗口缩放档位都可选,SCVB Output 默认 80%;缩放走 WebKit 原生页面缩放,尚未在真实宿主里确认(见 [KI-16](docs/KNOWN_ISSUES.md))
-- macOS 版是 **beta**,**没有代码签名、没有公证**:复制完插件后要用 `xattr` 去掉隔离属性(见「安装」)
+- macOS 版是 **beta**,**没有 Apple 开发者签名、没有公证**:复制完插件后要用 `xattr` 去掉隔离属性(见「安装」)
 
 ## 支持的 DAW
 
@@ -93,7 +93,7 @@ SCVB 正是为了解决这个问题、节约大家的时间而设计:它采集�
 
 > macOS beta 包在 LUNA 真机验收通过后才补传到 Release;在那之前 Releases 页上只有 Windows 包。
 
-macOS 的 zip 叫 `SCVB-v<版本号>-macos-arm64.zip`(另有 `.sha256`),里面是三个插件的 VST3 与 Audio Unit(`.component`)bundle,以及 `INSTALL.txt`;下面的步骤以 `INSTALL.txt` 为准。这个版本**没有代码签名、没有公证**,所以安装步骤里要去掉隔离属性。在「终端」里执行:
+macOS 的 zip 叫 `SCVB-v<版本号>-macos-arm64.zip`(另有 `.sha256`),里面是三个插件的 VST3 与 Audio Unit(`.component`)bundle,以及 `INSTALL.txt`;下面的步骤以 `INSTALL.txt` 为准。这个版本**没有 Apple 开发者签名、没有公证**,所以安装步骤里要去掉隔离属性。在「终端」里执行:
 
 ```
 cd ~/Downloads
