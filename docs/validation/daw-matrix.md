@@ -1,7 +1,7 @@
 # DAW 实测矩阵(发版层)
 
 > 状态:演进中(每次发版追加一节,旧节不改)
-> 最后更新:2026-11-04
+> 最后更新:2026-12-25
 > 来源:masterPlan 10 §3.2–§3.3。对外的支持等级与逐 DAW 操作说明以 [DAW_COMPATIBILITY.md](../DAW_COMPATIBILITY.md) 为准;本文件只记发版层的逐格实测。
 
 ## 口径
@@ -81,7 +81,7 @@ REAPER 一行的「—」:J124 首发只验 Cubase,REAPER 本版不复测。Live
 | MUTE | 5 条人声轨各 mute 一次;solo 1 条;一条 mute 轨的推子拉到 −∞ | **逐字记下每种操作听到了什么**(本版建基线,发版清单 F4);设计预期:DAW 的 mute / solo / 推子对 SCVB 通路无效(J45) |
 | FRZ | 用副本工程:Freeze 一条含 Input 的轨;对一条轨做 Render in Place;导出一条单轨 stem | **逐字记下每个产物是什么**;设计预期:静音文件(`docs/KNOWN_ISSUES.md` KI-4) |
 | LIFE | ① 任务管理器强杀 Cubase 后重开工程;② 同组两个 Input 设同一 channel;③ 总线再插一个 Output;④ 复制粘贴一个 Input 实例;⑤ 删一条 Input;⑥ 单声道轨换成立体声(同一 channel);⑦ 停用再启用 Output | ① 自动重连;② 后到者显示冲突、不生效;③ 第二个进只读观察态,删掉第一个后 ≤ 3 秒接管;④ 粘贴出的实例进冲突态;⑤ 其他 Input 不受影响;⑥ 不撕裂;⑦ 启用后照常工作 |
-| AUTO | Write、Latch 各一次 × Output 窗口开、关各一次,各打印一段;再切回 Read、输出开关 OFF 回放 | 车道真被写入(在 Ins 隐藏车道下,`docs/DAW_COMPATIBILITY.md` §2.1);冻结维度写成平直线;回放与打印时一致(回读一致性的量化 = 发版清单 D2) |
+| AUTO | Write、Latch 各一次 × Output 窗口开、关各一次,各打印一段;再切回 Read、输出开关 OFF 回放 | 车道真被写入(在 Ins 隐藏车道下,`docs/DAW_COMPATIBILITY.md` §2.1);冻结维度写成平直线;回放与打印时一致(回读一致性的量化见 [nulltest-log.md](audio/nulltest-log.md) §1.3) |
 | STATE | 满配(15 轨、两个版本、轨道页七项都改过)存工程 → 完全关 Cubase → 重开;再「另存为」一份副本重开 | 七项、段表、曲线、版本都在 |
 | UI | Output 编辑器开关 20 次;缩放四档;Input、Monitor 各开关几次 | 不出现空白窗口或兜底面板;缩放后不超框;记下开窗大致耗时 |
 

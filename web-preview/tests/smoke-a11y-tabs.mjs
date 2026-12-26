@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // =============================================================================
-// SCVB web-preview —— Output tab 条的 WAI-ARIA tabs 模式冒烟(node,无 DOM)
+// SCVB web-preview —— Output tab 条的 WAI-ARIA tabs 模式 + Input 页 tablist 命名冒烟(node,无 DOM)
 // =============================================================================
 // 【为什么单开一套】role=tab / role=tablist 在场,axe 的自动规则就基本闭嘴了 ——
 // 它查不出「tab 没有 aria-controls」「面板没有 role=tabpanel」「没有 roving tabindex」
@@ -19,13 +19,15 @@
 //      Home/End、焦点跟随、焦点落在 tab 子元素上也照常切,以及四类不接管
 //      (上游已 preventDefault / tour 活着 / 带修饰键 / 焦点不在 tab 上);
 //   ④ 源码级:roving tabindex 由 activateTab 统一维护,键盘走的是与点击同一条
-//      activateTab 路径(不许出现第二套切页分支)。
+//      activateTab 路径(不许出现第二套切页分支);
+//   ⑤ Input 页(web/input/index.html):每个 role=tablist 都有可及名,名字的来源
+//      (词条 / 被引用的节点)真实存在且三语非空。
 //
 // 用法:node web-preview/tests/smoke-a11y-tabs.mjs [仓库根绝对路径]
 // 退出码:0 = 全绿;1 = 有断言失败(逐条打印 [FAIL])。
 // =============================================================================
 
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { readFileSync } from "node:fs";
 
@@ -33,6 +35,9 @@ const ROOT =
     process.argv[2] ||
     resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const src = (p) => readFileSync(join(ROOT, p), "utf8");
+const { T } = await import(
+    pathToFileURL(join(ROOT, "web/shared/i18n.js")).href
+);
 
 let fail = 0;
 const log = (...a) => console.log(...a);
@@ -475,6 +480,65 @@ log("=== ④ 源码级:roving tabindex 由 activateTab 统一维护 ===");
         !/call\(\s*"setActiveTab"/.test(listener),
         "键盘处理器不自行调 setActiveTab(避免与 activateTab 各写一次上行)",
     );
+}
+
+// =============================================================================
+log("=== ⑤ Input 页:每个 tablist 都有可及名(#461)===");
+{
+    const inputTags = parseOpenTags(
+        stripNonMarkup(src("web/input/index.html")),
+    );
+    const inThreeLangs = (key) =>
+        !!key &&
+        ["zh", "en", "fr"].every(
+            (lang) =>
+                Object.hasOwn(T[lang], key) &&
+                String(T[lang][key]).trim().length > 0,
+        );
+    const tablists = inputTags.filter((t) => t.attrs.role === "tablist");
+    // 组胶囊 + 语言胶囊;数量钉死,免得扫描落空时下面的循环一条都不跑
+    eq(
+        tablists.map((t) => t.attrs["data-gb"]).sort(),
+        ["input.group.pills", "input.header.lang"],
+        "Input 页的 role=tablist 清单",
+    );
+    for (const { attrs } of tablists) {
+        const who = attrs["data-gb"];
+        check(
+            !!(
+                attrs["aria-label"] ||
+                attrs["data-t-aria"] ||
+                attrs["aria-labelledby"]
+            ),
+            who + " 有可及名(aria-label / data-t-aria / aria-labelledby)",
+        );
+        if (attrs["data-t-aria"]) {
+            check(
+                inThreeLangs(attrs["data-t-aria"]),
+                who + " 的 data-t-aria=" + attrs["data-t-aria"] + " 三语非空",
+            );
+        }
+        for (const id of (attrs["aria-labelledby"] || "")
+            .split(/\s+/)
+            .filter(Boolean)) {
+            const hit = inputTags.filter((t) => t.attrs.id === id);
+            eq(
+                hit.length,
+                1,
+                who + " 的 aria-labelledby=" + id + " 恰好指向一个节点",
+            );
+            // 静态标签是空的,文字由 applyI18n 按 data-t 填:词条缺了,名字就是空的
+            check(
+                hit.length > 0 && inThreeLangs(hit[0].attrs["data-t"]),
+                who +
+                    " 引用的 #" +
+                    id +
+                    " 带 data-t 且三语非空(实得 " +
+                    JSON.stringify(hit[0] && hit[0].attrs["data-t"]) +
+                    ")",
+            );
+        }
+    }
 }
 
 // =============================================================================

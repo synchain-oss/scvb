@@ -2016,6 +2016,37 @@ log("=== ⑥ 词条(monitor.* 三语)===");
         check(ph(T.zh[k]) === ph(T.fr[k]), `${k} zh/fr 占位符一致`);
         check(T.fr[k] !== T.en[k], `fr.${k} 不是英文照抄`);
     }
+
+    // ---- 品牌副标题不写插件格式:同一份网页同时进 VST3 和 AU,写死一种,
+    // 另一种里就是错的。词条与三页的静态文本都查(Input / Output 的副标没有词条)。
+    {
+        const FORMAT_WORD = /\b(?:VST3?|AU)\b/;
+        for (const lang of ["zh", "en", "fr"]) {
+            const v = T[lang]["monitor.brandSub"];
+            check(
+                !FORMAT_WORD.test(v),
+                `${lang}.monitor.brandSub 不写插件格式(实得 ${JSON.stringify(v)})`,
+            );
+        }
+        for (const page of ["input", "output", "monitor"]) {
+            const subs = [
+                ...src(`web/${page}/index.html`)
+                    .replace(/<!--[\s\S]*?-->/g, "")
+                    .matchAll(
+                        /<div\b[^>]*\bbrand__subtitle\b[^>]*>([^<]*)<\/div>/g,
+                    ),
+            ].map((x) => x[1].trim());
+            check(
+                subs.length === 1 && subs[0].length > 0,
+                `web/${page}/index.html 恰有一条非空的品牌副标题(实得 ${JSON.stringify(subs)})`,
+            );
+            check(
+                subs.every((s) => !FORMAT_WORD.test(s)),
+                `web/${page}/index.html 的品牌副标题不写插件格式(实得 ${JSON.stringify(subs)})`,
+            );
+        }
+    }
+
     eq(ph(T.zh["monitor.offline"]), "{X}", "monitor.offline 带组字母占位符");
     eq(
         ph(T.zh["monitor.abiMismatch"]),
@@ -3009,10 +3040,20 @@ log("=== ⑨ 分布图帧间补间(SL-192;web/shared/dist-motion.js)===");
             "发布驱动 60Hz:两拍 = 33.3ms = 30Hz,且闸门两头都有余量(抗抖动)",
         );
         check(
-            /vizTimer_->startTimerHz\(scvb::output::VizPublisher::kPublishTimerHz\)/.test(
+            /vizTimer_->startTimer\(scvb::output::VizPublisher::kPublishTimerRequestMs\);/.test(
                 src("src/output/OutputProcessor.cpp"),
             ),
-            "发布走**独立**定时器,不搭主 25Hz tick(25Hz 驱动不出 30Hz)",
+            "发布走**独立**定时器(不搭主 25Hz tick,25Hz 驱动不出 30Hz),按毫秒请求",
+        );
+        // 请求的毫秒数按平台取:macOS 会把 16ms 的等待最多推迟四分之一,一拍变成约 20.5ms,
+        // 两拍 41ms ⇒ 实得只有约 24Hz;所以 mac 请求 13ms。别处仍是 16ms(= 1000/60)。
+        check(
+            /kPublishTimerRequestMsMac\s*=\s*13;/.test(vp),
+            "mac 的发布驱动请求 13ms(给系统推迟留出余量)",
+        );
+        check(
+            /kPublishTimerRequestMsDefault\s*=\s*16;/.test(vp),
+            "其余平台的发布驱动请求 16ms(= 1000/60)",
         );
         // ③ 读方轮询 60Hz = 2× 发布率
         check(

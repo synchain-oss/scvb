@@ -119,6 +119,12 @@ public:
     std::uint8_t bridgeGroupsOnline(); // 1Hz:本组位 + 跨组只读探测(01 §4.5/J70)
     PriorityResult bridgeRemoteSetPriority(int n); // remoteSetPriority(§3.4;内部 clamp 0..10)
     void bridgeSetUiLanguage(const juce::String& lang); // setLang 落 state(normalize 由桥层做)
+    // [M] 语言还没定的实例(没载入过工程里的语言、也没在本实例选过)改用系统级全局默认。
+    // 构造时与 createEditor() 建编辑器之前各调一次;理由见 OutputProcessor.h 的同名函数。
+    void followGlobalUiLanguage();
+    // 语言还没定的实例此刻该用的语言:有全局默认用全局默认,没有就用出厂的;已定的就是它自己的。
+    // 存盘写的是这个值,理由见 OutputProcessor.h 的同名函数。
+    juce::String resolveUiLanguage() const;
     void bridgeSetUiScalePercent(int percent); // commitUiScale 落 state(clamp 33..300)
     int bridgeUiScalePercent() const;
     juce::String bridgeUiLanguage() const;
@@ -221,6 +227,9 @@ private:
     int savedGroupId_ = 1;
     int uiScale_ = 100;
     juce::String uiLanguage_ = "en";
+    // 本实例的语言已经定了:载入过工程里存的语言,或在本实例上选过。之后不再跟随全局默认。
+    // 与 uiLanguage_ 同一把锁(lifecycleMutex_)。
+    bool uiLanguagePinned_ = false;
     bool uiGuideSeen_ = false; // [SL-258] §3.8;会话内运行时态,不随工程保存([J177])
     // [J150] 宿主给的 DAW 轨道名(UTF-8;空 = 宿主没给)。**不进 state**:轨道名的真源在宿主工程里,
     // 由宿主经 updateTrackProperties 告知(何时调、调不调由宿主决定);自存一份只会与宿主不同步。

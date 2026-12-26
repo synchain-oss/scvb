@@ -36,10 +36,7 @@ ScvbInputAudioProcessor::ScvbInputAudioProcessor()
     // 语言的系统级全局默认(与 Output 共用一个键)。工程 state 优先:带 CFGS 的工程会在
     // setStateInformation 里覆盖回去。没有这一行,新加载的 Input 恒从出厂的 "en" 起步 ——
     // 用户在别处选过中文也没用(v5 实测 P1-6)。
-    if (const juce::String defaultLang = scvb::uidefaults::langGlobal(); defaultLang.isNotEmpty())
-    {
-        uiLanguage_ = defaultLang;
-    }
+    followGlobalUiLanguage();
 }
 
 ScvbInputAudioProcessor::~ScvbInputAudioProcessor()
@@ -533,6 +530,7 @@ void ScvbInputAudioProcessor::changeProgramName(int /*index*/, const juce::Strin
 
 void ScvbInputAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    const juce::String langToSave = resolveUiLanguage(); // 会读文件,放在锁外
     const juce::ScopedLock lock(lifecycleMutex_);
 
     // 【PR#51 重要#2】曾拒载更高 abi 的 state:保存时原样回写宿主传入的原字节(preservedOriginal
@@ -553,7 +551,7 @@ void ScvbInputAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     // 载入时目标组 ctrl 段打不开会回退到上一组)。字节布局与 abi 不变。
     s.groupId = static_cast<scvb::u32>(savedGroupId_);
     s.uiScale = static_cast<scvb::u32>(uiScale_);
-    s.uiLanguage = uiLanguage_.toStdString();
+    s.uiLanguage = (uiLanguagePinned_ ? uiLanguage_ : langToSave).toStdString();
 
     std::vector<std::uint8_t> payload;
     if (!scvb::state::encodeInputState(s, payload))
@@ -629,6 +627,7 @@ void ScvbInputAudioProcessor::setStateInformation(const void* data, int sizeInBy
     // 而桥面那道 jlimit 只拦得住 UI 发来的值,拦不住加载路径。夹取函数与桥面同一个。
     uiScale_ = scvb::bridge::clampUiScalePercent(s.uiScale);
     uiLanguage_ = juce::String::fromUTF8(s.uiLanguage.c_str(), static_cast<int>(s.uiLanguage.size()));
+    uiLanguagePinned_ = true; // 工程存过的语言恒优先,之后不再跟随全局默认
     // [SL-258 复审【重要】] `ui.guide_seen` 是会话内运行时态,**不随工程保存**([J177] 撤回了
     // STATE_SCHEMA 原先登记的尾部落点,codec 不编码它),所以换载另一份工程 state 时必须**显式清零**
     // —— 否则上一个工程的已读位会原样带进新载入的这一份(宿主切 preset / 复制轨道后 load state
@@ -983,6 +982,31 @@ void ScvbInputAudioProcessor::bridgeSetUiLanguage(const juce::String& lang)
 {
     const juce::ScopedLock lock(lifecycleMutex_);
     uiLanguage_ = lang; // 已由桥层 normalize({zh,en,fr});getStateInformation 持久化
+    uiLanguagePinned_ = true;
+}
+
+juce::String ScvbInputAudioProcessor::resolveUiLanguage() const
+{
+    {
+        const juce::ScopedLock lock(lifecycleMutex_);
+        if (uiLanguagePinned_)
+        {
+            return uiLanguage_; // 已定的实例不读文件:宿主可能频繁取 state
+        }
+    }
+    const juce::String globalLang = scvb::uidefaults::langGlobal(); // 读文件,放在锁外
+    const juce::ScopedLock lock(lifecycleMutex_); // 与 setStateInformation(可能来自任意线程)串行
+    return uiLanguagePinned_ || globalLang.isEmpty() ? uiLanguage_ : globalLang;
+}
+
+void ScvbInputAudioProcessor::followGlobalUiLanguage()
+{
+    const juce::String lang = resolveUiLanguage();
+    const juce::ScopedLock lock(lifecycleMutex_);
+    if (!uiLanguagePinned_)
+    {
+        uiLanguage_ = lang;
+    }
 }
 
 void ScvbInputAudioProcessor::bridgeSetGuideSeen(bool seen)

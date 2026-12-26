@@ -9,6 +9,7 @@
 
 juce::AudioProcessorEditor* ScvbInputAudioProcessor::createEditor()
 {
+    followGlobalUiLanguage(); // 必须在构造编辑器之前:首帧 seed 的语言在那里取
     return new scvb::input::InputEditor(*this);
 }
 

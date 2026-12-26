@@ -1,7 +1,7 @@
 # LUNA 轻验收包(macOS beta,约 1 小时)
 
 > 状态:演进中(验收前的模板;结果由统筹脱敏后另存为 `docs/validation/luna-acceptance-<日期>.md`)
-> 最后更新:2026-11-07
+> 最后更新:2026-12-25
 > 适用:SCVB macOS beta(Apple Silicon、arm64、VST3 + Audio Unit,最低 macOS 11)在 LUNA 里的一次真机验收。
 > 口径:本文里所有关于 LUNA 行为的话都是**设计上的预期**,验收之前没有一条是实测结论。唯一的例外是第 3 步里「LUNA 只在系统目录找 VST3」那一句:那是用户 2026-11-07 用 Synchain 的另一个插件实测的,不是 SCVB 的实测。Logic Pro 不在本次验收范围内(beta / 未在 Logic 实测,Tier 3)。
 
@@ -129,7 +129,7 @@ auval -v aufx Scvm Snch | tail -3
 ```
 
 - `AU#1`:格式 + 本二进制里第几个实例;`group`:组号;`writer=on`:本实例是该组的 viz 写方(`off` 时 publish 必为 0,属正常,例如同组第二个 Output)。
-- `tick`:viz 定时器实得回调频率,标称 60Hz;`publish`:实得发布率,标称 30Hz。
+- `tick`:viz 定时器实得回调频率,标称 60Hz;`publish`:实得发布率,标称 30Hz。macOS 会把定时器往后推,Output 因此把间隔设得比 16 ms 短(13 ms)来抵消;系统推得少的时候 `tick` 会高于 60Hz、`publish` 会高于 30Hz,都正常。
 - `tick-max` / `publish-max`:窗口内相邻两次回调 / 两次发布的最大间隔,标称约 17 ms / 34 ms。
 
 **Monitor 那一行**:
@@ -139,7 +139,7 @@ auval -v aufx Scvm Snch | tail -3
 ```
 
 - `seg=online`:段已接上(`offline` = 该组没有 Output 在发);`editor=on`:Monitor 窗口开着。
-- `tick` / `poll`:Monitor 定时器与读段,标称 60Hz;`fresh`:读到新帧,约等于 Output 的 publish(标称 30Hz);`push`:真正推给页面的帧,上限是 WebViewHost 的 25Hz tick。
+- `tick` / `poll`:Monitor 定时器与读段,标称 60Hz,Mac 上实得 47–55Hz 属正常(系统会把定时器往后推几毫秒,不影响 `fresh`);`fresh`:读到新帧,约等于 Output 的 publish(标称 30Hz);`push`:真正推给页面的帧,上限是 WebViewHost 的 25Hz tick。
 
 **判读**(只看 Output 的 `writer=on`、Monitor 的 `seg=online editor=on` 那些行):
 
@@ -147,7 +147,7 @@ auval -v aufx Scvm Snch | tail -3
 |---|---|
 | Output `publish` ≥ 28Hz、`tick-max` ≤ 50 ms;Monitor `fresh` ≥ 28Hz、`push` ≥ 23Hz、`fresh-max` / `push-max` ≤ 100 ms | 正常:定时器没被拉长 |
 | Output `publish` < 25Hz,或 `tick-max` > 100 ms | Output 的定时器被拉长 / 合并(CI 里看到的现象出现在真实宿主里) |
-| Output 正常,但 Monitor `tick` / `poll` 远低于 60Hz,或 `poll-max` > 100 ms | Monitor 自己的定时器被拉长 |
+| Output 正常,但 Monitor `tick` / `poll` 低于 45Hz,或 `poll-max` > 100 ms | Monitor 自己的定时器被拉长 |
 | Monitor `fresh` 正常而 `push` < 20Hz,或 `push-max` > 100 ms | 编辑器的 25Hz tick 被拉长(页面看着会卡) |
 | 偶发单行超标、其余行正常 | 记下时间戳,对照当时的操作(切窗口、拖动、导出等);连续多行超标才算 |
 | 某一行 Output 的 `publish` 落在 0 与 30Hz 之间,而 `tick` / `tick-max` 正常 | 多半是窗口中途接管 / 让出了 viz 写方(例如同组第一个 Output 被移除、本实例接过段):`writer=` 只反映收窗那一刻。**不是**定时器被拉长;判定时器本身只看 `tick` / `tick-max` |

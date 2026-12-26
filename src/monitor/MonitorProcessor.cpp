@@ -61,9 +61,8 @@ ScvbMonitorAudioProcessor::ScvbMonitorAudioProcessor()
 
     // [rc-misc c] 系统级全局默认(与 Output/Input 同口径「工程 > 全局默认」:带 state 的工程会在
     // setStateInformation 里覆盖回去)。此前 Monitor 不读它,新实例恒中文、恒 100%。
-    // 两个 setter 自带归一化/夹取,落盘值不可信也不会越界。
-    if (const juce::String defaultLang = scvb::uidefaults::langGlobal(); defaultLang.isNotEmpty())
-        setUiLanguage(defaultLang);
+    // 落盘值不可信也不会越界:langGlobal() 只放行 {zh,en,fr},缩放的 setter 自带夹取。
+    followGlobalUiLanguage();
     if (const int defaultScale = scvb::uidefaults::uiScalePercentMonitor(); defaultScale > 0)
         setUiScalePercent(defaultScale);
 }
@@ -176,6 +175,7 @@ void ScvbMonitorAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& b
 
 juce::AudioProcessorEditor* ScvbMonitorAudioProcessor::createEditor()
 {
+    followGlobalUiLanguage(); // 必须在构造编辑器之前:首帧 seed 的语言在那里取
 #if SCVB_MONITOR_HEADLESS
     return nullptr;
 #else
@@ -198,6 +198,7 @@ void ScvbMonitorAudioProcessor::changeProgramName(int /*index*/, const juce::Str
 
 void ScvbMonitorAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    const juce::String langToSave = resolveUiLanguage(); // 会读文件,放在锁外
     const juce::ScopedLock lock(lifecycleMutex_);
     // 复用 scvb::state::InputState 的 payload 布局(channel_id / group_id / ui{scale,language})——
     // Monitor 不认领任何 channel,channelId 恒 0 且不参与语义。这样既不新增 state schema,
@@ -206,7 +207,7 @@ void ScvbMonitorAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     s.channelId = 0;
     s.groupId = static_cast<scvb::u32>(groupId_);
     s.uiScale = static_cast<scvb::u32>(uiScalePercent_);
-    s.uiLanguage = uiLanguage_.toStdString();
+    s.uiLanguage = (uiLanguagePinned_ ? uiLanguage_ : langToSave).toStdString();
 
     std::vector<std::uint8_t> payload;
     if (!scvb::state::encodeInputState(s, payload))
@@ -303,7 +304,33 @@ void ScvbMonitorAudioProcessor::setUiLanguage(const juce::String& lang)
     // 但 setStateInformation 那条路的字节来自工程文件 —— 不可信。
     // 这里不调 scvb::bridge::normalizeLang:那会把 BridgeBase.cpp 拖进离线单测目标
     // (scvb_monitor_tests 只编 MonitorProcessor.cpp 与 UiDefaultsStore.cpp),口径三行写死更省。
+    const juce::ScopedLock lock(lifecycleMutex_); // 语言与「已定」这一位要一起变;可重入(恢复 state 时已持锁)
     uiLanguage_ = (lang == "en" || lang == "fr") ? lang : juce::String("zh");
+    uiLanguagePinned_ = true;
+}
+
+juce::String ScvbMonitorAudioProcessor::resolveUiLanguage() const
+{
+    {
+        const juce::ScopedLock lock(lifecycleMutex_);
+        if (uiLanguagePinned_)
+        {
+            return uiLanguage_; // 已定的实例不读文件:宿主可能频繁取 state
+        }
+    }
+    const juce::String globalLang = scvb::uidefaults::langGlobal(); // 读文件,放在锁外
+    const juce::ScopedLock lock(lifecycleMutex_); // 与 setStateInformation(可能来自任意线程)串行
+    return uiLanguagePinned_ || globalLang.isEmpty() ? uiLanguage_ : globalLang;
+}
+
+void ScvbMonitorAudioProcessor::followGlobalUiLanguage()
+{
+    const juce::String lang = resolveUiLanguage();
+    const juce::ScopedLock lock(lifecycleMutex_);
+    if (!uiLanguagePinned_)
+    {
+        uiLanguage_ = lang;
+    }
 }
 
 // ---------------------------------------------------------------------------

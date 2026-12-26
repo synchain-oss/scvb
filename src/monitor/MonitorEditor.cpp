@@ -401,7 +401,8 @@ void MonitorEditor::handleSetLang(const juce::Array<juce::var>& args, WBC::Nativ
     WebViewHost::handleSetLang(args, std::move(complete)); // 归一化 {zh,en,fr} + 回执
     processor_.setUiLanguage(lang());
     // [rc-misc c] 与 Output/Input 同一份系统级全局默认(§10.1「形制同 §1.30」):
-    // 在 Monitor 里选的语言,新插的 Output/Input/Monitor 都沿用。此前只写本实例 state。
+    // 在 Monitor 里选的语言,新插的 Output/Input/Monitor 都沿用,还没定语言的实例下次打开窗口时也沿用。
+    // 此前只写本实例 state。
     scvb::uidefaults::setLangChosenGlobal(true);
     scvb::uidefaults::setLangGlobal(lang());
 }

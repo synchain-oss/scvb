@@ -69,7 +69,13 @@ public:
     int uiScalePercent() const { return uiScalePercent_; }
     void setUiScalePercent(int percent);
     juce::String uiLanguage() const { return uiLanguage_; }
-    void setUiLanguage(const juce::String& lang);
+    void setUiLanguage(const juce::String& lang); // 本实例选定(或工程恢复)的语言,此后不再跟随全局默认
+    // [M] 语言还没定的实例(没载入过工程里的语言、也没在本实例选过)改用系统级全局默认。
+    // 构造时与 createEditor() 建编辑器之前各调一次;理由见 OutputProcessor.h 的同名函数。
+    void followGlobalUiLanguage();
+    // 语言还没定的实例此刻该用的语言:有全局默认用全局默认,没有就用出厂的;已定的就是它自己的。
+    // 存盘写的是这个值,理由见 OutputProcessor.h 的同名函数。
+    juce::String resolveUiLanguage() const;
 
     // 组在线位图(bit0 = 组 A/g1 … bit7 = 组 H/g8),1Hz 刷新;探测失败 = 全 0(空态,不报错)。
     std::uint8_t groupsOnline() const { return groupsOnline_; }
@@ -139,7 +145,10 @@ private:
 
     int groupId_ = 1; // 1..8(A-H)
     int uiScalePercent_ = 100;
-    juce::String uiLanguage_ = "zh";
+    juce::String uiLanguage_ = "en"; // 出厂语言,与 Input / Output 相同(params-v0:ui.language 默认 "en")
+    // 本实例的语言已经定了:载入过工程里存的语言,或在本实例上选过。之后不再跟随全局默认。
+    // 与 uiLanguage_ 同一把锁(lifecycleMutex_)。
+    bool uiLanguagePinned_ = false;
 
     VizState vizState_ = VizState::kOffline;
     bool vizFresh_ = false;

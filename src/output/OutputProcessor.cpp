@@ -113,10 +113,7 @@ ScvbOutputAudioProcessor::ScvbOutputAudioProcessor()
     // 语言的系统级全局默认(§1.30 setLang 落盘的那一个);同样是「工程 > 全局默认」——
     // 带 CFGS 的工程会在 setStateInformation 里覆盖回去。新加载的实例靠这一行拿回用户选过的
     // 语言,否则「选过」的全局位只会把语言卡挡掉、界面照样是英文(v5 实测 P1-6)。
-    if (const juce::String defaultLang = scvb::uidefaults::langGlobal(); defaultLang.isNotEmpty())
-    {
-        uiLanguage_ = defaultLang;
-    }
+    followGlobalUiLanguage();
 
     // [SL-215] 会话 GUID 在构造期就生成:它是 sidecar 文件名隔离的根基,而设置页的存储状态行
     // 在用户还没保存过工程时就要显示它 —— 留空(或此前那串写死的全零)会让这一行恒是废话。
@@ -241,7 +238,7 @@ void ScvbOutputAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
 
     startTimerHz(25);
     // [SL-192] viz 发布走**独立定时器**(为什么独立、为什么 60Hz:见 OutputProcessor.h 的 vizTimer_ 注释)。
-    // 惰性建、可重入:prepareToPlay 会被反复调用,已在跑就只是重设频率。
+    // 惰性建、可重入:prepareToPlay 会被反复调用,已在跑就只是重设周期。
     if (vizTimer_ == nullptr)
     {
         vizTimer_ = std::make_unique<juce::TimedCallback>([this] {
@@ -254,7 +251,7 @@ void ScvbOutputAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
         });
     }
     vizRate_.restart(); // [B 线 M07b] 音频流(重)起:上一段的残窗作废,停表期间不算进拍距(持着 lifecycleMutex_)
-    vizTimer_->startTimerHz(scvb::output::VizPublisher::kPublishTimerHz);
+    vizTimer_->startTimer(scvb::output::VizPublisher::kPublishTimerRequestMs);
 }
 
 void ScvbOutputAudioProcessor::releaseResources()
@@ -1900,6 +1897,7 @@ void ScvbOutputAudioProcessor::changeProgramName(int /*index*/, const juce::Stri
 
 void ScvbOutputAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    const juce::String langToSave = resolveUiLanguage(); // 会读文件,放在锁外
     const juce::ScopedLock lock(lifecycleMutex_);
 
     // PR#53 R1:拒载更高 abi 后原样回写宿主原始字节(preservedOriginal 语义,Input PR#51 重要#2 同款),
@@ -1980,7 +1978,7 @@ void ScvbOutputAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     s.outputEnabled = outputEnabled_ ? 1u : 0u;
     s.versionActive = static_cast<scvb::u32>(versionActive_);
     s.uiScale = static_cast<scvb::u32>(uiScale_);
-    s.uiLanguage = uiLanguage_.toStdString();
+    s.uiLanguage = (uiLanguagePinned_ ? uiLanguage_ : langToSave).toStdString();
     // [J69/U24] analysis 配置落盘(T35 #62 评审遗留):loudness_mode / center_slot_policy。
     s.loudnessMode = runtime_.loudnessMode.toStdString();
     s.centerSlotPolicy = runtime_.centerSlotPolicy.toStdString();
@@ -2815,6 +2813,7 @@ void ScvbOutputAudioProcessor::setStateInformation(const void* data, int sizeInB
     // 而桥面那道 jlimit 只拦得住 UI 发来的值,拦不住加载路径。夹取函数与桥面同一个。
     uiScale_ = scvb::bridge::clampUiScalePercent(s.uiScale);
     uiLanguage_ = juce::String::fromUTF8(s.uiLanguage.c_str(), static_cast<int>(s.uiLanguage.size()));
+    uiLanguagePinned_ = true; // 工程存过的语言恒优先,之后不再跟随全局默认
     // [J69/U24] analysis 配置落盘(T35 #62 评审遗留):未知枚举序号已由 codec 回落默认并计数。
     runtime_.loudnessMode = juce::String::fromUTF8(s.loudnessMode.c_str(), static_cast<int>(s.loudnessMode.size()));
     runtime_.centerSlotPolicy =
@@ -3440,10 +3439,35 @@ void ScvbOutputAudioProcessor::bridgeSetUiLanguage(const juce::String& lang)
 {
     const juce::ScopedLock lock(lifecycleMutex_); // 与 get/setStateInformation 的持久化路径串行
     uiLanguage_ = lang; // 已由桥层 normalize({zh,en,fr});getStateInformation 持久化
+    uiLanguagePinned_ = true;
     // setLang 只在用户显式操作时才被调(首启语言卡的选择、设置页的语言按钮);web 启动时
     // 的语言回填走 setLang(..., {push:false}),不经桥。所以「桥的 setLang 被调过」就等价于
     // 「用户显式选过语言」—— 据此置位,首启语言卡此后不再问(v4 实测 P1-6)。
     runtime_.langChosen.store(true, std::memory_order_relaxed);
+}
+
+juce::String ScvbOutputAudioProcessor::resolveUiLanguage() const
+{
+    {
+        const juce::ScopedLock lock(lifecycleMutex_);
+        if (uiLanguagePinned_)
+        {
+            return uiLanguage_; // 已定的实例不读文件:宿主可能频繁取 state
+        }
+    }
+    const juce::String globalLang = scvb::uidefaults::langGlobal(); // 读文件,放在锁外
+    const juce::ScopedLock lock(lifecycleMutex_); // 与 setStateInformation(可能来自任意线程)串行
+    return uiLanguagePinned_ || globalLang.isEmpty() ? uiLanguage_ : globalLang;
+}
+
+void ScvbOutputAudioProcessor::followGlobalUiLanguage()
+{
+    const juce::String lang = resolveUiLanguage();
+    const juce::ScopedLock lock(lifecycleMutex_);
+    if (!uiLanguagePinned_)
+    {
+        uiLanguage_ = lang;
+    }
 }
 
 void ScvbOutputAudioProcessor::bridgeSetUiScalePercent(int percent)

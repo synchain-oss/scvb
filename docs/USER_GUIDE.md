@@ -1,7 +1,7 @@
 **English** | [简体中文](USER_GUIDE.zh-CN.md)
 
 > Status: evolving
-> Last updated: 2026-11-07
+> Last updated: 2026-12-25
 > Source of truth: the Chinese guide. Chinese is the semantic authority for the hard rules; see below.
 
 # SCVB User Guide
@@ -332,7 +332,7 @@ For stereo sources, width is the **spread** in the dual-pan model (pan being the
 **What SCVB writes to disk:**
 
 - **Your project.** Settings, segments, curves and the captured features are saved by your DAW inside the project file, like any other plugin's state.
-- **`%APPDATA%\Synchain\SCVB\ui-defaults.settings`** — a few preferences that apply across projects: the interface language you picked, the interface scale of the Output window, and whether you have already seen the first-run guide and tour.
+- **`%APPDATA%\Synchain\SCVB\ui-defaults.settings`** — a few preferences that apply across projects: the interface language you picked, the interface scale of the Output window, and whether you have already seen the first-run guide and tour. Once you pick a language in any of the plugins, instances you insert later use it, and so do instances that do not have a language of their own yet, the next time you open their window. An instance whose language was saved with the project, or that you set yourself, keeps it; change it there.
 - **`%LOCALAPPDATA%\Synchain\SCVB\WebView2\`** — the working folder of the embedded browser that draws the interface (its cache and settings), one subfolder per plugin.
 - **`%APPDATA%\Synchain\SCVB\sessions\`** — only for projects saved by an early version that kept its features outside the project (see "Sessions and files" above). This version does not create new folders there.
 - **An exported suggestions `.csv`** — only when you export one, in the folder you choose.

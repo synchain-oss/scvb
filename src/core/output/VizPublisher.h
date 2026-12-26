@@ -148,10 +148,25 @@ public:
     // 实际稳态写入量 ≈ 11 KB/s。
     static constexpr scvb::u64 kPublishIntervalMs = 25; // 闸门下限;实得 30 Hz(60Hz 驱动的两拍)
 
-    // 驱动本发布器的定时器频率(`OutputProcessor` 的独立 `vizTimer_` 取它)。
+    // 驱动本发布器的定时器(`OutputProcessor` 的独立 `vizTimer_`)**想要的实得频率**。
     // **必须 ≥2× 发布频率**:驱动与闸门同频不同相时,抖动会周期性把整帧丢掉 ——
-    // 那正是 SL-192 在读方两级各栽了一次的坑。60Hz 驱动 33ms 闸门 = 稳定每两拍一帧 = 30.0Hz。
+    // 那正是 SL-192 在读方两级各栽了一次的坑。60Hz 驱动 25ms 闸门 = 稳定每两拍一帧 = 30.0Hz。
     static constexpr int kPublishTimerHz = 60;
+
+    // 交给 `startTimer()` 的**请求周期**(ms)。mac 上请求多少不等于实得多少:JUCE 的定时器线程按请求
+    // 周期等待,系统会合并定时器、把这次等待再推迟最多 1/4(封顶 5ms),JUCE 不补回迟到的时间。
+    // 请求 16 ⇒ 空闲的 mac 上一拍约 20.5ms、两拍 41ms,只剩约 24Hz(M1 实测,REAPER 与 LUNA)。
+    // 请求 13 ⇒ 13 + 13/4 + 约 0.5(唤醒开销)= 约 16.8ms 一拍,两拍 33.5ms = 约 30Hz。系统完全不推迟时
+    // 两拍 26ms,只比闸门多 1ms,不满足上面那条抖动余量:帧间隔会在约 26 与 39ms 之间跳,实得约 26-38Hz,
+    // 最坏也不低于改之前的约 24Hz。⚠ 13 是照上式算出来的,真机上的效果还没有量过。
+    // 其余平台仍请求 16(= 1000/60,与 `startTimerHz(60)` 是同一个数)。
+    static constexpr int kPublishTimerRequestMsMac = 13;
+    static constexpr int kPublishTimerRequestMsDefault = 16;
+#if defined(__APPLE__)
+    static constexpr int kPublishTimerRequestMs = kPublishTimerRequestMsMac;
+#else
+    static constexpr int kPublishTimerRequestMs = kPublishTimerRequestMsDefault;
+#endif
     // 车道重算的**兜底**间隔。车道只依赖 CRVS 修订 / 活动版本 / 窗口跨度 / 轨名(metaRevision),
     // 四者全部显式跟踪 —— 兜底只为 metaRevision 的 FNV-1a 64 位哈希碰撞留一条后路,
     // 而那个概率可以忽略。所以放到 30s:重算一次要 15360 次曲线求值,1s 兜底等于把它变成常态开销
