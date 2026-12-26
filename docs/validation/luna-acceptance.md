@@ -45,7 +45,7 @@ killall -9 AudioComponentRegistrar
 
 - `shasum` 必须输出 `OK`;对不上就停下,告诉统筹。
 - `killall` 提示 `No matching processes` 可以忽略。
-- 这个 beta **没有签名也没有公证**,所以 `xattr` 那两行不能省。
+- 这个 beta **没有 Apple 开发者签名,也没有公证**,所以 `xattr` 那两行不能省。
 
 **2. 验证三个 Audio Unit**(命令与 `INSTALL.txt` 第 7 步相同,只是多截取了末三行(`| tail -3`);每条都应以 `AU VALIDATION SUCCEEDED` 结尾)。把三条的最后几行保存下来,是要带回的材料之一:
 

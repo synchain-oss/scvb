@@ -374,7 +374,7 @@ To remove the preferences and the browser cache, close your DAW and delete the t
 
 **Can I go beyond 15 tracks?** Not in v1; 15 tracks per group. If you genuinely need more, use a second group (an independent bus domain), but the two groups are not balanced jointly.
 
-**Is macOS supported?** There is a **beta** for Apple Silicon Macs (arm64 only, macOS 11 or later), as VST3 and Audio Unit. It is not code-signed or notarized, so you have to clear the quarantine flag yourself with `xattr` after copying the plugins; the steps are in the macOS zip's `INSTALL.txt` and in the README. Intel Macs, hosts running under Rosetta and GarageBand are not supported. Windows remains the primary, better-tested platform. The macOS beta zip is uploaded to the Release only after it has passed hands-on acceptance on a real Mac (LUNA); until then the Releases page has only the Windows package.
+**Is macOS supported?** There is a **beta** for Apple Silicon Macs (arm64 only, macOS 11 or later), as VST3 and Audio Unit. It has no Apple developer signature and is not notarized, so you have to clear the quarantine flag yourself with `xattr` after copying the plugins; the steps are in the macOS zip's `INSTALL.txt` and in the README. Intel Macs, hosts running under Rosetta and GarageBand are not supported. Windows remains the primary, better-tested platform. The macOS beta zip is uploaded to the Release only after it has passed hands-on acceptance on a real Mac (LUNA); until then the Releases page has only the Windows package.
 
 **Does it work in Logic Pro or LUNA on a Mac?** Neither has been verified yet. Logic Pro: beta / not tested in Logic (Tier 3); Logic loads Audio Units only. LUNA: Tier 3, a hands-on acceptance run is still to come. What we expect from each host's design is written down in [DAW_COMPATIBILITY.md](DAW_COMPATIBILITY.md); none of it is a tested result.
 
@@ -399,5 +399,5 @@ The full list is in `docs/KNOWN_ISSUES.md`. The main points:
 - Input adjusts neither pan nor volume; both happen only on the Output (panning on the Input would double up with the Output's dual-pan);
 - **the DAW's faders have no effect on SCVB's output, and mute and solo depend on the host**: in Cubase neither has any effect; in REAPER, mute removes the track, and solo has no effect in real time but applies when exporting. To take a track out of SCVB's output, turn off that track's "ON" switch on the Output's Tracks page. Details in `docs/KNOWN_ISSUES.md` (KI-8);
 - **on the waveform page, making a selection, selecting a segment and editing segments (dragging, splitting or removing a boundary) need a mouse or touchpad for now**; a keyboard way to do them is planned before v1.0.0. Details in `docs/KNOWN_ISSUES.md` (KI-10);
-- **macOS is a beta**: Apple Silicon only, unsigned, no host verified yet (Logic: beta / not tested in Logic). Details in `docs/KNOWN_ISSUES.md` (KI-12 onward);
+- **macOS is a beta**: Apple Silicon only, no Apple developer signature, no host verified yet (Logic: beta / not tested in Logic). Details in `docs/KNOWN_ISSUES.md` (KI-12 onward);
 - v2 directions: a precise-mode VAD (Silero), and more platforms.

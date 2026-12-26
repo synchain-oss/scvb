@@ -52,7 +52,7 @@
 
 ## 在 Mac 上手动运行
 
-先按安装说明把三个 `.component` 装进 `~/Library/Audio/Plug-Ins/Components`(未签名的包先执行 `xattr`),然后:
+先按安装说明把三个 `.component` 装进 `~/Library/Audio/Plug-Ins/Components`(从浏览器下载的包先执行 `xattr`,ad-hoc 签名代替不了这一步),然后:
 
 ```sh
 cmake -S tests/macos/auhost -B build-auhost -DCMAKE_BUILD_TYPE=Release
