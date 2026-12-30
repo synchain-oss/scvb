@@ -12938,6 +12938,48 @@ TEST_CASE("HOST:静音即接时总线上还听得见别的声源,就等 [M]", "[
     }
 }
 
+// 已经换到混音之后,有一块整组没读到(宿主这一块没调 Input,或者循环回跳),总线上又正好有别的声源:读回来就接着用混音。
+// 反向 = 那一块把 busTargetMix_ 清掉 ⇒ 总线停在别的声源上,一直等到 [M]。
+TEST_CASE("HOST:静音即接换过去之后漏读一块,读回来接着用混音", "[host][playstart][mutedhandoff]")
+{
+    MonoMultiRig r;
+    juce::AudioBuffer<float> bus(2, kBlock);
+    playUntilConnected(r, bus);
+    for (auto& in : r.ins)
+    {
+        resumeTimer(*in);
+    }
+    int silentBlocks = 0;
+    for (int b = 0; b < 300 && silentBlocks < 32; ++b)
+    {
+        silentBlocks += handoffInputs(r, bus) == 0.0f ? 1 : 0;
+        handoffOutput(r, bus, /*outputBypassed=*/false);
+        if (silentBlocks == 0)
+        {
+            MonoMultiRig::pump(5);
+        }
+    }
+    REQUIRE(silentBlocks == 32);
+    const ExportLevel level{bus.getReadPointer(0)[kBlock - 1], bus.getReadPointer(1)[kBlock - 1]};
+    REQUIRE(std::abs(level[0] - level[1]) > 0.05f); // 已经是混音
+
+    constexpr float kOther = 0.3f;
+    fillConstant(bus, kOther); // 这一块 Input 没跑
+    handoffOutput(r, bus, /*outputBypassed=*/false);
+    REQUIRE(blockDiff(bus, level) > kBusTransparentTolerance); // 前提:这一块确实没读到
+    for (int b = 0; b < 32; ++b)
+    {
+        handoffInputs(r, bus);
+        fillConstant(bus, kOther);
+        handoffOutput(r, bus, /*outputBypassed=*/false);
+        INFO("第 " << b << " 块");
+        if (b >= 16) // 80 ms 过渡走完
+        {
+            CHECK(blockDiff(bus, level) <= kBusTransparentTolerance);
+        }
+    }
+}
+
 // 都确认静音了、环里却读不到(Input 被宿主旁路:[M] 照跑,processBlock 不来)。总线上是它们的原声,不能换成空混音。
 // 反向 = [A] 先带进来的轨不算 startOnly ⇒ 总线往空混音走。
 TEST_CASE("HOST:静音即接时一条都读不到,总线保持原声", "[host][playstart][mutedhandoff]")

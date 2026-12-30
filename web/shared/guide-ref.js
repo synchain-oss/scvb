@@ -4,7 +4,7 @@
 const REF_TAIL = /\([^()]*ADR-[^()]*\)$/;
 
 export function setRuleText(el, value) {
-    const full = String(value);
+    const full = value == null ? "" : String(value);
     const m = REF_TAIL.exec(full);
     if (!m) {
         el.textContent = full;

@@ -1968,8 +1968,8 @@ TEST_CASE("[M07b] viz-rate lines share one budget per window; dropped lines are 
         CHECK(v.emit);
         CHECK(v.dropped == 1);
     }
-    // 生产口径:每分钟最多 60 行(每实例每 10 s 一行时可容 10 个实例)。
-    CHECK(scvb::platformlog::kVizRateLinesPerWindow == 60);
+    // 生产口径:每分钟最多 240 行,viz-rate 与音频流 / 起播行合计(余量怎么算见 PlatformLog.h)。
+    CHECK(scvb::platformlog::kVizRateLinesPerWindow == 240);
     CHECK(scvb::platformlog::kVizRateBudgetWindowMs == 60000);
 }
 

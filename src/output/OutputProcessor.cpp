@@ -1256,7 +1256,12 @@ void ScvbOutputAudioProcessor::renderSpan(juce::AudioBuffer<float>& buffer, int 
     const float* mix[2] = {accumL_.data(), accumR_.data()};
     const bool targetMix = inject != 0 && !(allStalled && stalledRawLatched_) && !(offline && !injectHasData) &&
                            !startNoData && !handoffRaw;
+    const bool wasMix = busTargetMix_;
     renderBus(out, in, mix, n, targetMix);
+    if (wasMix && startNoData)
+    {
+        busTargetMix_ = true; // 已经换过去、只是这一块整组没读到:读回来就接着换,不因为总线上有别的声音重新等
+    }
     playStart_.noteMix(offset, targetMix, injectHasData);
 
     // 电平发布(§2.5):轨道取 post-gain/pre-pan,总线取求和后的 accum。
@@ -1422,6 +1427,7 @@ void ScvbOutputAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& bu
     if (!haveTime || t0 < 0)
     {
         publishSilentMeters(); // 与 processBlock 三条早退同口径:不发就冻在最后一次有声的高度
+        playStart_.endBlock(total);
         return; // 无时间线:直通(不替换)
     }
     readerBlockEnd_ = t0 + total; // [A-5] 同 processBlock

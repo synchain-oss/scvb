@@ -46,10 +46,12 @@ export const PREVIEW_MIN_INTERVAL_MS = 50;
  * 触控板滑一下是几十记小位移,每记都算一格的话 Q 一下就到头,所以攒够 WHEEL_STEP_PX 才算一格。
  * 鼠标的一格不能靠位移大小认:Windows 一格 100 px,Mac 上慢慢拨一格只有约 4 px(系统按速度放大)。
  * 改按间隔认:触控板每 8–16 ms 一记,手拨滚轮的两格隔得比 WHEEL_GAP_MS 久,隔开的每一记都算一格;
- * 拨得比这还快时,系统已经把每格放大到 WHEEL_STEP_PX 以上。
+ * 拨得比这还快时,系统已经把每格放大到 WHEEL_STEP_PX 以上。手指在触控板上挪得很慢时也会隔开,
+ * 那时每记只有 1–3 px,比鼠标的一格小,照样攒着算。
  */
 const WHEEL_STEP_PX = 30;
 const WHEEL_GAP_MS = 50;
+const WHEEL_NOTCH_PX = 3.5;
 
 /** 单调时钟(ms);节流只看差值。node 冒烟与浏览器都有 performance。 */
 function nowMs() {
@@ -918,6 +920,22 @@ export function createCurveEditor(opts) {
         commit(next, srcVersion);
     }
 
+    /**
+     * 延迟路径(松手 / 防抖到点)的提交。和已经交上去的、或者 store 里的一样就不交,理由同 submit():拖出去又
+     * 拖回来、卡在边界上、滚轮滚上去又滚回来都会走到这里。这时放掉本地点表,音频上的预览一并撤回。
+     */
+    function commitIfChanged(next, srcVersion) {
+        const last = local.sent[local.sent.length - 1];
+        if (!samePoints(next, last ? last.points : points()))
+            return commit(next, srcVersion);
+        clearTimeout(local.commitTimer);
+        local.commitTimer = 0;
+        local.dragPoints = last ? last.points : null;
+        if (!hasPendingEdit()) local.pendingVersion = 0;
+        stopPreview(true);
+        return Promise.resolve();
+    }
+
     /** 没受理的提交:退回真实状态 —— 前面还有已交未回的就退到那一份,没有就是 store。 */
     function dropRefused(entry) {
         local.sent = local.sent.filter((s) => s !== entry);
@@ -1191,7 +1209,7 @@ export function createCurveEditor(opts) {
             clearTimeout(local.commitTimer);
             local.commitTimer = 0;
             local.flushes++;
-            landed = commit(p.next, p.srcVersion);
+            landed = commitIfChanged(p.next, p.srcVersion);
         }
         if (local.dragging) abortEdit();
         // 接下来的撤销可能正好回到自己更早那次提交的样子。那不是「更早一份的回声」,
@@ -1211,7 +1229,7 @@ export function createCurveEditor(opts) {
         clearTimeout(local.commitTimer);
         local.commitTimer = setTimeout(() => {
             reconcile(); // 曲线刚被别处改了、还没轮到 render():这一发在这里作废
-            if (local.commitTimer) commit(next, srcVersion);
+            if (local.commitTimer) commitIfChanged(next, srcVersion);
         }, 140);
         // [J157] 滚轮 / Q 滑杆:提交仍是这发 140ms 防抖(滚轮没有手势终点、Q 滑杆的 change 在方向键下
         // 每步都触发,防抖就是它们的「松手」);等防抖的这段时间里,音频先按预览跟上。
@@ -1415,7 +1433,7 @@ export function createCurveEditor(opts) {
         // [SL-450] **延迟路径**:这份抄本是 pointerdown 那一刻从 `pendingVersion` 记下的
         // 那一版推出来的(旧名 dragVersion,复审轮 1 已更名),中间可能已经换过版本
         // —— 必须传**捕获时**的版本,不是现在的。
-        commit(next, pendingVersionAtDown);
+        commitIfChanged(next, pendingVersionAtDown);
         local.selected = idx;
         syncToolbar();
         if (idx >= 0) announce(announcePoint(idx, next[idx], getT()));
@@ -1426,12 +1444,13 @@ export function createCurveEditor(opts) {
     /** 这一记滚轮走几格:1 = 往上一格,-1 = 往下一格,0 = 还没攒够。 */
     function wheelStep(dy) {
         const now = nowMs();
-        const fresh = now - local.wheelAt > WHEEL_GAP_MS;
+        const notch =
+            now - local.wheelAt > WHEEL_GAP_MS && Math.abs(dy) > WHEEL_NOTCH_PX;
         local.wheelAt = now;
         if (!dy) return 0; // 横向滚动
-        if (fresh || local.wheelAcc * dy < 0) local.wheelAcc = 0;
+        if (notch || local.wheelAcc * dy < 0) local.wheelAcc = 0;
         local.wheelAcc += dy;
-        if (!fresh && Math.abs(local.wheelAcc) < WHEEL_STEP_PX) return 0;
+        if (!notch && Math.abs(local.wheelAcc) < WHEEL_STEP_PX) return 0;
         local.wheelAcc = 0;
         return dy < 0 ? 1 : -1;
     }

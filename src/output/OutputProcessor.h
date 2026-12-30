@@ -1182,7 +1182,7 @@ private:
     // [A-8] U3(b)-ii:注入轨全部停滞期间,总线输入一旦听得见就闩成「回原声」,直到有注入轨重新读到数据(或不再全部
     // 停滞)为止。见 renderSpan 里那一段的注释。[A] 独占;prepareToPlay 与 renderSpan 的两条早退清它。
     bool stalledRawLatched_ = false;
-    bool busTargetMix_ = false; // [A] 上一段总线在往混音走(renderBus 记,prepareToPlay 清)
+    bool busTargetMix_ = false; // [A] 总线已经在往混音走(renderBus 记,prepareToPlay 清)
 
     // [M] 状态。
     uint64_t lastHeartbeatMs_ = 0;

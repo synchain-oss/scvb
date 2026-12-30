@@ -601,7 +601,7 @@ console.log(
             ceSrc.indexOf("function onWheel("),
         );
         const iAssign = up.indexOf("local.dragPoints = next;");
-        const iCommit = up.indexOf("commit(next,");
+        const iCommit = up.indexOf("commitIfChanged(next,");
         check(
             up.length > 100 &&
                 iAssign >= 0 &&
@@ -1122,6 +1122,36 @@ console.log(
             "Mac 鼠标慢拨 6 格,每格都算",
         );
         await settled();
+        // 手指在触控板上挪得很慢:两记也隔得开,但每记只有 1–3 px,不能当成鼠标的一格。
+        for (let i = 0; i < 6; i++) {
+            await new Promise((r) => setTimeout(r, 60));
+            E.wheel(-2);
+        }
+        eq(
+            E.ed.diag().hasPreview,
+            false,
+            "触控板慢挪 6 记 × 2 px ⇒ 还不到一格",
+        );
+        E.wheel(12); // 换方向,上面攒的清零
+
+        // ---- 改了又改回去 ⇒ 不提交(引擎每受理一次就记一步撤销)----
+        const p0 = stored(28);
+        const n0 = sent.length;
+        E.down(28, p0.gain_db);
+        E.move(28, p0.gain_db + 3);
+        check(E.ed.diag().hasPreview, "前提:拖动已经开始");
+        E.move(28, p0.gain_db);
+        E.up();
+        eq(sent.length, n0, "拖出去又拖回原处再松手 ⇒ 不提交");
+        eq(E.ed.diag().hasPreview, false, "本地点表也放掉了");
+        E.wheel(-100);
+        E.wheel(100);
+        await settled();
+        eq(sent.length, n0, "滚轮滚上去又滚回来 ⇒ 不提交");
+        E.wheel(-100);
+        E.wheel(100);
+        await E.ed.flushPending();
+        eq(sent.length, n0, "防抖没到点就按撤销 ⇒ 也不先交一份空的");
     }
 
     // ---- 加在最右边的点,状态没回来时不许丢选中 ----
