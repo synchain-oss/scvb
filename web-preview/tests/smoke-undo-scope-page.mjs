@@ -55,6 +55,9 @@
 //   ⑧ **commit 在途窗**:松手后**不换版本**时版本闸不许开火(钉 `pendingVersion` 不再被
 //      提前清成哨兵 0)。⚠ 这一段要先把 mock 的 `setPanCurve` 包成**跨宏任务**才测得出来 ——
 //      默认 mock 是纯微任务解析,在途窗几乎不存在;并配反向对照(在途窗里真换版本 ⇒ 闸照常开火);
+//   ⑧b **真鼠标点一次形状按钮**:逐帧记高亮,点一次就变、状态回来之前不跳回去;只点一下点、点已经
+//      选着的形状都零提交;状态没回来就连点两下,两下都在。各种先后(没受理 / 撤销 / 载入工程 /
+//      换版本)在 smoke-curve-editor.mjs ⑭ 里用手动推进的桥逐格走;
 //   ⑨ 每段零 console.error、零未捕获异常。
 // ⚠ 这份清单此前只列到 ⑥,而正文已经跑到 ⑧ —— **同一份头注里有两张清单**(这张 + 下面
 //   删除式网格那张),复审轮 4 只同步了后者。改判据面时**两张都要同步**。
@@ -89,7 +92,10 @@
 //       `await settlePendingEdits()`,摘掉它分别红在 ④b 的 (f2)/(f2c) 与 ⑥ 的 (g5)/(g12);
 //     · 「abortEdit() 去掉 clearTimeout」原红在 ④b —— ④b 已不经过它,改由 ⑦b 的 (n6) 接;
 //     · 「滚轮 / Q 滑杆各自不记 pendingVersion」「各自不清 commitTimer」:两处已合进
-//       `armCommit()`,各只剩**一个**落点(不再能分开注入)。
+//       `armCommit()`,各只剩**一个**落点(不再能分开注入);清 commitTimer 那一句现在在
+//       `commit()` 开头。
+//     · 「摘掉 render() 里的版本闸 / 把条件退回只看 dragging」:那道闸的代码搬进了
+//       `reconcile()`(render() 每次调它),照旧注入那一句。
 //     本次按新面重跑的结果与新增格(flushPending 本体、⑦b)记在批 2-C 的 PR 描述里;
 //     上面那个 24 是 SL-450 当时的数,**未按新面重数**。
 //   ⚠ **一处订正(复审轮 3)**:这里曾写着「C8(把 render 闸退回只看 `dragging`)
@@ -1442,8 +1448,7 @@ try {
         // ---- 写者 B:滚轮 140ms 防抖 --------------------------------------
         {
             const b0 = await curveDiag();
-            void b0;
-            // 滚轮要先有选中点:点一下(pointerdown+up 会提交一次,计入基线之后再取)
+            // 滚轮要先有选中点:点一下(没拖动,不提交)
             await mouse("mousePressed", pXY.x, pXY.y);
             await mouse("mouseReleased", pXY.x, pXY.y);
             await sleep(400);
@@ -1452,6 +1457,7 @@ try {
                 b1.activeVersion === 1,
                 `(g2)滚轮臂:起手仍在 V1(实得 ${b1.activeVersion})`,
             );
+            eq(b1.commits - b0.commits, 0, "(g2b)滚轮臂:只点一下选中 ⇒ 零提交");
             // 滚一下 ⇒ 排一个 140ms 的提交;**不等它到点**就换版本
             const L1 = await evaluate(IN(`return w.__scopeLog.length;`));
             await cdp.send("Input.dispatchMouseEvent", {
@@ -1761,8 +1767,8 @@ try {
         // [SL-460] Ctrl+Z / 本地切版本已改成「先冲刷」,不再经过 abortEdit 的 clearTimeout;
         // 那一行唯一还在起作用的路径是这里:远端切换回声到达时引擎**已经**在新版本上,
         // 冲刷只会写错版本,只能丢弃。钉的是「定时器被清、commit() 一次都没被调用」——
-        // 少了那行 clearTimeout,定时器照样开火,commit() 被调用(消费点守卫会丢掉它,
-        // 所以数据不坏,但 commits 会 +1)。
+        // 少了停表那两行(clearTimeout + commitTimer = 0),定时器照样开火,commit() 被调用
+        // (消费点守卫会丢掉它,所以数据不坏,但 commits 会 +1)。
         check(
             await evaluate(
                 IN(`const c1 = gb("header-version-chip-1");
@@ -1851,7 +1857,7 @@ try {
         eq(
             n1.commits - n0.commits,
             0,
-            "(n6)**定时器已被清,commit() 一次都没被调用**(少 abortEdit 那行 clearTimeout 这里就红)",
+            "(n6)**定时器已被清,commit() 一次都没被调用**(少 abortEdit 里停表那两行就红)",
         );
         eq(
             n1.flushes - n0.flushes,
@@ -1937,9 +1943,15 @@ try {
             ),
             "(k4)**在途窗确实存在**(抄本仍挂着,commit 已发出、回显未到)",
         );
-        await sleep(WINDOW_MS + 400); // 走完整个在途窗 + 回显
+        // 抄本从松手一直留到**状态**回来(回执之后还有一拍),等条件,不写死时长。
+        check(
+            await waitFor(
+                IN(`return w.__SCVB_OUTPUT__.curve().hasPreview === false;`),
+                WINDOW_MS + 5000,
+            ),
+            "(k5)在途窗已结束(回显到位,抄本清掉)",
+        );
         const k1 = await curveDiag();
-        eq(k1.hasPreview, false, "(k5)在途窗已结束(回显到位,抄本清掉)");
         eq(
             k1.aborts - k0.aborts,
             0,
@@ -1993,6 +2005,145 @@ try {
         );
     }
     assertClean("⑧ 在途窗不误中止");
+
+    // =========================================================================
+    log("=== ⑧b 点一次形状按钮:当场显示,一直显示到状态回来 ===");
+    newBucket("工具条单击");
+    {
+        // 真桥与默认 mock 都是回执先到、状态晚一拍。此前点一下按钮,高亮要到**第二下**才变:
+        // 按钮处理里先提交再刷工具条,而两者读的都还是 store 里的旧点表,状态到了之后又没人
+        // 再刷。这里用真鼠标点一次,逐帧记下按钮上的高亮。
+        check(
+            await evaluate(
+                IN(`const c1 = gb("header-version-chip-1");
+                    if (!c1 || c1.getAttribute("data-disabled") === "1") return false;
+                    c1.click();
+                    return true;`),
+            ),
+            "(p0)切回 V1",
+        );
+        check(
+            await waitFor(
+                IN(`const cd = w.__SCVB_OUTPUT__.curve();
+                    return cd.activeVersion === 1 && cd.hasPreview === false;`),
+                6000,
+            ),
+            "(p1)激活版本 = V1,没有在飞的编辑",
+        );
+        const pXY = await evaluate(
+            IN_ASYNC(`
+            const m = await import("${base}/web/output/canvas/curve-editor.js");
+            const c = gb("master-pancurve-canvas");
+            // 先收起上一段留下的工具条,免得它盖住要点的那个点。
+            c.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            ${SETTLED}
+            const pts = (w.__SCVB_OUTPUT__.curve().curveSig || "").split("|")
+                .map((s) => s.split(":"));
+            const bell = pts.find((p) => p[2] === "bell");
+            if (!bell) return null;
+            const r = c.getBoundingClientRect();
+            const fr = f.getBoundingClientRect();
+            return {
+                x: fr.left + r.left + (m.angleToX(Number(bell[0])) / m.PLOT_W) * r.width,
+                y: fr.top + r.top + (m.dbToY(Number(bell[1])) / m.PLOT_H) * r.height,
+            };
+        `),
+        );
+        check(!!pXY, "(p2)V1 上找得到一个 bell 点");
+        const p0 = await curveDiag();
+        await mouse("mousePressed", pXY.x, pXY.y);
+        await mouse("mouseReleased", pXY.x, pXY.y);
+        const SHOWN = `(() => {
+            const b = d.querySelector('[data-curve-shape][aria-pressed="true"]');
+            return b ? b.getAttribute("data-curve-shape") : null;
+        })()`;
+        check(
+            await waitFor(
+                IN(`const t = gb("master-pancurve-toolbar");
+                    return !!t && !t.hidden && ${SHOWN} === "bell";`),
+                3000,
+            ),
+            `(p3)点一下选中 bell 点,工具条出来(${await downInfo(pXY)})`,
+        );
+        eq(
+            (await curveDiag()).commits - p0.commits,
+            0,
+            "(p4)**只点一下、没拖动 ⇒ 零提交**(空提交会多出一步空撤销)",
+        );
+
+        const btn = await evaluate(
+            IN(`const b = d.querySelector('[data-curve-shape="shelf"]');
+                const r = b.getBoundingClientRect();
+                const fr = f.getBoundingClientRect();
+                const x = r.left + r.width / 2, y = r.top + r.height / 2;
+                w.__shapeSeen = [];
+                w.__shapeWatch = true;
+                const tick = () => {
+                    const v = ${SHOWN};
+                    const s = w.__shapeSeen;
+                    if (s[s.length - 1] !== v) s.push(v);
+                    if (w.__shapeWatch) w.requestAnimationFrame(tick);
+                };
+                tick();
+                return { x: fr.left + x, y: fr.top + y, hit: d.elementFromPoint(x, y) === b };`),
+        );
+        check(btn.hit, "(p5)「搁架」按钮的中心点得到它自己");
+        await mouse("mousePressed", btn.x, btn.y);
+        await mouse("mouseReleased", btn.x, btn.y);
+        check(
+            await waitFor(
+                IN(`const cd = w.__SCVB_OUTPUT__.curve();
+                    return cd.commits > ${p0.commits} && cd.hasPreview === false;`),
+                5000,
+            ),
+            "(p6)提交出去了,状态也回来了",
+        );
+        const p1 = await evaluate(
+            IN_ASYNC(`
+            // 状态回来之后再过两帧才停:要看到放掉本地点表那一帧。
+            for (let i = 0; i < 2; i++)
+                await new Promise((ok) => w.requestAnimationFrame(ok));
+            w.__shapeWatch = false;
+            return { seen: w.__shapeSeen, sig: w.__SCVB_OUTPUT__.curve().curveSig,
+                     commits: w.__SCVB_OUTPUT__.curve().commits };`),
+        );
+        eq(
+            p1.seen,
+            ["bell", "shelf"],
+            "(p7)**点一次就变成搁架,中途没有跳回去**(逐帧记录)",
+        );
+        eq(p1.commits - p0.commits, 1, "(p8)恰好提交一次");
+        check(p1.sig !== p0.curveSig, "(p9)引擎里的曲线确实改了");
+
+        // 再点一次已经选着的形状;然后状态没回来就连点两下别的。
+        const p2 = await evaluate(
+            IN(`const hit = (a, v) => d.querySelector("[" + a + '="' + v + '"]').click();
+                hit("data-curve-shape", "shelf");
+                const same = w.__SCVB_OUTPUT__.curve().commits;
+                hit("data-curve-shape", "cut");
+                hit("data-curve-side", "left");
+                return { same: same, shown: ${SHOWN} };`),
+        );
+        eq(p2.same - p1.commits, 0, "(p10)**点已经选着的形状 ⇒ 零提交**");
+        eq(p2.shown, "cut", "(p11)连点两下,当场显示的是新形状");
+        check(
+            await waitFor(
+                IN(
+                    `return /:cut:[^:|]+:left/.test(w.__SCVB_OUTPUT__.curve().curveSig);`,
+                ),
+                5000,
+            ),
+            `(p12)**状态没回来就连点两下 ⇒ 两下都在**(实得 ${(await curveDiag()).curveSig})`,
+        );
+        check(
+            await waitFor(
+                IN(`return w.__SCVB_OUTPUT__.curve().hasPreview === false;`),
+                5000,
+            ),
+            "(p13)状态都回来了,本地点表已放掉",
+        );
+    }
+    assertClean("⑧b 工具条单击");
 
     // =========================================================================
     log("=== ⑨ [SL-536 / J140] 参数 / 配置入栈后的页面接线 ===");

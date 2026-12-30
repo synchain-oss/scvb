@@ -42,6 +42,13 @@ export const MAX_POINTS = 16;
  */
 export const PREVIEW_MIN_INTERVAL_MS = 50;
 
+/**
+ * 滚轮攒够这么多位移(px)算一格。鼠标滚一格的位移都比它大,一记事件就是一格;触控板滑一下
+ * 是几十记小位移,每记都算一格的话 Q 一下就到头。停手超过 WHEEL_GAP_MS 后的第一记总算一格。
+ */
+const WHEEL_STEP_PX = 30;
+const WHEEL_GAP_MS = 200;
+
 /** 单调时钟(ms);节流只看差值。node 冒烟与浏览器都有 performance。 */
 function nowMs() {
     return typeof performance !== "undefined" && performance.now
@@ -289,6 +296,25 @@ export function updatePoint(points, index, patch) {
     return next;
 }
 
+/**
+ * 两份点表是不是同一份。引擎里的数是 float32,状态带回来的值和提交时差在末位,
+ * 所以数值留一点容差(远小于界面上最小的一步)。纯函数。
+ */
+export function samePoints(a, b) {
+    const near = (x, y) => Math.abs(x - y) < 1e-4;
+    return (
+        a.length === b.length &&
+        a.every(
+            (p, i) =>
+                p.shape === b[i].shape &&
+                p.side === b[i].side &&
+                near(p.angle, b[i].angle) &&
+                near(p.gain_db, b[i].gain_db) &&
+                near(p.q, b[i].q),
+        )
+    );
+}
+
 /** 拖拽改 angle/gain(夹取;shape/q/side 保持)。纯函数。 */
 export function movePointTo(points, index, angle, db) {
     const list = points || [];
@@ -449,7 +475,17 @@ export function createCurveEditor(opts) {
         selected: -1,
         dragging: false,
         dragIndex: -1,
+        // 画面上的本地点表(null = 画 store 里的)。拖动 / 滚轮 / Q 滑杆 / 工具条 / 键盘都写它;
+        // 交上去之后也留着,等状态带着这次改动回来才放掉(见 reconcile)。
         dragPoints: null,
+        // 按下的位置,和按下之后有没有真的拖动过:没拖过就松手只算选中,不提交。
+        dragDownX: 0,
+        dragDownY: 0,
+        dragMoved: false,
+        // 已交给引擎、还没在状态里看到的提交 [{ points, acked }],先后有序;acked = 已受理。
+        sent: [],
+        // 上次对账时 store 里的曲线,用来认出「曲线变了」。
+        seen: { version: 0, curve: null, points: [] },
         // [SL-450] pointerdown 时记下的 pointerId,releasePointerCapture 的唯一实参
         // 来源(捕获是按 pointerId 发的)。
         dragPointerId: null,
@@ -457,11 +493,12 @@ export function createCurveEditor(opts) {
         // pointerdown 写 —— 那是错的:在飞编辑**不只拖动一种**,滚轮与 Q 滑杆也会
         // 造出一份挂着 140ms 防抖的待提交抄本,而它们当初根本没记版本,于是
         // render() 那道闸(只看 dragging)对它们视而不见。泛化成 pendingVersion,
-        // 三类写者(拖动 / 滚轮 / Q 滑杆)一律在**推出抄本的那一刻**写它。
+        // 三类写者(拖动 / 滚轮 / Q 滑杆)一律在**推出抄本的那一刻**写它;工具条按钮 / 键盘 /
+        // 加删点当场就提交,也经 hold() 写它 —— 交上去之后、状态回来之前同样算在飞。
         // ⚠ 跨版本覆盖今天由**三层**挡,不是一层 —— 别只看这一个字段就以为判据在某一处:
         //   ① `app.js::switchVersion()` 在**发出切换之前** settlePendingEdits() → flushPending()
         //      (本地那一路,源头关死:防抖那一发按旧版本冲刷落地、拖动中止;[SL-460]);
-        //   ② 本文件 `render()` 的回声闸(远端那一路,回声到达那一刻);
+        //   ② 本文件 `render()` 的回声闸(远端那一路,回声到达那一刻;代码在 reconcile());
         //   ③ `commit()` 里的消费点守卫(唯一落地点上的最后一道)。
         // 删掉任意一层都不等价,各自的可达路径与删除式见 smoke-undo-scope-page.mjs 头注。
         pendingVersion: 0,
@@ -473,9 +510,11 @@ export function createCurveEditor(opts) {
         // 定时器开火 / 被冲刷 / 被 abortEdit 清掉之后它留着旧值,而 flushPending 先看
         // commitTimer 再读它(与 tab-tracks 的 manualQueued 同一口径)。
         pendingCommit: null,
-        // [SL-499] 上一次 render() 看到的只读位;翻转时补一次 syncToolbar()(收起工具条)。
+        // [SL-499] 上一次 render() 看到的只读位;翻转时给卡片换禁用态。
         readOnlySeen: false,
         hintTimer: 0,
+        wheelAt: -Infinity,
+        wheelAcc: 0,
         lutCache: { key: "", lut: null },
         // [SL-450] 只读诊断计数。页面级冒烟要断的是「那一次提交**没有发生**」——
         // 观测计数,不观测画面:曲线画成什么样还受 store 回显影响,分辨不出
@@ -522,8 +561,8 @@ export function createCurveEditor(opts) {
      * 函数 —— 两处各写一份条件的话,会出现「闸认为有在飞、早退认为没有」的错位:
      * 闸调了 abortEdit,abortEdit 当场早退什么也没做,而**两边都不会报错**。
      *   · dragging    —— 指针拖动在飞;
-     *   · dragPoints  —— 有未提交的抄本(滚轮 / Q 滑杆改完、防抖还没到点);
-     *   · commitTimer —— 防抖定时器还挂着。抄本可能已被 commit 的 finally 清掉,
+     *   · dragPoints  —— 画面上是本地点表:还没交的,或交了、状态还没回来的;
+     *   · commitTimer —— 防抖定时器还挂着。抄本可能已被别的路径放掉,
      *                    而定时器仍拿着**闭包里的** next —— 只看前两条会漏掉它。
      */
     function hasPendingEdit() {
@@ -538,10 +577,25 @@ export function createCurveEditor(opts) {
         return (s.global && s.global.version_active) || 1;
     }
 
-    function points() {
+    /** store 里当前版本的曲线对象。引擎每推一次状态它就是新的一个,可以拿来认「状态到了」。 */
+    function storedCurve() {
         const s = getStore().state || {};
         const version = (s.versions || [])[activeVersion() - 1];
-        return (version && version.pan_curve && version.pan_curve.points) || [];
+        return (version && version.pan_curve) || null;
+    }
+
+    function points() {
+        const curve = storedCurve();
+        return (curve && curve.points) || [];
+    }
+
+    /**
+     * 编辑的底:先对账,再取眼前这份点表。不能直接用 points():前一次编辑的状态还没回来时
+     * 它是旧的,从旧表推出整表再提交,前一次改动就被盖掉了。
+     */
+    function editBase() {
+        reconcile();
+        return local.dragPoints || points();
     }
 
     function msBalance() {
@@ -729,7 +783,7 @@ export function createCurveEditor(opts) {
         const ry = 12 * (PLOT_H / rect.height);
         let best = -1;
         let bestD = Infinity;
-        points().forEach((pt, i) => {
+        editBase().forEach((pt, i) => {
             const dx = angleToX(pt.angle) - lp.x;
             const dy = dbToY(pt.gain_db) - lp.y;
             const d = (dx / rx) * (dx / rx) + (dy / ry) * (dy / ry);
@@ -748,11 +802,21 @@ export function createCurveEditor(opts) {
      *   **必传,没有默认值** —— 默认值早晚有人搞错:同步路径传 `activeVersion()` 恒等,
      *   而延迟路径若被默认成「现在」,守卫当场失效且没有任何东西会红。
      *   新增调用点必须自己决定这个值,这正是要它显式的理由。
+     *
+     * 调用前 next 必须已经写进 `local.dragPoints`(见 hold):画面当场就是新的,一直留到状态
+     * 带着它回来(reconcile);没受理就退回真实状态。
      */
     async function commit(next, srcVersion) {
         // [SL-450] 计数排在最前面:连「桥没接上」那条早退也算一次**提交尝试**。
         // 判据要的是「abortEdit 之后那一次提交压根没发起」,不是「发起了但没成功」。
         local.commits++;
+        // 防抖还挂着的那一发不用再交:整表是从眼前这份推出来的,已经带着它。留着它会在稍后
+        // 用一份更旧的整表把这次盖掉。
+        // [SL-450 复审轮 2] 防抖自己到点也走这里,同样要清零:setTimeout 返回正整数,不清的话
+        // `!!local.commitTimer` 从第一次防抖提交起**恒真** => hasPendingEdit() 永久为真
+        // => abortEdit() 的早退再也挡不住空跑,aborts 变成「按了几次 undo」而不是「中止了几次」。
+        clearTimeout(local.commitTimer);
+        local.commitTimer = 0;
         // [J157] 提交即收掉拖动预览:停掉节流窗里还没发的那一份(不然它会在提交**之后**才发出,
         // 把音频拽回一份旧的点表,而再也没有松手来收它)。**不补发 null**:setPanCurve 在引擎侧
         // 会顺带撤掉预览(点表与最后一份预览相同时沿用那张表、音频零变化),先发 null 反而让音频
@@ -798,6 +862,7 @@ export function createCurveEditor(opts) {
                 local.dragPoints = null;
                 local.pendingVersion = 0;
             }
+            syncToolbar();
             draw();
             return;
         }
@@ -806,6 +871,8 @@ export function createCurveEditor(opts) {
             local.pendingVersion = 0;
             return;
         }
+        const entry = { points: next, acked: false };
+        local.sent.push(entry);
         let accepted = false;
         try {
             const res = await bridge.setPanCurve(next, srcVersion);
@@ -821,15 +888,103 @@ export function createCurveEditor(opts) {
             // 撤预览,补发 null:否则那份预览会一直留在音频里,而界面与存盘是已提交的曲线。
             if (!accepted && hadLivePreview)
                 sendPreviewClear(livePreviewVersion);
-            // echo 之后才清本地待提交态:避免 commit 与回显之间的窗口里
-            // render()/draw() 退回旧 store 造成「曲线一跳一跳」。只清「仍是当前这批」。
-            // [SL-450 复审轮 3] pendingVersion 与 dragPoints **同生共死**,一起清:
-            // 早清(原先在 onPointerUp 里)会让哨兵 0 在在途窗里把版本闸点着,
-            // 亲手打开这句注释要防的那个洞。
-            if (local.dragPoints === next) {
-                local.dragPoints = null;
-                local.pendingVersion = 0;
+            if (accepted) {
+                // 受理了也先不放本地点表:状态要晚一拍才到,现在放掉,曲线和工具条会先跳回旧值。
+                // 先把回执之前到的状态对掉,之后再来的状态就一定带着这次提交。
+                reconcile();
+                entry.acked = true;
+            } else {
+                dropRefused(entry);
             }
+        }
+    }
+
+    /** 本地改动先上屏:从这一刻起画布和工具条都读它。 */
+    function hold(next, srcVersion) {
+        local.dragPoints = next;
+        local.pendingVersion = srcVersion;
+    }
+
+    /**
+     * 同步路径的提交(加点 / 删点 / 方向键 / 工具条按钮):推表、上屏、提交在同一个 tick。
+     * 和眼前这份一样就不交:引擎每受理一次都记一步撤销,空提交就是一步空撤销。
+     */
+    function submit(next) {
+        if (samePoints(next, local.dragPoints || points())) return;
+        const srcVersion = activeVersion();
+        hold(next, srcVersion);
+        commit(next, srcVersion);
+    }
+
+    /** 没受理的提交:退回真实状态 —— 前面还有已交未回的就退到那一份,没有就是 store。 */
+    function dropRefused(entry) {
+        local.sent = local.sent.filter((s) => s !== entry);
+        if (local.dragPoints !== entry.points) return;
+        const last = local.sent[local.sent.length - 1];
+        local.dragPoints = last ? last.points : null;
+        if (!hasPendingEdit()) local.pendingVersion = 0;
+        // 加点 / 删点没成:下标对不上了,取消选中,免得接着改到别的点。
+        if ((local.dragPoints || points()).length !== entry.points.length)
+            local.selected = -1;
+        syncToolbar();
+        draw();
+    }
+
+    /**
+     * 拿 store 里的曲线对一次账。render() 每次调;要在眼前这份点表上接着改的入口也先调
+     * (store 先换、render 晚一帧,中间那一下不能落在过期的点表上)。曲线换了新的一份时:
+     *   · 是自己最后交的那份 ⇒ 放掉本地点表,从此画 store;
+     *   · 是自己更早交的一份 ⇒ 最新那份还在路上,继续画本地的;
+     *   · 都不是 ⇒ 别处改了曲线(撤销 / 载入工程):已受理的不再等;还没交的丢掉,
+     *     照旧交上去会用旧底子把别处的改动整表盖掉。还没拿到回执的留着,等回执定。
+     */
+    function reconcile() {
+        // =====================================================================
+        // [SL-450] **远端换版本**:回声一到就取消**任何**在飞编辑。
+        // ---------------------------------------------------------------------
+        // 为什么这一道非有不可(它不是 commit() 守卫的重复):
+        // `version_active` 未必由本地点 chip 改 —— ARMED 轻确认、另一侧实例、以及
+        // §2.1 `scvb.state` 下行推过来的增量,都从这一个口进。本地那一路已由
+        // `app.js::switchVersion()` 在**发出切换之前**调 settlePendingEdits() 关死
+        // ([SL-460] 起防抖那一发是按旧版本冲刷落地,不再丢弃);
+        // **远端那一路只能在这里、在回声到达的那一刻**关。
+        // 条件必须是 hasPendingEdit(),不能只看 `local.dragging`:
+        //   ① 它与 abortEdit() 的早退**必须共用同一组条件**(见 hasPendingEdit 注释),
+        //      各写一份会出现「闸认为有在飞、早退认为没有」的错位;
+        //   ② 两类 140ms 防抖(滚轮 / Q 滑杆),以及交了、状态还没回来的那一窗,也该被收掉。
+        // =====================================================================
+        if (hasPendingEdit() && local.pendingVersion !== activeVersion())
+            abortEdit();
+        const version = activeVersion();
+        const curve = storedCurve();
+        const seen = local.seen;
+        if (seen.version === version && seen.curve === curve) return;
+        const pts = points();
+        local.seen = { version, curve, points: pts };
+        if (seen.version !== version) {
+            local.sent = []; // 都是上一个版本的
+            return;
+        }
+        let k = local.sent.length - 1;
+        while (k >= 0 && !samePoints(local.sent[k].points, pts)) k--;
+        if (k >= 0) {
+            local.sent.splice(0, k + 1);
+        } else {
+            local.sent = local.sent.filter((s) => !s.acked);
+            if (
+                (local.dragging || local.commitTimer) &&
+                !samePoints(seen.points, pts)
+            )
+                abortEdit();
+        }
+        // 本地点表已经不在等候之列 ⇒ 放掉。正在拖的、防抖还没到点的不动。
+        if (
+            !local.dragMoved &&
+            !local.commitTimer &&
+            !local.sent.some((s) => s.points === local.dragPoints)
+        ) {
+            local.dragPoints = null;
+            if (!local.dragging) local.pendingVersion = 0;
         }
     }
 
@@ -882,13 +1037,16 @@ export function createCurveEditor(opts) {
     function select(i) {
         local.selected = i;
         syncToolbar();
-        if (i >= 0) announce(announcePoint(i, points()[i], getT()));
+        if (i >= 0) {
+            const pt = (local.dragPoints || points())[i];
+            announce(announcePoint(i, pt, getT()));
+        }
         draw();
     }
 
     // ---- 加点/删点 ---------------------------------------------------------
     function addAt(lp) {
-        const cur = points();
+        const cur = editBase();
         if (cur.length >= MAX_POINTS) {
             showHint(getT()["curve.maxPoints"] || "curve.maxPoints");
             return;
@@ -907,7 +1065,7 @@ export function createCurveEditor(opts) {
         });
         const next = addPoint(cur, newPt.angle, newPt.gain_db);
         if (!next) return;
-        commit(next, activeVersion()); // 同步路径:推表与提交同一 tick
+        submit(next);
         const idx = next.findIndex(
             (p) =>
                 p.angle === newPt.angle &&
@@ -927,9 +1085,9 @@ export function createCurveEditor(opts) {
     }
 
     function deleteAt(i) {
-        const cur = points();
+        const cur = editBase();
         if (i < 0 || i >= cur.length) return;
-        commit(removePoint(cur, i), activeVersion()); // 同步路径
+        submit(removePoint(cur, i));
         local.selected = -1;
         syncToolbar();
         draw();
@@ -937,9 +1095,9 @@ export function createCurveEditor(opts) {
 
     // ---- 中止在飞编辑([SL-450])--------------------------------------------
     /**
-     * 丢掉一切**尚未提交**的本地编辑态,让下一帧 draw()/render() 直接退回 store。
+     * 丢掉本地点表(没交的,和交了、状态还没回来的),让下一帧 draw()/render() 直接退回 store。
      *
-     * 为什么非有不可:pointerdown 把点集抄进 `local.dragPoints`,pointerup 提交的是
+     * 为什么非有不可:拖动把点集抄进 `local.dragPoints`,pointerup 提交的是
      * **那份抄本**。于是「按住不放 → Ctrl+Z → 松手」会走成:undo 把上一笔编辑撤了,
      * 紧接着那一记 pointerup 又把陈旧抄本整表写回去 —— **撤销当场被抹掉**。
      * 拖动期本来就没有声音变化,所以这件事在界面上察觉不到。
@@ -990,6 +1148,7 @@ export function createCurveEditor(opts) {
             canvas.releasePointerCapture(local.dragPointerId);
         }
         local.dragging = false; // ③
+        local.dragMoved = false;
         local.dragIndex = -1;
         local.dragPointerId = null;
         local.pendingVersion = 0;
@@ -1023,6 +1182,7 @@ export function createCurveEditor(opts) {
      * @returns {Promise<void>} 冲刷的那一发落地(或失败)后 resolve;没有在飞防抖时立即 resolve。
      */
     function flushPending() {
+        reconcile();
         let landed = Promise.resolve();
         const p = local.pendingCommit;
         if (local.commitTimer && p) {
@@ -1032,25 +1192,24 @@ export function createCurveEditor(opts) {
             landed = commit(p.next, p.srcVersion);
         }
         if (local.dragging) abortEdit();
+        // 接下来的撤销可能正好回到自己更早那次提交的样子。那不是「更早一份的回声」,
+        // 不能接着等,所以只留最后一份。
+        local.sent = local.sent.slice(-1);
         return landed;
     }
 
     /**
-     * 挂一发 140ms 防抖提交(滚轮 / Q 滑杆两处共用)。**延迟路径**:把推表那一刻的版本
+     * 上屏并挂一发 140ms 防抖提交(滚轮 / Q 滑杆两处共用)。**延迟路径**:把推表那一刻的版本
      * 一起捕获,同时写进 local.pendingVersion —— render() 的版本闸靠它认出「这份在飞
      * 编辑属于旧版本」,回声一到就把还没开火的这一发取消掉。
      */
     function armCommit(next, srcVersion) {
-        local.pendingVersion = srcVersion;
+        hold(next, srcVersion);
         local.pendingCommit = { next, srcVersion };
         clearTimeout(local.commitTimer);
         local.commitTimer = setTimeout(() => {
-            // [SL-450 复审轮 2] 开火即清零。setTimeout 返回正整数,不清的话
-            // `!!local.commitTimer` 从第一次防抖提交起**恒真** => hasPendingEdit()
-            // 永久为真 => abortEdit() 的早退再也挡不住空跑,aborts 变成「按了几次
-            // undo」而不是「中止了几次」。这是轮 1 补丁(早退 + render 闸)的副作用。
-            local.commitTimer = 0;
-            commit(next, srcVersion);
+            reconcile(); // 曲线刚被别处改了、还没轮到 render():这一发在这里作废
+            if (local.commitTimer) commit(next, srcVersion);
         }, 140);
         // [J157] 滚轮 / Q 滑杆:提交仍是这发 140ms 防抖(滚轮没有手势终点、Q 滑杆的 change 在方向键下
         // 每步都触发,防抖就是它们的「松手」);等防抖的这段时间里,音频先按预览跟上。
@@ -1144,9 +1303,13 @@ export function createCurveEditor(opts) {
         if (isWriteBlocked()) return; // [SL-499] 入口 ①:拖拽(连选中也不进 —— 工具条在只读态收起)
         const i = hitTest(e);
         if (i >= 0) {
+            if (local.dragging) abortEdit(); // 上一次拖动没等到松手
             local.dragging = true;
+            local.dragMoved = false;
+            local.dragDownX = e.clientX;
+            local.dragDownY = e.clientY;
             local.dragIndex = i;
-            local.dragPoints = points().slice();
+            // 点表的抄本等真的拖动才造(onPointerMove):只点一下不该动任何东西。
             // [SL-450] 抄本属于**哪个版本**要一起记下来:§1.17 的 setPanCurve 写的是
             // 「当前激活版本」,拖到一半换了版本再提交 = 把 V1 的点集整表写进 V2。
             // ⚠ 判据**不在这一处、也不只一处** —— UI 侧由下面**三层**挡,删掉任意一层都不等价;
@@ -1173,6 +1336,15 @@ export function createCurveEditor(opts) {
 
     function onPointerMove(e) {
         if (!local.dragging || local.dragIndex < 0) return;
+        // 位置没变的 pointermove 不算拖动(按下之后浏览器可能补发一记)。
+        if (
+            !local.dragMoved &&
+            e.clientX === local.dragDownX &&
+            e.clientY === local.dragDownY
+        )
+            return;
+        const cur = editBase();
+        if (!local.dragging) return; // 对账时发现曲线被别处改了,这次拖动作废
         const lp = logicalFromEvent(e);
         let angle = clamp(ANGLE_MIN, ANGLE_MAX, xToAngle(lp.x));
         let db = yToDb(lp.y);
@@ -1180,7 +1352,8 @@ export function createCurveEditor(opts) {
             angle = Math.round(angle * 2) / 2;
             db = Math.round(db * 10) / 10;
         }
-        const next = movePointTo(points(), local.dragIndex, angle, db);
+        const next = movePointTo(cur, local.dragIndex, angle, db);
+        local.dragMoved = true;
         local.dragPoints = next;
         draw();
         // [J157] 拖动中实时生效(节流 ≤ 20 Hz);版本取 pointerdown 那一刻记下的那一版。
@@ -1191,15 +1364,19 @@ export function createCurveEditor(opts) {
         // [SL-450] 这一行同时是「在飞拖动已被 abortEdit() 中止」的落点:中止后
         // `dragging` 已是 false,这记松手就不会再把陈旧抄本提交上去。
         if (!local.dragging) return;
+        const cur = editBase();
+        if (!local.dragging) return; // 对账时发现曲线被别处改了,这次拖动作废
+        const moved = local.dragMoved;
         // [SL-450] 取走**这份抄本所属的版本**(pointerdown 那一刻的 activeVersion),
         // 消费点守卫要拿它去核。
         // ⚠ [复审轮 5 订正] 此前这句写的是「要在下面把 **dragVersion** 清零**之前**取走」——
         // 两处都过时了:字段自复审轮 1 起已更名 `pendingVersion`;而复审轮 3 把
         // 「在 onPointerUp 里清零」整个删掉了(哨兵 0 会让版本闸在在途窗里恒真),
-        // 现在它与 `dragPoints` 一起在 `commit()` 的三条退出路径上清 ⇒ **不存在「下面那次清零」**,
+        // 现在它与 `dragPoints` 一起清(reconcile / dropRefused)⇒ **不存在「下面那次清零」**,
         // 这里取值也就没有时序上的先后要求了。留着旧理由会让人去找一个已经不在的清零点。
         const pendingVersionAtDown = local.pendingVersion;
         local.dragging = false;
+        local.dragMoved = false;
         const idx = local.dragIndex;
         local.dragIndex = -1;
         local.dragPointerId = null;
@@ -1208,9 +1385,13 @@ export function createCurveEditor(opts) {
         // `dragPoints` 仍非空 ⇒ hasPendingEdit() 为真、且 `0 !== activeVersion()`
         // (后者恒 >= 1)**恒真** ⇒ render() 的版本闸在**每一次松手后的在途窗**里开火,
         // 版本一个字都没变。后果正是 commit() 的 finally 那句注释要防的那件事:
-        // 曲线先弹回旧形状、约一拍后再跳成新的。改为在 commit() 的**三条退出路径**上
-        // 与 dragPoints 一起清。
-        const cur = points();
+        // 曲线先弹回旧形状、约一拍后再跳成新的。改为跟 dragPoints 一起清
+        // (状态回来时在 reconcile(),没受理时在 dropRefused())。
+        if (!moved) {
+            // 只点了一下:选中就够了。提交一份没变的点表会多出一步空撤销。
+            if (!hasPendingEdit()) local.pendingVersion = 0;
+            return;
+        }
         if (idx < 0 || idx >= cur.length) {
             local.dragPoints = null;
             local.pendingVersion = 0; // 这条路不会走到 commit(),就地清
@@ -1218,16 +1399,16 @@ export function createCurveEditor(opts) {
             draw();
             return;
         }
-        const target = local.dragPoints ? local.dragPoints[idx] : cur[idx];
-        const next = (local.dragPoints || cur).slice();
+        const target = cur[idx];
+        const next = cur.slice();
         // side=out 且 |angle|<5 → 自动改选 left/right 并浮条提示(05 §6.2 R2)
         if (needsSideHint(target)) {
             next[idx] = { ...target, side: resolveSide(target) };
             showHint(getT()["curve.centerSide"] || "curve.centerSide");
         }
-        // 使 commit() finally 的引用守卫(local.dragPoints === next)成立:next 是
-        // .slice() 出的新数组,必须先把 dragPoints 重新指向它,否则 finally 永远不清,
-        // 拖后 draw() 一直读旧数组(切版本不刷新 / side 改向显示错 / 键盘微调不可见)。
+        // next 是 .slice() 出的新数组,必须先把 dragPoints 重新指向它:放掉本地点表靠引用认
+        // 「交上去的就是眼前这份」,不重指就认不出来,拖后 draw() 一直读旧数组
+        // (切版本不刷新 / side 改向显示错 / 键盘微调不可见)。
         local.dragPoints = next;
         // [SL-450] **延迟路径**:这份抄本是 pointerdown 那一刻从 `pendingVersion` 记下的
         // 那一版推出来的(旧名 dragVersion,复审轮 1 已更名),中间可能已经换过版本
@@ -1240,17 +1421,31 @@ export function createCurveEditor(opts) {
     }
 
     // ---- 滚轮:bell/shelf 调 Q,cut 步进斜率档 ----------------------------------
+    /** 这一记滚轮走几格:1 = 往上一格,-1 = 往下一格,0 = 还没攒够。 */
+    function wheelStep(dy) {
+        const now = nowMs();
+        const fresh = now - local.wheelAt > WHEEL_GAP_MS;
+        local.wheelAt = now;
+        if (!dy) return 0; // 横向滚动
+        if (fresh || local.wheelAcc * dy < 0) local.wheelAcc = 0;
+        local.wheelAcc += dy;
+        if (!fresh && Math.abs(local.wheelAcc) < WHEEL_STEP_PX) return 0;
+        local.wheelAcc = 0;
+        return dy < 0 ? 1 : -1;
+    }
+
     function onWheel(e) {
         if (isWriteBlocked()) return; // [SL-499] 入口 ③:滚轮(不 preventDefault,滚轮照常滚页面)
-        if (local.selected >= points().length) local.selected = -1;
+        const cur = editBase();
+        if (local.selected >= cur.length) local.selected = -1;
         if (local.selected < 0) return;
         e.preventDefault();
-        const cur = points();
+        const dir = wheelStep(e.deltaY);
+        if (dir === 0) return;
         const idx = local.selected;
         const pt = cur[idx];
         let next;
         if (pt.shape === "cut") {
-            const dir = e.deltaY < 0 ? 1 : -1;
             const i = SLOPES.indexOf(Math.round(pt.q));
             const ni = clamp(
                 0,
@@ -1259,19 +1454,19 @@ export function createCurveEditor(opts) {
             );
             next = updatePoint(cur, idx, { q: SLOPES[ni] });
         } else {
-            const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+            const factor = dir > 0 ? 1.12 : 1 / 1.12;
             const q = clamp(Q_RANGE.min, Q_RANGE.max, pt.q * factor);
             next = updatePoint(cur, idx, { q });
         }
-        local.dragPoints = next;
+        if (samePoints(next, cur)) return; // 已经到头
+        armCommit(next, activeVersion()); // [SL-450] 延迟路径,见 armCommit
         syncToolbar();
         draw();
-        armCommit(next, activeVersion()); // [SL-450] 延迟路径,见 armCommit
     }
 
     // ---- 键盘 -------------------------------------------------------------
     function onKeyDown(e) {
-        const cur = points();
+        const cur = editBase();
         const n = cur.length;
 
         // Esc:取消选中(键盘可退出编辑态)
@@ -1346,7 +1541,7 @@ export function createCurveEditor(opts) {
         }
         e.preventDefault();
         const next = movePointTo(cur, idx, angle, db);
-        commit(next, activeVersion()); // 同步路径(键盘微调:推表与提交同一 tick)
+        submit(next);
         local.selected = idx;
         syncToolbar();
         draw();
@@ -1355,6 +1550,15 @@ export function createCurveEditor(opts) {
 
     // ---- 工具条(深色玻璃,选中点弹出)---------------------------------------
     let _toolbar = null;
+
+    /**
+     * 按钮的读屏名,带上组名(「斜率 12 dB/oct」)。组名只挂在外层 group 上不够:
+     * VoiceOver 逐个移到按钮时不一定念分组。
+     */
+    function nameWithGroup(groupKey, fallback, text) {
+        return (getT()[groupKey] || fallback) + " " + text;
+    }
+
     function buildToolbar() {
         if (!card || typeof document === "undefined") return null;
         const bar = document.createElement("div");
@@ -1379,6 +1583,10 @@ export function createCurveEditor(opts) {
             b.className = "curve-toolbar__opt";
             b.setAttribute("data-curve-shape", s);
             b.textContent = getT()["curve.shape." + s] || s;
+            b.setAttribute(
+                "aria-label",
+                nameWithGroup("curve.shapeGroup", "shape", b.textContent),
+            );
             b.addEventListener("click", () => setShape(s));
             shapeGroup.appendChild(b);
         }
@@ -1399,6 +1607,10 @@ export function createCurveEditor(opts) {
             b.className = "curve-toolbar__opt";
             b.setAttribute("data-curve-side", s);
             b.textContent = getT()["curve.side." + s] || s;
+            b.setAttribute(
+                "aria-label",
+                nameWithGroup("curve.sideGroup", "side", b.textContent),
+            );
             b.addEventListener("click", () => setSide(s));
             sideGroup.appendChild(b);
         }
@@ -1426,11 +1638,14 @@ export function createCurveEditor(opts) {
             b.type = "button";
             b.className = "curve-toolbar__opt";
             b.setAttribute("data-curve-slope", s);
-            // 紧凑纯数字标签;全称 "N dB/oct" 走 title/aria-label(a11y + hover 提示)
+            // 紧凑纯数字标签;全称 "N dB/oct" 走 title(hover 提示),读屏名再加上组名
             const full = getT()["curve.slope.opt" + s] || s + " dB/oct";
             b.textContent = String(s);
             b.title = full;
-            b.setAttribute("aria-label", full);
+            b.setAttribute(
+                "aria-label",
+                nameWithGroup("curve.slopeLabel", "slope", full),
+            );
             b.addEventListener("click", () => setSlope(s));
             slopeGroup.appendChild(b);
         }
@@ -1450,18 +1665,17 @@ export function createCurveEditor(opts) {
         qSlider.setAttribute("aria-label", getT()["curve.qLabel"] || "Q");
         qSlider.addEventListener("input", () => {
             const v = Number(qSlider.value);
-            if (!Number.isFinite(v) || local.selected < 0) return;
-            const cur = points();
-            if (local.selected >= cur.length) return;
+            const cur = editBase();
+            if (!Number.isFinite(v) || !cur[local.selected]) return;
             const next = updatePoint(cur, local.selected, { q: v });
-            local.dragPoints = next;
+            if (samePoints(next, cur)) return;
+            armCommit(next, activeVersion()); // [SL-450] 延迟路径,同滚轮
             // ① 立即写 qRead(不等 syncToolbar、不等 store 回显)
             if (_toolbar && _toolbar.qRead) {
                 _toolbar.qRead.textContent = qLabel(v);
             }
             syncToolbar();
             draw();
-            armCommit(next, activeVersion()); // [SL-450] 延迟路径,同滚轮
         });
         const qRead = document.createElement("span");
         qRead.className = "curve-toolbar__q-read sc-num";
@@ -1495,45 +1709,46 @@ export function createCurveEditor(opts) {
     }
 
     function setShape(s) {
-        if (!SHAPES.includes(s) || local.selected < 0) return;
-        const cur = points();
+        const cur = editBase();
         const idx = local.selected;
         const pt = cur[idx];
+        if (!SHAPES.includes(s) || !pt) return;
         const patch = { shape: s };
         // shape 切换时回填默认档:→cut 用默认斜率 12;→bell/shelf 用默认 Q 1
         if (s === "cut" && !SLOPES.includes(Math.round(pt.q)))
             patch.q = DEFAULT_SLOPE;
         else if (s !== "cut" && (pt.q < Q_RANGE.min || pt.q > Q_RANGE.max))
             patch.q = DEFAULT_Q;
+        if (s === pt.shape && patch.q === undefined) return; // 已经是这个形状
         const next = updatePoint(cur, idx, patch);
         // shape→shelf/cut 且 side=out 且 |angle|<5 → 自动改选方向 + 浮条
         if (needsSideHint(next[idx])) {
             next[idx] = { ...next[idx], side: resolveSide(next[idx]) };
             showHint(getT()["curve.centerSide"] || "curve.centerSide");
         }
-        commit(next, activeVersion()); // 同步路径(工具条:推表与提交同一 tick)
+        submit(next);
         syncToolbar();
         draw();
         announce(announcePoint(idx, next[idx], getT()));
     }
 
     function setSide(s) {
-        if (!SIDES.includes(s) || local.selected < 0) return;
-        const cur = points();
+        const cur = editBase();
         const idx = local.selected;
+        if (!SIDES.includes(s) || !cur[idx]) return;
         const next = updatePoint(cur, idx, { side: s });
-        commit(next, activeVersion()); // 同步路径(工具条:推表与提交同一 tick)
+        submit(next);
         syncToolbar();
         draw();
         announce(announcePoint(idx, next[idx], getT()));
     }
 
     function setSlope(s) {
-        if (!SLOPES.includes(s) || local.selected < 0) return;
-        const cur = points();
+        const cur = editBase();
         const idx = local.selected;
+        if (!SLOPES.includes(s) || !cur[idx]) return;
         const next = updatePoint(cur, idx, { q: s });
-        commit(next, activeVersion()); // 同步路径(工具条:推表与提交同一 tick)
+        submit(next);
         syncToolbar();
         draw();
         announce(announcePoint(idx, next[idx], getT()));
@@ -1624,47 +1839,18 @@ export function createCurveEditor(opts) {
 
     // ---- 对外 render(app.js 每次 render() 时调;读 store 后重绘)-------------
     function render() {
-        // =====================================================================
-        // [SL-450] **远端换版本**:回声一到就取消**任何**在飞编辑。
-        // ---------------------------------------------------------------------
-        // 条件原本是 `local.dragging` —— 只盖住拖动那一条,两条 140ms 防抖路径
-        // (滚轮 / Q 滑杆)它看不见。复审轮 1 放宽到 `hasPendingEdit()`。
-        //
-        // 为什么这一道非有不可(它不是 commit() 守卫的重复):
-        // `version_active` 未必由本地点 chip 改 —— ARMED 轻确认、另一侧实例、以及
-        // §2.1 `scvb.state` 下行推过来的增量,都从这一个口进。本地那一路已由
-        // `app.js::switchVersion()` 在**发出切换之前**调 settlePendingEdits() 关死
-        // ([SL-460] 起防抖那一发是按旧版本冲刷落地,不再丢弃);
-        // **远端那一路只能在这里、在回声到达的那一刻**关。
-        //
-        // ⚠ [复审轮 3 订正] 这里原先写着「把条件退回 `local.dragging` 不会有任何用例
-        // 变红,那半边造不出确定性输入」——**那句话现在是假的,已删**。
-        // 当时的真因不是「造不出输入」,而是 **mock 的桥是纯微任务解析、在途窗几乎不
-        // 存在**(`(name) => async (...args) => mock[name](...args)`,await 回来不跨宏任务)。
-        // ⑧ 把 mock 的 setPanCurve 包成跨宏任务之后那个窗真的有了,删除式 C8 当场转红
-        // (红在 (k10):在途窗里真换版本 ⇒ 闸必须照常开火)。
-        // ⇒ 教训:**「钉不住」往往只是尺子还没造出来,不等于不可达。** 下这个结论之前
-        // 先问一句「我的夹具有没有把那个时间窗做出来」。
-        // 放宽本身的两个理由不变:
-        //   ① 它与 abortEdit() 的早退**必须共用同一组条件**(见 hasPendingEdit 注释),
-        //      各写一份会出现「闸认为有在飞、早退认为没有」的错位;
-        //   ② `dragPoints` 非空而 `commitTimer` 已清的那一窗(提交在途)也该被收掉。
-        // =====================================================================
-        if (hasPendingEdit() && local.pendingVersion !== activeVersion())
-            abortEdit();
-        // [SL-499] 只读位翻转:收起 / 恢复工具条,并给卡片挂禁用态(光标 + aria)。
+        reconcile();
+        // [SL-499] 只读位翻转:给卡片挂禁用态(光标 + aria)。工具条的收起在 syncToolbar()。
         const ro = isWriteBlocked();
         if (ro !== local.readOnlySeen) {
             local.readOnlySeen = ro;
             if (card) card.setAttribute("data-readonly", ro ? "1" : "0");
             canvas.setAttribute("aria-disabled", String(ro));
-            syncToolbar();
         }
-        const cur = points();
-        if (local.selected >= cur.length) {
+        if (local.selected >= (local.dragPoints || points()).length)
             local.selected = -1;
-            syncToolbar();
-        }
+        // 工具条跟着点表走,撤销 / 重做 / 换版本之后也不例外:这些路径只会走到这里。
+        syncToolbar();
         draw();
         if (_toolbar) {
             for (const b of _toolbar.bar.querySelectorAll(
@@ -1672,12 +1858,20 @@ export function createCurveEditor(opts) {
             )) {
                 const s = b.getAttribute("data-curve-shape");
                 b.textContent = getT()["curve.shape." + s] || s;
+                b.setAttribute(
+                    "aria-label",
+                    nameWithGroup("curve.shapeGroup", "shape", b.textContent),
+                );
             }
             for (const b of _toolbar.bar.querySelectorAll(
                 "[data-curve-side]",
             )) {
                 const s = b.getAttribute("data-curve-side");
                 b.textContent = getT()["curve.side." + s] || s;
+                b.setAttribute(
+                    "aria-label",
+                    nameWithGroup("curve.sideGroup", "side", b.textContent),
+                );
             }
             // [rc-misc i] 两组的 aria-label 与按钮文字同一时机重刷(切语言即生效)。
             for (const g of _toolbar.bar.querySelectorAll(
@@ -1701,7 +1895,10 @@ export function createCurveEditor(opts) {
                 const s = b.getAttribute("data-curve-slope");
                 const full = getT()["curve.slope.opt" + s] || s + " dB/oct";
                 b.title = full;
-                b.setAttribute("aria-label", full);
+                b.setAttribute(
+                    "aria-label",
+                    nameWithGroup("curve.slopeLabel", "slope", full),
+                );
             }
             const si = _toolbar.bar.querySelector("[data-curve-side-info]");
             if (si) {

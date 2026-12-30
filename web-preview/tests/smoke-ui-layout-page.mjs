@@ -1079,6 +1079,45 @@ async function dismissOverlays() {
     await sleep(250);
 }
 
+const RULE_REFS = (sel) =>
+    IN(`return Array.from(d.querySelectorAll(${JSON.stringify(sel)})).map((n) => ({
+            text: n.textContent,
+            refs: Array.from(n.querySelectorAll(".guide-rule__ref")).map((r) => ({
+                text: r.textContent,
+                lines: r.getClientRects().length,
+            })),
+        }));`);
+
+function assertRuleRefs(rows, lang, label) {
+    const want = Array.from(
+        { length: 9 },
+        (_, i) => DICT[lang]["guide.rule" + (i + 1)],
+    );
+    if (
+        !check(
+            JSON.stringify((rows || []).map((r) => r.text)) ===
+                JSON.stringify(want),
+            `${label}:九条文字逐字等于词条`,
+        )
+    )
+        return;
+    const tails = want.map((s) => /\([^()]*ADR-[^()]*\)$/.exec(s)?.[0] ?? null);
+    check(
+        tails.some(Boolean) &&
+            rows.every((r, i) =>
+                tails[i]
+                    ? r.refs.length === 1 && r.refs[0].text === tails[i]
+                    : r.refs.length === 0,
+            ),
+        `${label}:句末编号各包成一个 span`,
+    );
+    const lines = rows.flatMap((r) => r.refs.map((x) => x.lines));
+    check(
+        lines.length > 0 && lines.every((n) => n === 1),
+        `${label}:每个编号只占一个行框(实得 ${JSON.stringify(lines)})`,
+    );
+}
+
 // =============================================================================
 // 主流程
 // =============================================================================
@@ -2953,6 +2992,19 @@ try {
                 JSON.stringify(names) === JSON.stringify(wantNames),
                 `${lang}:曲线画布与斜率组的 aria-label 已翻(实得 ${JSON.stringify(names)})`,
             );
+            // 读屏不一定念分组名,四个斜率按钮自己的名字要带「斜率」。
+            const slopes = await evaluate(
+                IN(`return Array.from(d.querySelectorAll("[data-curve-slope]"))
+                        .map((n) => n.getAttribute("aria-label"));`),
+            );
+            check(
+                Array.isArray(slopes) &&
+                    slopes.length === 4 &&
+                    slopes.every((s) =>
+                        String(s).startsWith(wantNames[1] + " "),
+                    ),
+                `${lang}:斜率按钮的 aria-label 带组名(实得 ${JSON.stringify(slopes)})`,
+            );
         }
         // [rc-misc h] 点 header 连接 pill 跳 Tab2(05 §2.0 第 1 行);真点击、读页面 data-tab。
         check(await click("header-conn-pill"), `${lang}:连接 pill 可点`);
@@ -2995,6 +3047,47 @@ try {
             assertScopeNote(t, lang);
         }
         assertClean(`ask/${lang}`);
+    }
+
+    // =========================================================== E2. 红字编号
+    // 九条红字句末的「(ADR-…)」在引导页与设置页都只占一个行框;整条文字逐字等于词条。
+    for (const lang of LANGS) {
+        newBucket(`guide-ref/${lang}`);
+        await cdp.send("Page.navigate", {
+            url: `${base}/web-preview/output.html?scenario=first-run`,
+        });
+        check(
+            await waitFor(
+                IN(`const n = gb("guide-overlay-rules");
+                    return !!n && n.children.length === 9;`),
+            ),
+            `${lang}:引导页九条已渲染`,
+        );
+        check(await switchLangOutput(lang), `${lang}:语言胶囊可点`);
+        await sleep(400);
+        assertRuleRefs(
+            await evaluate(RULE_REFS(`[data-gb="guide-overlay-rules"] > li`)),
+            lang,
+            `${lang}/引导页`,
+        );
+        await dismissOverlays();
+        await click("tabnav-settings");
+        await sleep(300);
+        check(
+            await click("settings-guideblock-expand"),
+            `${lang}:设置页「查看全部九条」可点`,
+        );
+        await sleep(200);
+        assertRuleRefs(
+            await evaluate(
+                RULE_REFS(
+                    '[data-gb="settings-guideblock-rules-list"] li > span[data-t]',
+                ),
+            ),
+            lang,
+            `${lang}/设置页`,
+        );
+        assertClean(`guide-ref/${lang}`);
     }
 
     // =========================================================== F. SL-374

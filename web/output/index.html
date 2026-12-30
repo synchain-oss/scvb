@@ -1746,13 +1746,20 @@
             .traj-stage__follow:hover {
                 background: rgba(var(--wh), 0.9);
             }
+            /* 居中的带底色小块:背后的 0 线与时间竖线不穿字 */
             .traj-stage__empty {
                 position: absolute;
                 inset: 0;
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                padding: 0 var(--sp-16);
+                width: fit-content;
+                height: fit-content;
+                max-width: calc(100% - 2 * var(--sp-16));
+                margin: auto;
+                padding: var(--sp-5) var(--sp-12);
+                border-radius: var(--r-pill);
+                background: rgba(var(--wh), 0.92);
                 text-align: center;
                 font-size: var(--fs-115);
                 color: var(--txt-4);
@@ -5158,6 +5165,10 @@
                 display: flex;
                 flex-direction: column;
                 gap: var(--sp-4);
+            }
+            /* 红字句末的「(ADR-…)」整段不拆行(引导页与设置页共用,见 shared/guide-ref.js) */
+            .guide-rule__ref {
+                white-space: nowrap;
             }
 
             /* ---- 缩放 10 秒防呆确认(卡片层单例;.sc-scrim 已给 position:absolute;inset:0)---- */
