@@ -456,6 +456,39 @@ TEST_CASE("AUTH-SMOOTH-3 版本切换 30ms(新快照发布)", "[authority][smoot
     REQUIRE(f.arbiter.panSmoother(0).getCurrentValue() == Approx(-50.0f).margin(1e-4));
 }
 
+// 总线直通期间 processBlock 不被调用,平滑器停在上一次播放的值上;起播第 0 个样本就要换成混音时,先把它们硬置位到新目标。
+// 反向 = snapNextBlock 什么都不做 ⇒ 声像从 +50 滑过来;不关换表淡入窗口 ⇒ 最后一条红。
+TEST_CASE("AUTH-SMOOTH-6 snapNextBlock:下一块硬置位到当时的目标", "[authority][smooth][earlystart]")
+{
+    ArbiterFixture f;
+    f.arbiter.prepare(kFs);
+    f.curves[0] = std::make_shared<scvb::CurveEvaluator>(constCurve(50.0, -3.0));
+    f.bind(std::make_shared<scvb::PanCurveLut>());
+    (void)f.arbiter.processBlock(true, 0.0);
+    advance(f.arbiter, 8);
+    REQUIRE(f.arbiter.panSmoother(0).getCurrentValue() == Approx(50.0f).margin(1e-6));
+
+    f.bind(std::make_shared<scvb::PanCurveLut>());
+    (void)f.arbiter.processBlock(true, 0.0);
+    REQUIRE(f.arbiter.panCurveXfadeRemaining() > 0); // 停下的那一刻换表淡入还没走完
+
+    f.curves[0] = std::make_shared<scvb::CurveEvaluator>(constCurve(-40.0, -9.0));
+    f.bind(std::make_shared<scvb::PanCurveLut>());
+    f.arbiter.snapNextBlock();
+    (void)f.arbiter.processBlock(true, 0.0);
+    const auto first = f.arbiter.nextSample();
+    CHECK(first[0].pan == Approx(-40.0f).margin(1e-6));
+    CHECK(first[0].volDb == Approx(-9.0f).margin(1e-6));
+    CHECK_FALSE(f.arbiter.panSmoother(0).isSmoothing());
+    CHECK(f.arbiter.panCurveXfadeRemaining() == 0);
+
+    // 只管一块:之后的变化照旧平滑。
+    f.curves[0] = std::make_shared<scvb::CurveEvaluator>(constCurve(20.0, -9.0));
+    f.bind(std::make_shared<scvb::PanCurveLut>());
+    (void)f.arbiter.processBlock(true, 0.0);
+    CHECK(std::fabs(f.arbiter.nextSample()[0].pan - (-40.0f)) < 1.0f);
+}
+
 TEST_CASE("AUTH-SMOOTH-4 LinearSmoother 直接语义(零跳变/落靶/换档不重置)", "[authority][smooth]")
 {
     scvb::dsp::LinearSmoother s;

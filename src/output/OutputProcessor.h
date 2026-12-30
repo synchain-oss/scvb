@@ -1183,6 +1183,20 @@ private:
     // 停滞)为止。见 renderSpan 里那一段的注释。[A] 独占;prepareToPlay 与 renderSpan 的两条早退清它。
     bool stalledRawLatched_ = false;
     bool busTargetMix_ = false; // [A] 总线已经在往混音走(renderBus 记,prepareToPlay 清)
+    // [A] 起播时先接(OutputSession::noteEarlyStart)用:上一块输出的总线是不是静音(≤ kStalledBusAudibleFloor)。是的话前面
+    // 没有声音可接,第一块直接到位;不是就走 80 ms 总线交叉。每块块尾记,prepareToPlay 清成「不是」。
+    bool lastBusSilent_ = false;
+    // [A] 块首,noteBlockTransport 之后。
+    void noteEarlyStart(bool playing, bool haveTime, int64_t t0, int total) noexcept;
+    void noteBusOutput(const juce::AudioBuffer<float>& buffer) noexcept; // [A] 块尾
+    // [A] 先接的这一组这一段是不是都读到了(读进 trackBuf_,同一段不能再读第二遍)。tried / ok = 试过 / 读到的轨。
+    struct EarlyRead
+    {
+        scvb::u32 tried = 0;
+        scvb::u32 ok = 0;
+        bool complete = false;
+    };
+    EarlyRead readEarlyGroup(scvb::u32 mask, int n, int64_t t0) noexcept;
 
     // [M] 状态。
     uint64_t lastHeartbeatMs_ = 0;

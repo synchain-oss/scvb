@@ -163,6 +163,26 @@ int64_t ShmRingMixSource::leadHiRef() const noexcept
     return leadCur_.samples > 0 ? leadCur_.hi : -1;
 }
 
+ShmRingMixSource::EarlyHead ShmRingMixSource::earlyHead(int64_t t0, int n, int64_t hostBlockEnd,
+                                                        bool blockOnly) const noexcept
+{
+    const AudioRingBinding* b = binding_.load(std::memory_order_acquire);
+    if (b == nullptr || !b->bound || b->header == nullptr)
+    {
+        return EarlyHead::kBehind;
+    }
+    const u64 e = b->header->epoch.load(std::memory_order_acquire);
+    const int64_t w = asPos(b->header->write_head_samples.load(std::memory_order_acquire));
+    if (w < t0 + n)
+    {
+        return EarlyHead::kBehind;
+    }
+    // 提前量取 read() 换代之后会用的那一份:上一代的测量在 newGeneration 里才收尾。
+    const int64_t lead = leadCur_.samples > 0 && e != gen_ ? leadCur_.hi : leadHiRef();
+    const int64_t slack = std::max<int64_t>(hostBlockEnd - (t0 + n), 0);
+    return w - t0 <= std::max<int64_t>(blockOnly ? 0 : lead, n) + slack ? EarlyHead::kReady : EarlyHead::kAhead;
+}
+
 bool ShmRingMixSource::layoutCurrent() const noexcept
 {
     const AudioRingBinding* b = binding_.load(std::memory_order_acquire);
@@ -324,7 +344,9 @@ void ShmRingMixSource::newGeneration(u64 e, int64_t w, bool flux, bool jumped, b
     // 规则 3 首句:观测到换代时先把当前窗降为上一代窗。条件:正好隔一代、当前窗已锚定且非空、
     // 写头不是 0(几何改写的旧数据不能再读),外加这次观测与上一次之间读方没有跳、也没有漏读 ——
     // 否则新一代在首次观测之前写了多少无从界定,别名判据做不了。
-    const bool demote = had && d == 1 && curAnchored_ && curHi_ > curVf_ && w > 0 && !jumped && !skipped;
+    // 先接窗口里读到第一块之前也不降:那是这次起播之前的内容(见 setEarlyStart)。
+    const bool demote =
+        had && d == 1 && curAnchored_ && curHi_ > curVf_ && w > 0 && !jumped && !skipped && (!earlyStart_ || earlyGot_);
     if (demote)
     {
         // 上一代在最后一次被观测之后最多又写了一个步长(没观测到的尾段),它会覆盖
@@ -472,7 +494,7 @@ void ShmRingMixSource::sameGeneration(int64_t w, bool flux, bool jumped, bool sk
     else
     {
         const int64_t step = w - lastW_;
-        if (!startWindow_) // 起播那一下的突发不算写方的常态,不带进下一代的上界。提前量同理,见 read 末尾。
+        if (!startQuiet()) // 起播那一下的突发不算写方的常态,不带进下一代的上界。提前量同理,见 read 末尾。
         {
             stepMaxCur_ = std::max(stepMaxCur_, step);
             stepMinCur_ = stepMinCur_ > 0 ? std::min(stepMinCur_, step) : step;
@@ -495,7 +517,12 @@ void ShmRingMixSource::tryAnchor(int64_t t0, int64_t w, int n, int64_t slack, in
     const bool syncRule = jumpedAtGenStart_;
     const bool deferredRule = jumpedInGen_ && !jumpedAtGenStart_;
     const bool startSync = startWindow_ && syncRule && genBacklog_ < 2; // 见 setStartWindow(每代只用一次由下面那道门管)
-    const int64_t lim = startSync ? -1 : anchorLeadRef();
+    // 先接窗口:没量过提前量就按一块算,不退到一个环长;读到第一块之前,同步规则不要求写头已确认、也不怕隔代。
+    // 「写方这次起播写过」由 OutputSession 证明过了,见 setEarlyStart。
+    const bool earlySync = earlyStart_ && !earlyGot_ && syncRule;
+    const int64_t lim = startSync     ? -1
+                        : earlyStart_ ? std::max<int64_t>(earlyBlockOnly_ ? 0 : leadHiRef(), n)
+                                      : anchorLeadRef();
     const bool near = t0 <= w && (w - t0) <= (lim >= 0 ? lim : ring) + slack;
     // 锁步 = 上一代里写头从不领先读方超过一块(写方一次产出或读方一块,取大者),且曾恰好停在读方块尾。
     // 两条都要:写方领先时停调,读方追上冻住的写头那几块里「停在块尾」也会成立(那是追上,不是锁步)。
@@ -506,7 +533,8 @@ void ShmRingMixSource::tryAnchor(int64_t t0, int64_t w, int n, int64_t slack, in
     // 规则 3 同步规则(读方在首次看到本代的那一块也跳了)与规则 4 推迟锚定(写方单独换代之后,读方
     // 第一次自己跳变):锚在读方自己的跳变落点之后的当前位置。每代只用一次 —— 读方之后的跳变与写方
     // 本代起点无关。积压了 ≥2 代时(中间有没见过的代),非锁步的写方先等写头确认是本代的再判(R3)。
-    if ((syncRule || deferredRule) && !syncUsed_ && near && (genBacklog_ < 2 || headConfirmed_ || lockstep))
+    if ((syncRule || deferredRule) && !syncUsed_ && near &&
+        (genBacklog_ < 2 || headConfirmed_ || lockstep || earlySync))
     {
         if (!curAnchored_)
         {
@@ -693,7 +721,7 @@ void ShmRingMixSource::countFailure(int64_t t0, int64_t t1, int64_t w, int64_t g
     // 只有一个写头采样,判不出写方是在推进还是冻着,等下一块再比。本代还没在当前窗里读到过数据
     // (primed 之前)的失败这里不计 —— 空环 / 起播瞬间 / 宿主先渲染 Output / 换代交接中(ADR-002);
     // [A-6] 唯一的例外是同一段失败持续超过宽限(H3,见本函数末尾与头注「持续读不到」)。
-    if (startWindow_)
+    if (startQuiet())
     {
         handoverLossCount_.fetch_add(1, std::memory_order_relaxed); // 不计,也不给窗口之后留痕迹,见 setStartWindow
         return;
@@ -1021,11 +1049,12 @@ bool ShmRingMixSource::read(int64_t t0, float* dst, int n, u64 readerEpoch, int6
         return false;
     }
 
-    if (c.curLen > 0 && !startWindow_)
+    earlyGot_ = earlyStart_;
+    if (c.curLen > 0 && !startQuiet())
     {
         primed_ = true; // 本代已在当前窗里确有可读数据,此后当前窗里的失败即真缺口
     }
-    if (c.curLen == n && !startWindow_)
+    if (c.curLen == n && !startQuiet())
     {
         // 整块都在当前窗里:量一次「写头相对读方」的提前量(同步规则 / 锁步判别的尺子)。
         const int64_t ahead = w - t0;

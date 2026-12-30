@@ -170,6 +170,9 @@ public:
     // 音频线程:前进平滑器。
     std::array<scvb::engine::DspArbiter::TrackValues, kNumTracks> nextSample();
 
+    // 音频线程:下一次 processBlock 硬置位,见 DspArbiter::snapNextBlock。
+    void snapNextBlock() noexcept { m_arbiter.snapNextBlock(); }
+
     const scvb::engine::DspArbiter& arbiter() const { return m_arbiter; }
 
 private:

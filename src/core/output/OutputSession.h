@@ -183,21 +183,53 @@ public:
     // injectMask 最后读:[M] 在读的中间放行了这些轨的话,它们就不再算 startOnly。
     // handoff = startOnly 里由 mutedHandoff 带进来的那些(起播判定也通过的不算):总线上还听得见原声时,只靠它们不换总线
     // (见 OutputProcessor::renderSpan)。
+    // early = startOnly 里由 noteEarlyStart 带进来的那些:Input 可能还直通,总线上有原声是正常的,不算 handoff。
+    // earlyTaken() 之前它们只是候选,要整组都读到才算数(renderSpan 管);这时别的路径也带进了轨,或者有一条刚被判不可达,
+    // 整组就不作数。
     struct RealtimeInject
     {
         u32 inject;
         u32 startOnly;
         u32 handoff;
+        u32 early;
     };
     RealtimeInject realtimeInject() const noexcept
     {
         const u32 start = startReachable();
         const u32 handoff = mutedHandoff();
+        const u32 reachableEarly = earlyMask_ & reachableMask_.load(std::memory_order_acquire);
         const u32 published = injectMask();
-        return {published | start | handoff, (start | handoff) & ~published, handoff & ~start & ~published};
+        const bool whole = (published | start | handoff) == 0 && reachableEarly == earlyMask_;
+        const u32 early = earlyTaken_ || whole ? reachableEarly : 0;
+        return {published | start | handoff | early, (start | handoff | early) & ~published,
+                handoff & ~start & ~early & ~published, early & ~published};
     }
     u32 realtimeInjectMask() const noexcept { return realtimeInject().inject; }
     u32 startOnlyMask() const noexcept { return realtimeInject().startOnly; }
+
+    // [A] 起播时先接:停着超过 5 秒滞回之后 Input 都在直通,走带一起要等 [M] 置位、Input 静音才接上,这段是原声
+    // (KI-21;宿主渲染比实时快又不报离线的话按倍速放大,LUNA 离线导出约 0.8 s)。Output 整条替换总线,Input 直通的原声不会
+    // 和混音叠加,所以只要能确认环里这一块就是写方这一次起播刚写的,就不用等。判据见 OutputSession.cpp 的实现注释。
+    // 每块开头、noteBlockTransport 之后调一次(旁路路径也调)。
+    struct EarlyStartBlock
+    {
+        bool playing = false;
+        bool haveTime = false;
+        int64_t t0 = 0;
+        int total = 0; // 宿主这一块的长度
+        int span = 0; // 其中第一段(超长块分段渲染)
+        u32 enabled = 0; // 面板开着的轨
+    };
+    void noteEarlyStart(const EarlyStartBlock& b) noexcept;
+    bool earlyTaken() const noexcept { return earlyTaken_; }
+    // 这一块是这次起播的第一块。
+    bool earlyFirstBlock() const noexcept { return earlyFirstBlock_; }
+    // 整组这一块都读到了,换总线。从这里起它们和已经放行的轨一样混,直到 [M] 逐轨放行。
+    void takeEarlyStart() noexcept { earlyTaken_ = earlyMask_ != 0; }
+    // 这次起播不再先接(别的路径已经带进了轨,或者先接的都放行了),读方的先接窗口一并关掉。
+    void dropEarlyStart() noexcept;
+    // 这一块没能先接的第一条原因(diag::earlyWhyCode;0 = 没有不满足的)。
+    u32 earlyWhy() const noexcept { return earlyWhy_; }
     // [A] 起播那一刻的现场,只给诊断行(diag/StreamLog.h 的 play-start),不参与判定。装了日志才调,每块一次:
     // started = 这一块是一次新的起播,这时才填 out;别的块只记下各轨的代,起播时好看出写方换没换代。
     void sampleStartScene(bool started, int64_t t0, diag::PlayStartScene& out) noexcept;
@@ -369,6 +401,16 @@ private:
     }
     // [A] [M] 已经置了 connected 位、这一组又全部静音了:这一块就能读的轨。判据见 OutputSession.cpp。
     u32 mutedHandoff() const noexcept;
+    // [A] 某一块开头看到的各轨的代。ring = 当时的绑定(空 = 没绑上):绑定换过就不是同一条环的代,不能比。绑定对象由
+    // sources_ 保活到进程结束,地址不会复用,只比指针、不解引用。
+    struct EarlyEpochs
+    {
+        bool valid = false;
+        int64_t t0 = 0;
+        std::array<const AudioRingBinding*, kMaxChannels> ring{};
+        std::array<u64, kMaxChannels> epoch{};
+    };
+    u32 earlyStartVerdict(const EarlyStartBlock& b, const EarlyEpochs& now) noexcept;
     void refreshGlobalInfo(u64 nowMs);
     void consumeCommands(u64 nowMs);
 
@@ -433,6 +475,26 @@ private:
     std::atomic<u32> startMask_{0};
     bool startWindowOpen_ = false; // 只有 [A]:mixSource 的起播窗口现在开着
     std::array<u64, kMaxChannels> sceneEpoch_{}; // 只有 [A]:sampleStartScene 上一块看到的代
+    // 起播时先接(noteEarlyStart)。下面全部只有 [A] 碰;[M] 要让它们作废(prepare / changeGroup / release)只加 startGen_,
+    // [A] 每块开头看一眼,变了就自己清:setStateInformation 会在音频运行时走到 prepare,两边不能写同一个量。
+    std::atomic<u32> startGen_{0};
+    static_assert(std::atomic<u32>::is_always_lock_free);
+    u32 earlyGen_ = 0;
+    bool earlyRunning_ = false; // 上一块在跑
+    bool earlyMoved_ = false; // 上一块没在跑,位置却挪了
+    bool earlyHasPos_ = false;
+    int64_t earlyLast_ = 0; // 上一块的位置与它的尾
+    int64_t earlyNext_ = 0;
+    EarlyEpochs earlySeen_; // 上一块看到的
+    EarlyEpochs earlyBeforeMove_; // 上一块挪了位置时,挪之前那一块看到的
+    EarlyEpochs earlyBase_; // 这次起播的基线,起播时定格
+    int64_t earlyRunT0_ = 0;
+    bool earlyRunOpen_ = false;
+    bool earlyFirstBlock_ = false;
+    bool earlyTaken_ = false;
+    u32 earlyMask_ = 0;
+    u32 earlyWindows_ = 0; // 读方的先接窗口开着的轨
+    u32 earlyWhy_ = 0;
     // [A] 第一块判定用:这次 prepare 的时刻(音频线程没有时钟,心跳新鲜度按它算)与采样率。
     std::atomic<u64> preparedAtMs_{0};
     std::atomic<u32> preparedSampleRate_{0};

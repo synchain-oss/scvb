@@ -97,6 +97,18 @@ public:
     // 音频线程:每 block 算 raw 目标、检测切换并 arm 平滑。返回 raw(未平滑)目标。
     std::array<TrackValues, kNumTracks> processBlock(bool engineAuthority, double tSec);
 
+    // 音频线程:下一次 processBlock 按首块处理 —— 声像 / 音量 / 宽度硬置位到当时的目标,不从旧值滑。混音这一刻还听不见
+    // (总线全是原声、也没有正在淡出的轨)、马上要同块接上时才调:总线直通期间本类不被调用,平滑器停在上一次播放的值上,
+    // 不重置的话接上之后头 10 ms(换过版本 / 冻结 / 主唱是 30 ms)声像和音量是错的。
+    // 只清「已初始化」与换表淡入窗口;快照的回收记账(m_prevSnapshot* / m_oldestHeldSeq)不动。
+    void snapNextBlock() noexcept
+    {
+        m_initialized = false;
+        m_xfadeRemaining = 0;
+        m_prevPanCurveLut = nullptr;
+        m_panCurveMix = 1.0f;
+    }
+
     // 音频线程:每样本前进一格平滑器。
     std::array<TrackValues, kNumTracks> nextSample();
 

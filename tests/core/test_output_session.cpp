@@ -6019,3 +6019,617 @@ TEST_CASE("静音即接:只读观察实例恒为 0", "[output][session][mutedhan
     CHECK(observer.realtimeInjectMask() == 0);
     CHECK(f.out->realtimeInjectMask() == MutedHandoffFixture::kBits);
 }
+
+// ---- 起播时先接(OutputSession::noteEarlyStart,KI-29)----
+// 从同一个样子出发:两条 Input 在线、都没静音(停够滞回之后就是直通),走带停在 kParked,[M] 判过可达、已掉线。[A] 的一块 =
+// 写方先写(startWriters / writeBoth),再 block():报块首、整组读、读齐了换总线 —— 和 OutputProcessor 的顺序一样。
+
+namespace
+{
+struct EarlyStartFixture
+{
+    static constexpr u32 kA = 1u << 0; // channel 1
+    static constexpr u32 kB = 1u << 2; // channel 3
+    static constexpr u32 kBits = kA | kB;
+    static constexpr int kN = 512;
+    static constexpr std::int64_t kParked = 48000;
+    static constexpr std::int64_t kFrom = 480000;
+
+    scvb::SegmentBackendInProcess backend;
+    std::unique_ptr<InputSession> a;
+    std::unique_ptr<InputSession> b;
+    std::unique_ptr<OutputSession> out;
+    std::uint64_t now = 1000;
+    u32 enabled = ~0u;
+    u32 readerEpoch = 1;
+    std::int64_t readerNext = -1;
+    std::vector<float> pcm = std::vector<float>(static_cast<std::size_t>(kN) * 2);
+
+    EarlyStartFixture()
+    {
+        scvb::SegmentBackendInProcess::resetAll();
+        a = std::make_unique<InputSession>(backend, 1001);
+        b = std::make_unique<InputSession>(backend, 1002);
+        out = std::make_unique<OutputSession>(backend, 2001);
+        a->setChannelId(1);
+        b->setChannelId(3);
+        REQUIRE(a->prepare(48000, kN, 1, now) == InputClaimState::kActive);
+        REQUIRE(b->prepare(48000, kN, 1, now) == InputClaimState::kActive);
+        write(*a, kParked);
+        write(*b, kParked);
+        REQUIRE(out->prepare(48000, kN, now) == OutputClaimState::kActive);
+        park();
+        block(false, kParked);
+        REQUIRE(out->earlyWhy() == 0);
+    }
+
+    static void write(InputSession& in, std::int64_t t0, int blocks = 1)
+    {
+        const std::vector<float> buf(static_cast<std::size_t>(kN) * static_cast<std::size_t>(blocks), 0.5f);
+        scvb::AudioRing::write(in.audioRing().acquire(), t0, buf.data(), kN * blocks);
+    }
+    static void jump(InputSession& in, std::int64_t t0, int blocks = 1, scvb::u64 by = 1)
+    {
+        scvb::AudioRing::bumpEpoch(in.audioRing().acquire(), by);
+        write(in, t0, blocks);
+    }
+    void startWriters(std::int64_t t0)
+    {
+        jump(*a, t0);
+        jump(*b, t0);
+    }
+    void writeBoth(std::int64_t t0)
+    {
+        write(*a, t0);
+        write(*b, t0);
+    }
+
+    // [M] 看到走带停着,写头停够 500 ms:掉线,但仍判可达。
+    void park()
+    {
+        out->setTransportPlaying(false);
+        out->setTransportPosition(kParked);
+        tick();
+        now += 600;
+        tick();
+        REQUIRE(out->injectMask() == 0);
+    }
+    void tick()
+    {
+        now += 40;
+        a->heartbeat(now);
+        b->heartbeat(now);
+        out->bumpBlockCounter();
+        out->tick(now);
+    }
+
+    // [A] 块首。返回这一块先接的候选(或已经先接的)轨。
+    u32 begin(bool playing, std::int64_t t0, bool haveTime = true)
+    {
+        if (t0 != readerNext)
+        {
+            ++readerEpoch;
+        }
+        readerNext = t0 + kN;
+        out->noteBlockTransport(playing, haveTime ? t0 : -1);
+        OutputSession::EarlyStartBlock b1;
+        b1.playing = playing;
+        b1.haveTime = haveTime;
+        b1.t0 = t0;
+        b1.total = kN;
+        b1.span = kN;
+        b1.enabled = enabled;
+        out->noteEarlyStart(b1);
+        return out->realtimeInject().early;
+    }
+    bool read(u32 channel, std::int64_t t0) { return out->mixSource(channel).read(t0, pcm.data(), kN, readerEpoch); }
+    // 整一块:候选整组读齐了就换。返回这一块先接着的轨。
+    u32 block(bool playing, std::int64_t t0)
+    {
+        const u32 early = begin(playing, t0);
+        const bool ok = ((early & kA) == 0 || read(1, t0)) && ((early & kB) == 0 || read(3, t0));
+        if (early != 0 && ok && !out->earlyTaken())
+        {
+            out->takeEarlyStart();
+        }
+        return ok ? out->realtimeInject().early : 0;
+    }
+};
+
+u32 whyCode(scvb::diag::EarlyWhy why, u32 channel = 0)
+{
+    return scvb::diag::earlyWhyCode(why, channel);
+}
+} // namespace
+
+// 反向 = 判定恒不通过 ⇒ 前几条红;起播第一块不记 ⇒ earlyFirstBlock 那条红。
+TEST_CASE("先接:两条都是这次起播写的,第一块就整组接上", "[output][session][earlystart]")
+{
+    EarlyStartFixture f;
+    f.startWriters(EarlyStartFixture::kFrom);
+    CHECK(f.block(true, EarlyStartFixture::kFrom) == EarlyStartFixture::kBits);
+    CHECK(f.out->earlyFirstBlock());
+    CHECK(f.out->earlyTaken());
+    CHECK(f.out->earlyWhy() == 0);
+    CHECK(f.out->injectMask() == 0); // [M] 一拍都没跑
+    CHECK(f.out->mixSource(1).earlyStart());
+    CHECK(f.out->mixSource(3).earlyStart());
+    CHECK_FALSE(f.out->mixSource(2).earlyStart());
+    const auto inject = f.out->realtimeInject();
+    CHECK(inject.inject == EarlyStartFixture::kBits);
+    CHECK(inject.startOnly == EarlyStartFixture::kBits); // 读不到不算失准
+    CHECK(inject.handoff == 0); // 总线上有原声是正常的,不等它静下来
+
+    f.writeBoth(EarlyStartFixture::kFrom + EarlyStartFixture::kN);
+    CHECK(f.block(true, EarlyStartFixture::kFrom + EarlyStartFixture::kN) == EarlyStartFixture::kBits);
+    CHECK_FALSE(f.out->earlyFirstBlock());
+}
+
+// 判据逐条:哪一条不满足都整组不接,原因写清是哪条、哪一轨。
+// 反向 = 去掉 earlyStartVerdict 里对应的那一条 ⇒ 对应的 SECTION 红。
+TEST_CASE("先接:有一条不满足就整组不接,说得出是哪一条", "[output][session][earlystart]")
+{
+    using scvb::diag::EarlyWhy;
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    EarlyStartFixture f;
+    u32 expected = 0;
+    bool haveTime = true;
+    std::int64_t from = kFrom;
+    std::unique_ptr<InputSession> extra;
+    SECTION("轨 3 这次起播没写过")
+    {
+        f.jump(*f.a, kFrom);
+        expected = whyCode(EarlyWhy::kStale, 3);
+    }
+    SECTION("轨 3 没写过,起播位置就是停着的位置(环里有停着时写的那一块)")
+    {
+        from = EarlyStartFixture::kParked;
+        f.jump(*f.a, from);
+        expected = whyCode(EarlyWhy::kStale, 3);
+    }
+    SECTION("轨 3 换了代,还没写到这一块")
+    {
+        f.jump(*f.a, kFrom);
+        f.jump(*f.b, kFrom - EarlyStartFixture::kN);
+        expected = whyCode(EarlyWhy::kBehind, 3);
+    }
+    SECTION("轨 3 领先五块")
+    {
+        f.jump(*f.a, kFrom);
+        f.jump(*f.b, kFrom, 5);
+        expected = whyCode(EarlyWhy::kAhead, 3);
+    }
+    SECTION("轨 5 刚上线,[M] 还没判过")
+    {
+        extra = std::make_unique<InputSession>(f.backend, 1003);
+        extra->setChannelId(5);
+        REQUIRE(extra->prepare(48000, 512, 1, f.now) == InputClaimState::kActive);
+        f.startWriters(kFrom);
+        f.jump(*extra, kFrom);
+        expected = whyCode(EarlyWhy::kReach, 5);
+    }
+    SECTION("轨 5 判过可达了,但起播之前 Output 没见过它的环,没有代可比")
+    {
+        extra = std::make_unique<InputSession>(f.backend, 1003);
+        extra->setChannelId(5);
+        REQUIRE(extra->prepare(48000, 512, 1, f.now) == InputClaimState::kActive);
+        extra->heartbeat(f.now + 40);
+        f.tick();
+        f.startWriters(kFrom);
+        f.jump(*extra, kFrom);
+        expected = whyCode(EarlyWhy::kNoBase, 5);
+    }
+    SECTION("轨 3 的心跳断了,[M] 判过")
+    {
+        f.now += 3000;
+        f.a->heartbeat(f.now);
+        f.out->bumpBlockCounter();
+        f.out->tick(f.now);
+        f.startWriters(kFrom);
+        expected = whyCode(EarlyWhy::kReach, 3);
+    }
+    SECTION("轨 3 在 [M] 判过之后换了采样率")
+    {
+        REQUIRE(f.b->prepare(44100, 512, 1, f.now) == InputClaimState::kActive);
+        f.startWriters(kFrom);
+        expected = whyCode(EarlyWhy::kRate, 3);
+    }
+    SECTION("轨 3 在 [M] 判过之后改成了立体声")
+    {
+        REQUIRE(f.b->prepare(48000, 512, 2, f.now) == InputClaimState::kActive);
+        f.jump(*f.a, kFrom);
+        scvb::AudioRing::bumpEpoch(f.b->audioRing().acquire());
+        scvb::AudioRing::publishWriteHead(f.b->audioRing().acquire(), kFrom + EarlyStartFixture::kN);
+        expected = whyCode(EarlyWhy::kLayout, 3);
+    }
+    SECTION("没有时间线")
+    {
+        f.startWriters(kFrom);
+        haveTime = false;
+        expected = whyCode(EarlyWhy::kNoTime);
+    }
+    SECTION("一条在用的 Input 都没有")
+    {
+        f.a->release(f.now);
+        f.b->release(f.now);
+        expected = whyCode(EarlyWhy::kNoInput);
+    }
+    SECTION("在用的轨全被面板关着")
+    {
+        f.enabled = 0;
+        f.startWriters(kFrom);
+        expected = whyCode(EarlyWhy::kAllOff);
+    }
+    CHECK(f.begin(true, from, haveTime) == 0);
+    CHECK(f.out->realtimeInject().inject == 0);
+    INFO(scvb::diag::earlyWhyText(f.out->earlyWhy()) << " / 要 " << scvb::diag::earlyWhyText(expected));
+    CHECK(f.out->earlyWhy() == expected);
+    CHECK_FALSE(f.out->mixSource(1).earlyStart());
+    CHECK_FALSE(f.out->mixSource(3).earlyStart());
+}
+
+// 面板关着的那一轨不要求读得到(它本来就没声),但它的写方没写过,说明各轨不是一起起播的,照样不接。
+// 反向 = 关着的轨也看写头 ⇒ 第一节红;关着的轨不判代 ⇒ 第二节红。
+TEST_CASE("先接:面板关着的轨不看写头,但要有这次起播的证据", "[output][session][earlystart]")
+{
+    EarlyStartFixture f;
+    f.enabled = EarlyStartFixture::kA;
+    f.jump(*f.a, EarlyStartFixture::kFrom);
+    SECTION("写头还没到")
+    {
+        f.jump(*f.b, EarlyStartFixture::kFrom - EarlyStartFixture::kN);
+        CHECK(f.begin(true, EarlyStartFixture::kFrom) == EarlyStartFixture::kBits);
+    }
+    SECTION("这次没写过")
+    {
+        CHECK(f.begin(true, EarlyStartFixture::kFrom) == 0);
+        CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kStale, 3));
+    }
+}
+
+// 第一块没凑齐,下一块齐了就接上。基线还是起播之前那一块:不能拿起播之后看到的代来比,那样第一块就写了的轨会变成「没写过」。
+// 反向 = 基线每块都更新 ⇒ 最后红在 stale#1。
+TEST_CASE("先接:第一块没凑齐,之后齐了再接,基线不跟着动", "[output][session][earlystart]")
+{
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    constexpr int kN = EarlyStartFixture::kN;
+    EarlyStartFixture f;
+    f.jump(*f.a, kFrom);
+    CHECK(f.block(true, kFrom) == 0);
+    f.write(*f.a, kFrom + kN);
+    f.jump(*f.b, kFrom + kN);
+    CHECK(f.block(true, kFrom + kN) == EarlyStartFixture::kBits);
+    CHECK_FALSE(f.out->earlyFirstBlock());
+    CHECK(f.out->earlyWhy() == 0);
+}
+
+// 别的路径带进过轨,就没有先接的事:稳态、播放中循环 / 定位 / 插轨、起播判定、静音即接,读方都不碰。
+// 反向 = 判定之前不看这三样 ⇒ 对应的 SECTION 红(先接窗口开了)。
+TEST_CASE("先接:已经有轨在混,或别的路径接上了,就不先接", "[output][session][earlystart]")
+{
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    EarlyStartFixture f;
+    const auto closed = [&f] {
+        CHECK(f.out->realtimeInject().early == 0);
+        CHECK_FALSE(f.out->mixSource(1).earlyStart());
+        CHECK_FALSE(f.out->mixSource(3).earlyStart());
+        CHECK_FALSE(f.out->earlyTaken());
+        CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kOther));
+    };
+    SECTION("播放中定位:[M] 已放行")
+    {
+        f.a->setMuted(true);
+        f.b->setMuted(true);
+        f.startWriters(kFrom);
+        f.block(true, kFrom);
+        f.out->setTransportPlaying(true);
+        f.tick();
+        REQUIRE(f.out->injectMask() == EarlyStartFixture::kBits);
+        f.writeBoth(kFrom + EarlyStartFixture::kN);
+        f.block(true, kFrom + EarlyStartFixture::kN);
+        f.startWriters(2 * kFrom);
+        f.begin(true, 2 * kFrom);
+        closed();
+    }
+    SECTION("停不到 5 秒从原位再播:起播判定接上")
+    {
+        f.a->setMuted(true);
+        f.b->setMuted(true);
+        f.tick();
+        f.startWriters(EarlyStartFixture::kParked);
+        f.begin(true, EarlyStartFixture::kParked);
+        REQUIRE(f.out->realtimeInjectMask() == EarlyStartFixture::kBits);
+        closed();
+    }
+    SECTION("connected 位置了、Input 全静音:静音即接")
+    {
+        // 写头每一拍都动过,[M] 就把位置回来;Input 还没静音,不放行。
+        f.startWriters(kFrom);
+        f.out->setTransportPlaying(true);
+        f.tick();
+        REQUIRE(f.out->injectMask() == 0);
+        f.a->setMuted(true);
+        f.b->setMuted(true);
+        f.begin(true, kFrom);
+        REQUIRE(f.out->realtimeInjectMask() == EarlyStartFixture::kBits);
+        closed();
+    }
+}
+
+// 逐轨交还:[M] 放行哪一条,哪一条就不再算先接的。[M] 看到走带在跑的那一拍 Input 还没静音,它一条都不放行,这时整组清掉的话
+// Input 一静音总线就空了。
+// 反向 = tickSawPlaying_ 那一刻整组清掉 ⇒ 第二段红;放行了不关窗口 ⇒ 第三段红。
+TEST_CASE("先接:[M] 放行哪一条就交还哪一条", "[output][session][earlystart]")
+{
+    constexpr int kN = EarlyStartFixture::kN;
+    EarlyStartFixture f;
+    std::int64_t t = EarlyStartFixture::kFrom;
+    f.startWriters(t);
+    REQUIRE(f.block(true, t) == EarlyStartFixture::kBits);
+    const auto next = [&] {
+        t += kN;
+        f.writeBoth(t);
+        return f.block(true, t);
+    };
+    // [M] 看到走带在跑,置位,Input 还没静音:一条都没放行。
+    f.out->setTransportPlaying(true);
+    next();
+    f.tick();
+    REQUIRE(f.out->injectMask() == 0);
+    CHECK(next() == EarlyStartFixture::kBits);
+    CHECK(f.out->realtimeInjectMask() == EarlyStartFixture::kBits);
+
+    // 轨 1 静音了,先放行它。
+    f.a->setMuted(true);
+    f.tick();
+    REQUIRE(f.out->injectMask() == EarlyStartFixture::kA);
+    CHECK(next() == EarlyStartFixture::kB);
+    CHECK(f.out->realtimeInjectMask() == EarlyStartFixture::kBits); // 读的始终是两条
+    CHECK_FALSE(f.out->mixSource(1).earlyStart());
+    CHECK(f.out->mixSource(3).earlyStart());
+    CHECK(f.out->earlyTaken());
+
+    f.b->setMuted(true);
+    f.tick();
+    REQUIRE(f.out->injectMask() == EarlyStartFixture::kBits);
+    CHECK(next() == 0);
+    CHECK(f.out->realtimeInjectMask() == EarlyStartFixture::kBits);
+    CHECK_FALSE(f.out->mixSource(3).earlyStart());
+    CHECK_FALSE(f.out->earlyTaken());
+}
+
+// 先接着的时候 [M] 判哪一条不可达(Input 没了),哪一条就退出。还没接上的时候少一条就整组不算。
+// 反向 = 不和 reachableMask_ 求交 ⇒ 两段都红;没接上时不要求整组 ⇒ 第二段红(剩一条,把另一条的原声吞了)。
+TEST_CASE("先接:[M] 判不可达的那一条退出;还没接上时整组都不算", "[output][session][earlystart]")
+{
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    EarlyStartFixture f;
+    f.startWriters(kFrom);
+    const bool taken = f.begin(true, kFrom) == EarlyStartFixture::kBits;
+    REQUIRE(taken);
+    SECTION("已经接上")
+    {
+        REQUIRE(f.read(1, kFrom));
+        REQUIRE(f.read(3, kFrom));
+        f.out->takeEarlyStart();
+        f.now += 3000;
+        f.a->heartbeat(f.now);
+        f.out->setTransportPlaying(true);
+        f.out->bumpBlockCounter();
+        f.out->tick(f.now);
+        CHECK((f.out->realtimeInjectMask() & EarlyStartFixture::kB) == 0);
+        CHECK((f.out->realtimeInjectMask() & EarlyStartFixture::kA) != 0);
+    }
+    SECTION("判定之后、读之前")
+    {
+        f.now += 3000;
+        f.a->heartbeat(f.now);
+        f.out->bumpBlockCounter();
+        f.out->tick(f.now);
+        CHECK(f.out->realtimeInject().early == 0);
+        CHECK(f.out->realtimeInjectMask() == 0);
+    }
+}
+
+// 停了就清;从停着的位置再按一次、写方没再写,环里只有上一次的,不接。
+// 反向 = 停着不清 ⇒ 第一条红;基线不更新到停着的那一块 ⇒ 最后一条红。
+TEST_CASE("先接:停了就清,下一次重新要证据", "[output][session][earlystart]")
+{
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    constexpr int kN = EarlyStartFixture::kN;
+    EarlyStartFixture f;
+    f.startWriters(kFrom);
+    REQUIRE(f.block(true, kFrom) == EarlyStartFixture::kBits);
+    f.writeBoth(kFrom + kN);
+    REQUIRE(f.block(true, kFrom + kN) == EarlyStartFixture::kBits);
+
+    CHECK(f.block(false, kFrom) == 0);
+    CHECK_FALSE(f.out->earlyTaken());
+    CHECK_FALSE(f.out->mixSource(1).earlyStart());
+    CHECK(f.block(true, kFrom) == 0);
+    CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kStale, 1));
+}
+
+// 宿主停着时一块都不给:上一块还算在跑,只有位置对不上。这也是新的一次起播,基线要重新取 ——
+// 拿上一次的基线来比,上一次写过、 这一次没写的轨会被当成刚写的,读出来的是上一次的声音。 反向 =
+// 起播只看「上一块没在跑」⇒ 第二次接上了。
+TEST_CASE("先接:停着时一块都不给,从原处再播也算新的一次", "[output][session][earlystart]")
+{
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    EarlyStartFixture f;
+    f.jump(*f.a, kFrom); // 第一次:只有轨 1 在写,没接上,放了一块就停
+    REQUIRE(f.block(true, kFrom) == 0);
+    f.jump(*f.b, kFrom); // 第二次从同一个位置起:这次只有轨 3 在写
+    CHECK(f.block(true, kFrom) == 0);
+    CHECK(f.out->earlyFirstBlock());
+    CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kStale, 1));
+}
+
+// 已经接上、[M] 还没放行时循环回跳 / 定位:和稳态一样由读方自己跟过去,不退回原声重来。
+// 反向 = 位置一跳就重新判 ⇒ 写方晚一块换代的宿主上退回原声,最后两条红。
+TEST_CASE("先接:接上之后播放中跳了,不重新判", "[output][session][earlystart]")
+{
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    EarlyStartFixture f;
+    f.startWriters(kFrom);
+    REQUIRE(f.block(true, kFrom) == EarlyStartFixture::kBits);
+    f.begin(true, 2 * kFrom); // 写方还没跳
+    CHECK(f.out->earlyTaken());
+    CHECK(f.out->realtimeInject().early == EarlyStartFixture::kBits);
+}
+
+// 宿主不报在播、时间线一块接一块往前走。跳过去的那一块看不出在跑,写方却在那一块就换了代,基线要取跳之前的。
+// 反向 = 起播只认宿主报的在播 ⇒ 第二条红;基线取上一块的 ⇒ 第二条红在 stale。
+TEST_CASE("先接:宿主没报在播,时间线接着走的第二块起算起播", "[output][session][earlystart]")
+{
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    constexpr int kN = EarlyStartFixture::kN;
+    EarlyStartFixture f;
+    f.startWriters(kFrom);
+    CHECK(f.block(false, kFrom) == 0);
+    f.writeBoth(kFrom + kN);
+    CHECK(f.block(false, kFrom + kN) == EarlyStartFixture::kBits);
+    f.writeBoth(kFrom + 2 * kN);
+    CHECK(f.block(false, kFrom + 2 * kN) == EarlyStartFixture::kBits);
+    // 时间线停了:静止重写,不是在跑。
+    CHECK(f.block(false, kFrom + 2 * kN) == 0);
+}
+
+// 旧状态作废:[M] 侧的 prepare / 换组 / release 和 [A] 侧的切离线,之前的先接、之前的基线都不能接着用。
+// 反向 = 对应的地方不加 startGen_ / 不看 nonRealtime_ ⇒ 对应的 SECTION 红。
+TEST_CASE("先接:重新 prepare / 换组 / release / 切离线之后从头来", "[output][session][earlystart]")
+{
+    using scvb::diag::EarlyWhy;
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    constexpr int kN = EarlyStartFixture::kN;
+    EarlyStartFixture f;
+    f.startWriters(kFrom);
+    REQUIRE(f.block(true, kFrom) == EarlyStartFixture::kBits);
+    u32 expected = whyCode(EarlyWhy::kNoBase);
+    SECTION("重新 prepare")
+    {
+        REQUIRE(f.out->prepare(48000, 512, f.now) == OutputClaimState::kActive);
+        CHECK(f.out->realtimeInjectMask() == 0); // 还没到下一块:reachableMask_ 已经清了
+        f.tick(); // [M] 重新判过可达,光靠它挡不住
+    }
+    SECTION("release 再 prepare")
+    {
+        f.out->release(f.now);
+        REQUIRE(f.out->prepare(48000, 512, f.now) == OutputClaimState::kActive);
+        f.tick();
+    }
+    SECTION("换到别的组")
+    {
+        f.a->release(f.now);
+        f.b->release(f.now);
+        for (InputSession* in : {f.a.get(), f.b.get()})
+        {
+            in->setGroupId(2);
+            REQUIRE(in->prepare(48000, 512, 1, f.now) == InputClaimState::kActive);
+        }
+        f.startWriters(kFrom);
+        REQUIRE(f.out->changeGroup(2, 48000, 512, f.now) == OutputClaimState::kActive);
+        f.tick();
+    }
+    SECTION("切离线")
+    {
+        f.out->setNonRealtime(true);
+        expected = whyCode(EarlyWhy::kOffline);
+    }
+    f.writeBoth(kFrom + kN);
+    CHECK(f.begin(true, kFrom + kN) == 0);
+    CHECK_FALSE(f.out->earlyTaken());
+    CHECK_FALSE(f.out->mixSource(1).earlyStart());
+    CHECK_FALSE(f.out->mixSource(3).earlyStart());
+    INFO(scvb::diag::earlyWhyText(f.out->earlyWhy()));
+    CHECK(f.out->earlyWhy() == expected);
+
+    // 停一块、重新起播就又能接。
+    f.out->setNonRealtime(false);
+    f.tick();
+    f.block(false, kFrom + kN);
+    f.startWriters(2 * kFrom);
+    REQUIRE(f.out->injectMask() == 0);
+    CHECK(f.block(true, 2 * kFrom) == EarlyStartFixture::kBits);
+}
+
+// Input 一次加 2 = 它说自己是从停着的位置后面起播的(契约 §2)。Output 却从停着的位置起:两边对不上,写方领先的那几块里开头
+// 一段就没写过,平时量到的提前量这时不能认。
+// 反向 = 不看加几 ⇒ 第二节照样接上。
+TEST_CASE("先接:写方说从后面起、Output 从停着的位置起,只认一块的领先", "[output][session][earlystart]")
+{
+    constexpr int kN = EarlyStartFixture::kN;
+    EarlyStartFixture f;
+    // 平时写方领先三块:读方量到这个提前量。
+    std::int64_t t = 96000;
+    for (InputSession* in : {f.a.get(), f.b.get()})
+    {
+        f.jump(*in, t, 3);
+    }
+    ++f.readerEpoch;
+    for (int i = 0; i < 8; ++i)
+    {
+        f.read(1, t);
+        f.read(3, t);
+        f.write(*f.a, t + 3 * kN);
+        f.write(*f.b, t + 3 * kN);
+        t += kN;
+    }
+    REQUIRE(f.read(1, t));
+    REQUIRE(f.read(3, t));
+    // 停在 kParked。
+    f.startWriters(EarlyStartFixture::kParked);
+    f.block(false, EarlyStartFixture::kParked);
+    SECTION("都从后面起")
+    {
+        const std::int64_t from = EarlyStartFixture::kParked + 48000;
+        f.jump(*f.a, from, 3, 2);
+        f.jump(*f.b, from, 3, 2);
+        CHECK(f.block(true, from) == EarlyStartFixture::kBits);
+    }
+    SECTION("Output 从停着的位置起")
+    {
+        f.jump(*f.a, EarlyStartFixture::kParked + kN, 2, 2);
+        f.jump(*f.b, EarlyStartFixture::kParked + kN, 2, 2);
+        CHECK(f.block(true, EarlyStartFixture::kParked) == 0);
+        CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kAhead, 1));
+    }
+}
+
+// 只读观察实例没有槽,从来不先接;[M] 还没判过的也不接。
+TEST_CASE("先接:只读观察实例、[M] 还没判过的,都不接", "[output][session][earlystart]")
+{
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    EarlyStartFixture f;
+    OutputSession::EarlyStartBlock b;
+    b.haveTime = true;
+    b.t0 = EarlyStartFixture::kParked;
+    b.total = b.span = EarlyStartFixture::kN;
+    b.enabled = ~0u;
+    SECTION("只读观察实例")
+    {
+        OutputSession observer(f.backend, 2002);
+        REQUIRE(observer.prepare(48000, 512, f.now) == OutputClaimState::kObserver);
+        f.a->heartbeat(f.now);
+        f.b->heartbeat(f.now);
+        observer.tick(f.now);
+        observer.noteEarlyStart(b);
+        f.startWriters(kFrom);
+        b.playing = true;
+        b.t0 = kFrom;
+        observer.noteEarlyStart(b);
+        CHECK(observer.realtimeInject().inject == 0);
+        CHECK(observer.earlyWhy() == whyCode(scvb::diag::EarlyWhy::kNoSlot));
+    }
+    SECTION("重新 prepare 之后 [M] 一拍都没跑")
+    {
+        REQUIRE(f.out->prepare(48000, 512, f.now) == OutputClaimState::kActive);
+        f.out->noteEarlyStart(b); // 停着的一块:基线有了
+        f.startWriters(kFrom);
+        b.playing = true;
+        b.t0 = kFrom;
+        f.out->noteEarlyStart(b);
+        CHECK(f.out->realtimeInject().inject == 0);
+        CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kUnjudged));
+    }
+}

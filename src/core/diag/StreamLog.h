@@ -9,7 +9,7 @@
 //       event = prepare / release / nrt-change。nrt = 宿主此刻报没报离线。
 //   play-start output <tag> run=3 nrt=0 playing=1 sr=48000 block=512 mix-at=36864 data-at=36864 wall=80-160ms
 //       rendered=61440 elapsed=200ms at=0 parked=0 act=0007 bound=0007 reach=0007 stop=0007 conn=0000 mute=0000
-//       fresh=0007 lead=512..512
+//       fresh=0007 lead=512..512 early=- why=stale#3,ahead#1
 //       每次起播一行(不是每块):
 //       · run = 本实例第几次起播,从 1 起。[M] 没来得及看到的那次没有行,号会跳。
 //       · playing = 宿主报没报在播。没报、但时间线一块接一块往前走,也算起播,记 0。
@@ -21,6 +21,27 @@
 //         reach = [M] 判可达;stop = [M] 停着时看到它在重写 parked;conn = 已置位;mute = 已静音;
 //         fresh = 环的代和 Output 上一块看到的不一样。定位后写方从新位置写会换代,但写方重新 prepare、Output 新绑上 /
 //         换组也会,那时它可能一个样本都没写,所以要和 lead 一起看;lead = 写头领先 at 多少样本,绑上的轨里最小..最大。
+//       · early = 起播时先接(OutputSession::noteEarlyStart,不等 Input 静音)在第几个样本接上;`-` = 没有先接。
+//       · why = 没能在第一块先接时,第一条不满足的条件;到接上(或写这一行)为止原因变过的话,逗号后面是最后一条。`#3` = 是
+//         轨 3。第一块就先接上时是 `-`。取值:
+//           offline  宿主报了离线(走离线那条路,不先接)
+//           other    别的路径已经带进了轨(停不到 5.5 秒从原位再播、[M] 已放行……),不需要先接
+//           noslot   本实例没占到 Output 槽(只读观察 / 段没开)
+//           notime   没有时间线,或位置是负的
+//           nobase   没有起播之前的代可比(prepare / 换组 / 离线切回来之后的第一次起播);带 #n = 这一轨的环刚绑上或换过
+//           unjudged prepare 之后 [M] 还一拍都没判过
+//           reach    槽在用,[M] 上一拍判它不可达(心跳陈旧、看门狗闩着、采样率不符、没绑上……)
+//           unbound  槽在用,这一刻环没绑上
+//           rate     Input 报的采样率和 Output 不一样
+//           layout   Input 改过声道布局,[M] 还没换绑
+//           stale    环的代和起播之前一样:这次起播 Input 还没写过(没被调用、被旁路、排在 Output 后面、起播位置正好接着
+//                    停着的那一块)
+//           behind   Input 换代了,写头还没盖过这一块
+//           ahead    Input 领先超过 max(平时量到的提前量, 一块):宿主把它先跑出去好几块
+//           read     前面都满足,读环没读出来
+//           noinput  一条在用的 Input 都没有
+//           alloff   在用的轨全被面板关着
+//         这两项 Output 每块都报;没人报过(单测直接喂 probe)就不写。
 //
 // 行里只有数字、插件格式和实例序号,没有路径、工程名、轨道名。文案一律 ASCII(理由见 VizRateSink.h)。
 //
@@ -31,6 +52,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 
 #include "VizRateSink.h"
@@ -77,6 +99,49 @@ inline void reportStream(const std::string& tag, const StreamLine& s)
     }
 }
 
+// 起播时没能先接的原因(口径见文件头)。编号只在进程内用,日志里写的是词。
+enum class EarlyWhy : std::uint32_t
+{
+    kNone = 0,
+    kOffline,
+    kOther,
+    kNoSlot,
+    kNoTime,
+    kNoBase,
+    kUnjudged,
+    kReach,
+    kUnbound,
+    kRate,
+    kLayout,
+    kStale,
+    kBehind,
+    kAhead,
+    kRead,
+    kNoInput,
+    kAllOff
+};
+
+// 低 8 位 = 原因,再高 8 位 = 轨号(1 起,0 = 不是哪一轨的事)。
+inline constexpr std::uint32_t earlyWhyCode(EarlyWhy why, std::uint32_t channel = 0) noexcept
+{
+    return static_cast<std::uint32_t>(why) | (channel << 8);
+}
+
+inline std::string earlyWhyText(std::uint32_t code)
+{
+    static constexpr const char* kWords[] = {"-",        "offline", "other",   "noslot",  "notime", "nobase",
+                                             "unjudged", "reach",   "unbound", "rate",    "layout", "stale",
+                                             "behind",   "ahead",   "read",    "noinput", "alloff"};
+    const std::uint32_t why = code & 0xFFu;
+    std::string text = why < std::size(kWords) ? kWords[why] : "?";
+    if ((code >> 8) != 0)
+    {
+        text += '#';
+        text += std::to_string(code >> 8);
+    }
+    return text;
+}
+
 // 起播第一块那一刻的现场(OutputSession::sampleStartScene 填,口径见文件头)。
 struct PlayStartScene
 {
@@ -117,6 +182,10 @@ public:
         std::int64_t mixAt = kNone;
         std::int64_t dataAt = kNone;
         std::int64_t rendered = 0;
+        bool earlyNoted = false; // 报过先接的情况
+        std::int64_t earlyAt = kNone;
+        std::uint32_t earlyWhyFirst = 0; // earlyWhyCode
+        std::uint32_t earlyWhyLast = 0;
         PlayStartScene scene;
     };
 
@@ -152,6 +221,10 @@ public:
             mixAt_.store(kNone, std::memory_order_relaxed);
             dataAt_.store(kNone, std::memory_order_relaxed);
             rendered_.store(0, std::memory_order_relaxed);
+            earlyNoted_.store(false, std::memory_order_relaxed);
+            earlyAt_.store(kNone, std::memory_order_relaxed);
+            earlyWhyFirst_.store(0, std::memory_order_relaxed);
+            earlyWhyLast_.store(0, std::memory_order_relaxed);
             for (std::size_t i = 0; i < scene_.size(); ++i)
             {
                 scene_[i].store(scene.values[i], std::memory_order_relaxed);
@@ -186,6 +259,38 @@ public:
         }
     }
 
+    // [A] 起播时先接的情况。每块调:code = 这一块不满足的第一条(0 = 都满足)。接上之后(不管哪条路接的)不再改。
+    void noteEarlyWhy(std::uint32_t code) noexcept
+    {
+        if (!runningNow_)
+        {
+            return;
+        }
+        if (code != 0 && !mixSeen_)
+        {
+            const bool first = earlyWhyFirst_.load(std::memory_order_relaxed) == 0;
+            if (first)
+            {
+                earlyWhyFirst_.store(code, std::memory_order_relaxed);
+            }
+            // 一直没先接上、最后由别的路径接手:要留的是接手之前那一条,不是「别的路径接手了」。
+            if (first || code != earlyWhyCode(EarlyWhy::kOther))
+            {
+                earlyWhyLast_.store(code, std::memory_order_relaxed);
+            }
+        }
+        earlyNoted_.store(true, std::memory_order_relaxed);
+    }
+
+    // [A] 这一段先接上了。
+    void noteEarlyTaken(int offset) noexcept
+    {
+        if (runningNow_ && !mixSeen_)
+        {
+            earlyAt_.store(renderedNow_ + offset, std::memory_order_relaxed);
+        }
+    }
+
     // [A] 块尾。
     void endBlock(int samples) noexcept
     {
@@ -212,6 +317,10 @@ public:
         out.dataAt = dataAt_.load(std::memory_order_relaxed);
         out.rendered = rendered_.load(std::memory_order_relaxed);
         out.running = running_.load(std::memory_order_relaxed);
+        out.earlyNoted = earlyNoted_.load(std::memory_order_relaxed);
+        out.earlyAt = earlyAt_.load(std::memory_order_relaxed);
+        out.earlyWhyFirst = earlyWhyFirst_.load(std::memory_order_relaxed);
+        out.earlyWhyLast = earlyWhyLast_.load(std::memory_order_relaxed);
         for (std::size_t i = 0; i < scene_.size(); ++i)
         {
             out.scene.values[i] = scene_[i].load(std::memory_order_relaxed);
@@ -229,9 +338,13 @@ private:
     std::atomic<std::int64_t> mixAt_{kNone};
     std::atomic<std::int64_t> dataAt_{kNone};
     std::atomic<std::int64_t> rendered_{0};
+    std::atomic<bool> earlyNoted_{false};
+    std::atomic<std::int64_t> earlyAt_{kNone};
+    std::atomic<std::uint32_t> earlyWhyFirst_{0};
+    std::atomic<std::uint32_t> earlyWhyLast_{0};
     std::array<std::atomic<std::int64_t>, PlayStartScene::kFieldCount> scene_{};
     static_assert(std::atomic<std::int64_t>::is_always_lock_free && std::atomic<bool>::is_always_lock_free &&
-                      std::atomic<int>::is_always_lock_free,
+                      std::atomic<int>::is_always_lock_free && std::atomic<std::uint32_t>::is_always_lock_free,
                   "PlayStartProbe must be lock-free (CLAUDE.md section 8)");
     // 只有 [A] 用。
     bool runningNow_ = false;
@@ -303,6 +416,15 @@ public:
         line += " rendered=" + std::to_string(s.rendered);
         line += " elapsed=" + std::to_string(nowMs - startLoMs_) + "ms";
         appendScene(line, s.scene);
+        if (s.earlyNoted)
+        {
+            line += " early=" + position(s.earlyAt);
+            line += " why=" + earlyWhyText(s.earlyWhyFirst);
+            if (s.earlyWhyLast != s.earlyWhyFirst)
+            {
+                line += "," + earlyWhyText(s.earlyWhyLast);
+            }
+        }
         return true;
     }
 

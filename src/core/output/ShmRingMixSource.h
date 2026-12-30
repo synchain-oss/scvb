@@ -54,6 +54,7 @@
 //      目标不一致(起播时间戳怪癖)时靠「写头相对读方的位置不超过实测提前量上界」挡:读方目标
 //      早于写方目标的偏差小于提前量锯齿宽度时挡不住。
 //      实时起播窗口(setStartWindow)里提前量这道门是关的,换成「两方都从停着的位置起」这条证据,见那里。
+//      先接窗口(setEarlyStart)里这道门是开着的,只是没量过提前量时按一个宿主块算,不按一个环长。
 //   R3 读方跳变之前写方已经换了 ≥2 代(例:Input 侧起播怪癖连续好几块报错位置)时,推迟到写头
 //      确认是新一代的之后再按同一判据锚定;写方最后一次跳变恰好就在读方眼前时仍可能锚早。
 //   R4 写方单独换代、读方没跳时,读方不知道写方新一代从哪一帧写起,只能锚在论证得了的写头上(不错音、不报警):
@@ -242,6 +243,44 @@ public:
         startWindow_ = on;
     }
     bool startWindow() const noexcept { return startWindow_; }
+
+    // 起播时先接(OutputSession::noteEarlyStart):Input 还没静音,Output 自己判断「环里这一块就是写方这一次起播刚写的」
+    // 就接上。和上面的起播窗口是两回事:那边靠「两方都从停着的位置起」关掉提前量这道门,这边没有那条证据,门必须留着。
+    //  · 写方这次起播写过没有,由 OutputSession 拿起播之前那一块的代来比,通过了才打开。所以这里没有「窗口打开后换过代」
+    //    那道门 —— 那道门在一次起播里关了再开就会一直读不到。
+    //  · 读写两方在同一块跳变时,写头没确认、中间隔了没见过的代(从停着的位置后面起播,写方一次就加 2)也可以下锚;换来
+    //    的条件是写头领先读方不超过 max(量到的提前量, 本段长) + 这一宿主块后面剩的长度。没量过提前量时就是一块,不是
+    //    一个环长。写方已经领先好几块(REAPER 起播时的预先处理)就锚不上,照旧等 [M]。读到第一块之后这条放宽就收回。
+    //  · blockOnly = 写方说自己是从停着的位置后面起的,Output 却不是:两方起点对不上,不认量到的提前量,只认一块。
+    //  · 读失败一律不计,读到了不算 primed,不量提前量和步长,理由同起播窗口。
+    //  · 打开时扔掉起播之前留下的上一代窗和它的副本,读到第一块之前换代也不留:那是停着时(或上次播放)的东西,这里只认
+    //    这次起播写的。
+    //    关上之后这一代按新接上算,给交接宽限。
+    // 只有音频线程读写。
+    void setEarlyStart(bool on, bool blockOnly) noexcept
+    {
+        if (on != earlyStart_)
+        {
+            prevOn_ = prevOn_ && !on;
+            pcPrev_.on = pcPrev_.on && !on;
+            primed_ = false;
+            sawFail_ = false;
+            unreadRun_ = false;
+            earlyGot_ = false;
+        }
+        earlyStart_ = on;
+        earlyBlockOnly_ = blockOnly;
+    }
+    bool earlyStart() const noexcept { return earlyStart_; }
+    // 先接之前先看写头够不够得着这一段(只看原子量,不动读方状态):写方突发时连 read() 都不调,之后 [M] 放行时读方的
+    // 样子和没试过一样,接上的时刻不会比原来晚。最后能不能读仍由 read() 定。只有音频线程调。
+    enum class EarlyHead
+    {
+        kReady,
+        kBehind, // 写方这一块还没写到(排在 Output 后面 / 没被调用)
+        kAhead // 写方领先超过上面说的界
+    };
+    EarlyHead earlyHead(int64_t t0, int n, int64_t hostBlockEnd, bool blockOnly) const noexcept;
     // 绑定快照与段头布局还对得上(按值比对、不寻址):Input 在 Output 之后重新 prepare 并改了布局时要等 [M] 换绑。
     // 采样率不算:读方不按它寻址,它只影响宽限长短。音频线程可调。
     bool layoutCurrent() const noexcept;
@@ -331,6 +370,8 @@ private:
     int64_t unreadGrace(int64_t n, u32 sampleRate) const noexcept;
     int64_t leadHiRef() const noexcept; // 实测提前量上界(没量到过 → -1)
     int64_t anchorLeadRef() const noexcept; // 下锚 / 撤锚用的提前量上界,见 setLeadUnbounded
+    // 起播那几块不拿来量提前量和步长,读失败也不计,见 setStartWindow / setEarlyStart。
+    bool startQuiet() const noexcept { return startWindow_ || earlyStart_; }
     // 新一代在被首次观测前可能已写的跨度上界(prevN = 上一次 read() 的块长)。
     int64_t spanBound(int64_t prevN, int64_t ring) const noexcept;
     int64_t inflightGuard() const noexcept { return stepMaxPrev_ > stepMaxCur_ ? stepMaxPrev_ : stepMaxCur_; }
@@ -442,6 +483,9 @@ private:
     bool startWindow_ = false; // 见 setStartWindow()
     bool startWindowSawGen_ = false; // 窗口打开之后写方换过代
     bool anchorFromStart_ = false; // 当前窗的锚是起播窗口里按同步规则下的
+    bool earlyStart_ = false; // 见 setEarlyStart()
+    bool earlyBlockOnly_ = false;
+    bool earlyGot_ = false; // 先接窗口打开之后读到过
     static_assert(decltype(readOkSinceGap_)::is_always_lock_free, "readOkSinceGap_ must be lock-free (audio thread)");
     std::atomic<u32> privateReadCount_{0};
     std::atomic<u64> privateFrameCount_{0};

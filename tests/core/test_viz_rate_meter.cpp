@@ -658,3 +658,94 @@ TEST_CASE("play-start probe: what counts as a start", "[diag][streamlog]")
     block(true, false);
     CHECK(runOf().run == 4);
 }
+
+// 起播时先接的两项(口径见 StreamLog.h 文件头)。
+// 反向 = 「别的路径接手了」盖掉前面那条 ⇒「最后由别的路径接手」红;接上之后还在改 ⇒「接上之后」红。
+TEST_CASE("play-start line: early / why say when it attached early and what stopped it",
+          "[diag][streamlog][earlystart]")
+{
+    using scvb::diag::EarlyWhy;
+    using scvb::diag::earlyWhyCode;
+    scvb::diag::PlayStartProbe p;
+    scvb::diag::PlayStartLog log;
+    CHECK(probeTick(log, p, 1000).empty());
+    const auto block = [&p](std::uint32_t code, bool taken, bool mixed) {
+        p.beginBlock(/*playing=*/true, /*advancing=*/false, /*nonRealtime=*/false, kProbeBlock, {});
+        p.noteEarlyWhy(code);
+        if (taken)
+        {
+            p.noteEarlyTaken(0);
+        }
+        p.noteMix(0, mixed, mixed);
+        p.endBlock(kProbeBlock);
+    };
+    std::string tail;
+    SECTION("第一块就先接上")
+    {
+        block(0, true, true);
+        tail = " early=0 why=-";
+    }
+    SECTION("一直是同一条不满足")
+    {
+        block(earlyWhyCode(EarlyWhy::kStale, 3), false, false);
+        block(earlyWhyCode(EarlyWhy::kStale, 3), false, false);
+        block(0, true, true);
+        tail = " early=1024 why=stale#3";
+    }
+    SECTION("原因变过")
+    {
+        block(earlyWhyCode(EarlyWhy::kBehind, 1), false, false);
+        block(earlyWhyCode(EarlyWhy::kStale, 2), false, false);
+        block(earlyWhyCode(EarlyWhy::kAhead, 12), false, false);
+        block(0, false, true);
+        tail = " early=- why=behind#1,ahead#12";
+    }
+    SECTION("最后由别的路径接手")
+    {
+        block(earlyWhyCode(EarlyWhy::kStale, 2), false, false);
+        block(earlyWhyCode(EarlyWhy::kOther), false, true);
+        tail = " early=- why=stale#2";
+    }
+    SECTION("一开始就是别的路径")
+    {
+        block(earlyWhyCode(EarlyWhy::kOther), false, true);
+        tail = " early=- why=other";
+    }
+    SECTION("接上之后")
+    {
+        block(0, true, true);
+        block(earlyWhyCode(EarlyWhy::kOther), true, true);
+        tail = " early=0 why=-";
+    }
+    const std::string line = probeTick(log, p, 1040);
+    INFO(line);
+    REQUIRE(line.size() > tail.size());
+    CHECK(line.compare(line.size() - tail.size(), tail.size(), tail) == 0);
+    CHECK(isPrintableAscii(line));
+
+    // 下一次起播从头记。
+    p.beginBlock(false, false, false, kProbeBlock, {});
+    p.endBlock(kProbeBlock);
+    CHECK(probeTick(log, p, 1080).empty());
+    p.beginBlock(true, false, false, kProbeBlock, {});
+    p.noteEarlyWhy(earlyWhyCode(EarlyWhy::kNoTime));
+    p.noteMix(0, true, true);
+    p.endBlock(kProbeBlock);
+    const std::string next = probeTick(log, p, 1120);
+    INFO(next);
+    CHECK(next.find(" early=- why=notime") != std::string::npos);
+}
+
+TEST_CASE("play-start line: every early reason has its own word", "[diag][streamlog][earlystart]")
+{
+    const std::vector<std::string> words = {"-",        "offline", "other",   "noslot",  "notime", "nobase",
+                                            "unjudged", "reach",   "unbound", "rate",    "layout", "stale",
+                                            "behind",   "ahead",   "read",    "noinput", "alloff"};
+    REQUIRE(static_cast<std::size_t>(scvb::diag::EarlyWhy::kAllOff) + 1 == words.size());
+    for (std::uint32_t i = 0; i < words.size(); ++i)
+    {
+        CHECK(scvb::diag::earlyWhyText(i) == words[i]);
+    }
+    CHECK(scvb::diag::earlyWhyText(static_cast<std::uint32_t>(words.size())) == "?");
+    CHECK(scvb::diag::earlyWhyText(scvb::diag::earlyWhyCode(scvb::diag::EarlyWhy::kReach, 15)) == "reach#15");
+}

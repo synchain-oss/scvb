@@ -3781,3 +3781,236 @@ TEST_CASE("起播窗口:写方单独换代之后读方才跳,首次下锚不放�
     s.writerWrites(kWriterFrom + 3 * kStartBlock, 1);
     CHECK_FALSE(s.read(kReaderTo + 2 * kStartBlock));
 }
+
+// ---- 起播时先接(setEarlyStart)----
+// 和上面的起播窗口相反:提前量这道门留着,放宽的是「写头没确认、隔了没见过的代」。「写方这次起播写过」由 OutputSession
+// 证明, 这里只看读方自己的那一半。
+
+// 反向 = 没量过提前量时退到一个环长 ⇒「领先两块」读成功;earlyHead 不看领先 ⇒ 它的断言红。
+TEST_CASE("先接窗口:没量过提前量时只认一块的领先", "[mix][ring][earlystart]")
+{
+    using Head = ShmRingMixSource::EarlyHead;
+    constexpr int64_t kFrom = 100000;
+    RingFixture f{1u << 19, 2};
+    ShmRingMixSource src;
+    std::vector<float> out(static_cast<std::size_t>(kStartBlock) * 2);
+    f.header.epoch.store(5, std::memory_order_release);
+    src.bind(&f.header, f.data.data());
+
+    int blocks = 1;
+    int64_t hostEnd = kFrom + kStartBlock;
+    Head expected = Head::kReady;
+    SECTION("正好一块") {}
+    SECTION("还没写到")
+    {
+        blocks = 0;
+        expected = Head::kBehind;
+    }
+    SECTION("领先两块")
+    {
+        blocks = 2;
+        expected = Head::kAhead;
+    }
+    SECTION("领先两块,但这一宿主块本来就有两段")
+    {
+        blocks = 2;
+        hostEnd = kFrom + 2 * kStartBlock;
+    }
+    writePositions(f, kFrom, blocks * kStartBlock);
+    CHECK(src.earlyHead(kFrom, kStartBlock, hostEnd, /*blockOnly=*/false) == expected);
+    src.setEarlyStart(true, /*blockOnly=*/false);
+    CHECK(src.read(kFrom, out.data(), kStartBlock, 1, hostEnd) == (expected == Head::kReady));
+    CHECK(src.gapCount() == 0u);
+}
+
+// 平时写方就领先几块的宿主,起播也会领先这么多。但写方说它是从停着的位置后面起的、读方却不是(blockOnly),领先的那几块里
+// 开头一段就是没写过的,只认一块。
+// 反向 = 不认量到的提前量 ⇒ 第一节红;blockOnly 不起作用 ⇒ 第二节红。
+TEST_CASE("先接窗口:量过提前量就按它,起点对不上时只认一块", "[mix][ring][earlystart]")
+{
+    constexpr int64_t kFrom = 100000;
+    StoppedThenPlay s;
+    s.writerJumps();
+    s.writerWrites(8192, 3);
+    ++s.readerEpoch;
+    for (int b = 0; b < 8; ++b) // 平时写方领先三块
+    {
+        s.read(8192 + static_cast<int64_t>(b) * kStartBlock);
+        s.writerWrites(8192 + static_cast<int64_t>(b + 3) * kStartBlock, 1);
+    }
+    REQUIRE(s.read(8192 + 8 * kStartBlock));
+
+    s.writerJumps();
+    s.writerWrites(kFrom, 3);
+    ++s.readerEpoch;
+    bool blockOnly = false;
+    SECTION("起点一致") {}
+    SECTION("起点对不上")
+    {
+        blockOnly = true;
+    }
+    const auto head = s.src.earlyHead(kFrom, kStartBlock, kFrom + kStartBlock, blockOnly);
+    CHECK((head == ShmRingMixSource::EarlyHead::kReady) == !blockOnly);
+    s.src.setEarlyStart(true, blockOnly);
+    CHECK(s.read(kFrom) == !blockOnly);
+}
+
+// Input 从停着的位置后面起播时 epoch 一次加 2,读方看着是隔了一代,写头也还没确认是这一代的。证据在 OutputSession
+// 手里,所以 先接窗口里照样下锚;读到第一块之后这条放宽就收回。 反向 = 同步规则不加 earlySync ⇒ 第一条 CHECK
+// 红;读到之后不收回 ⇒ 最后一条红。
+TEST_CASE("先接窗口:隔了两代、写头没确认也接得上,只放宽第一块", "[mix][ring][earlystart]")
+{
+    constexpr int64_t kFrom = 100000;
+    StoppedThenPlay s;
+    // 上一代写方领先,不算锁步:锁步的话隔代本来就锚得上。
+    s.writerJumps();
+    s.writerWrites(0, 3);
+    ++s.readerEpoch;
+    s.src.setStartWindow(true);
+    REQUIRE(s.read(0));
+    s.src.setStartWindow(false);
+    s.writerWrites(3 * kStartBlock, 1);
+    REQUIRE(s.read(kStartBlock));
+
+    s.writerJumps();
+    s.writerJumps();
+    s.writerWrites(kFrom, 1);
+    ++s.readerEpoch;
+    SECTION("对照:窗口关着读不到")
+    {
+        CHECK_FALSE(s.read(kFrom));
+    }
+    SECTION("先接窗口")
+    {
+        s.src.setEarlyStart(true, false);
+        CHECK(s.read(kFrom));
+        CHECK(s.holdsTimeline(kFrom));
+
+        // 接上之后又一起跳到别处,中间隔了没见过的代:按原来的规则等写头确认。
+        s.writerJumps();
+        s.writerJumps();
+        s.writerWrites(2 * kFrom, 1);
+        ++s.readerEpoch;
+        CHECK_FALSE(s.read(2 * kFrom));
+    }
+}
+
+// 反向 = countFailure / primed_ 只看起播窗口 ⇒ gapCount 不是 0。
+TEST_CASE("先接窗口:读失败不计,关了之后这一代按新接上算", "[mix][ring][earlystart]")
+{
+    StoppedThenPlay s;
+    s.writerJumps();
+    s.writerWrites(0, 1);
+    ++s.readerEpoch;
+    s.src.setEarlyStart(true, false);
+    REQUIRE(s.read(0));
+
+    // 读方跑到写头前面,写方还在推进:窗口外这是真缺口。
+    int64_t t0 = kStartBlock * 4;
+    int64_t w = kStartBlock;
+    for (int b = 0; b < 40; ++b)
+    {
+        CHECK_FALSE(s.read(t0));
+        s.writerWrites(w, 1);
+        w += kStartBlock;
+        t0 += kStartBlock;
+    }
+    CHECK(s.src.gapCount() == 0u);
+    CHECK(s.src.persistentFailCount() == 0u);
+
+    // 关掉之后走交接宽限,不是第二次失败就算失准。
+    s.src.setEarlyStart(false, false);
+    for (int b = 0; b < 2; ++b)
+    {
+        CHECK_FALSE(s.read(t0));
+        s.writerWrites(w, 1);
+        w += kStartBlock;
+        t0 += kStartBlock;
+    }
+    CHECK(s.src.gapCount() == 0u);
+}
+
+// 起播那几块写方领先多少不是它的常态,不能带进下一代把提前量那道门放宽。
+// 反向 = 先接窗口里也量提前量 ⇒ 下一代领先 23 块也锚上了。
+TEST_CASE("先接窗口:突发的提前量不带进下一代", "[mix][ring][earlystart]")
+{
+    constexpr int64_t kSeek = 100000;
+    StoppedThenPlay s;
+    s.writerJumps();
+    s.writerWrites(0, 1);
+    ++s.readerEpoch;
+    s.src.setEarlyStart(true, false);
+    REQUIRE(s.read(0));
+    s.writerWrites(kStartBlock, 1);
+    REQUIRE(s.read(kStartBlock));
+    s.writerWrites(2 * kStartBlock, 23);
+    REQUIRE(s.read(2 * kStartBlock));
+    s.src.setEarlyStart(false, false);
+
+    s.writerJumps();
+    s.writerWrites(kSeek, 23);
+    ++s.readerEpoch;
+    CHECK_FALSE(s.read(kSeek));
+}
+
+// 步长同理,形状见上面的「起播窗口:突发的步长不带进锁步判别」。
+// 反向 = 先接窗口里也量步长 ⇒ 读成功,读出来的是没写过的环槽。
+TEST_CASE("先接窗口:突发的步长不带进锁步判别", "[mix][ring][earlystart]")
+{
+    StoppedThenPlay s;
+    s.writerJumps();
+    s.writerWrites(0, 1);
+    ++s.readerEpoch;
+    s.src.setEarlyStart(true, false);
+    REQUIRE(s.read(0));
+    s.writerWrites(kStartBlock, 1); // 写头第一次动:确认
+    REQUIRE(s.read(kStartBlock));
+    s.writerWrites(kStartBlock * 2, 7); // 一步七块
+    REQUIRE(s.read(kStartBlock * 2));
+    s.src.setEarlyStart(false, false);
+    for (int64_t t0 = kStartBlock * 3; t0 < kStartBlock * 9; t0 += kStartBlock)
+    {
+        REQUIRE(s.read(t0));
+    }
+    s.writerJumps();
+    s.writerWrites(kStartBlock * 11, 1);
+    CHECK_FALSE(s.read(kStartBlock * 9));
+    CHECK(s.src.gapCount() == 0u);
+}
+
+// 起播之前读方手里还留着上一次播放的窗(停下之后淡出的那几块还在读)。写方这次从读方后面一点起写,读方这一块的前半截
+// 就还是上一次的内容:只认这次起播写的,不拿旧窗来凑。
+// 反向 = newGeneration 照旧把当前窗降为上一代窗 ⇒ 第一节读成功、前半截是旧的;打开时不扔已有的上一代窗 ⇒ 第二节同样。
+TEST_CASE("先接窗口:起播之前的窗不拿来用", "[mix][ring][earlystart]")
+{
+    StoppedThenPlay s;
+    s.writerJumps();
+    s.writerWrites(0, 3);
+    ++s.readerEpoch;
+    s.src.setStartWindow(true);
+    REQUIRE(s.read(0));
+    s.src.setStartWindow(false);
+    s.writerWrites(3 * kStartBlock, 1);
+    for (int b = 1; b < 8; ++b)
+    {
+        REQUIRE(s.read(static_cast<int64_t>(b) * kStartBlock));
+        s.writerWrites(static_cast<int64_t>(b + 3) * kStartBlock, 1);
+    }
+    // 跳回上一次播放过的地方;写方还没动,读到的是旧窗里的。
+    ++s.readerEpoch;
+    REQUIRE(s.read(2 * kStartBlock));
+    // 写方换代,从读方下一块的正中间起写。
+    s.writerJumps();
+    s.writerWrites(3 * kStartBlock + kStartBlock / 2, 1);
+    SECTION("窗口打开之后才看到换代")
+    {
+        s.src.setEarlyStart(true, false);
+        CHECK_FALSE(s.read(3 * kStartBlock));
+    }
+    SECTION("窗口打开之前已经看到了")
+    {
+        REQUIRE(s.read(3 * kStartBlock)); // 平时就是这样接着读的
+        s.src.setEarlyStart(true, false);
+        CHECK_FALSE(s.read(4 * kStartBlock));
+    }
+}

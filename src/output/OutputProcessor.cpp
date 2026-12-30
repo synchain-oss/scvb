@@ -222,6 +222,7 @@ void ScvbOutputAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     releasableMask_ = 0;
     stalledRawLatched_ = false; // [A-8] 音频流重起:上一轮「全部停滞、已回原声」的闩不延续
     busTargetMix_ = false; // 和 busXfade_ 一起回到直通端
+    lastBusSilent_ = false;
 
     // 打印器接线(C8 setShot 已在构造完成;此处重绑车道 + 启打印 Timer,见 startPrinting)。
     rebindVersion();
@@ -914,6 +915,7 @@ void ScvbOutputAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     beginPlayStartBlock(haveT0, t0, total, playing);
     trackPodEpoch(haveT0, t0, total, playing);
     session_.noteBlockTransport(playing, haveT0 ? t0 : -1);
+    noteEarlyStart(playing, haveT0, t0, total);
     readerBlockEnd_ = t0 + total; // [A-5] 超长块按段读时,读环要知道这一宿主块写方写到哪(IMixSource::read)
     publishPlayhead(pos, haveT0, playing, /*bypassed=*/false);
 
@@ -939,6 +941,7 @@ void ScvbOutputAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         const int n = juce::jmin(preparedMaxBlock_, total - offset);
         renderSpan(buffer, offset, n, haveT0, t0 + offset);
     }
+    noteBusOutput(buffer);
     playStart_.endBlock(total);
 }
 
@@ -967,6 +970,50 @@ bool busInputAudible(const float* const* in, int n) noexcept
     return false;
 }
 } // namespace
+
+void ScvbOutputAudioProcessor::noteEarlyStart(bool playing, bool haveTime, int64_t t0, int total) noexcept
+{
+    scvb::output::OutputSession::EarlyStartBlock b;
+    b.playing = playing;
+    b.haveTime = haveTime;
+    b.t0 = t0;
+    b.total = total;
+    b.span = juce::jmin(preparedMaxBlock_, total);
+    b.enabled = enabledMask_.load(std::memory_order_acquire);
+    session_.noteEarlyStart(b);
+    playStart_.noteEarlyWhy(session_.earlyWhy());
+}
+
+void ScvbOutputAudioProcessor::noteBusOutput(const juce::AudioBuffer<float>& buffer) noexcept
+{
+    const float* const out[2] = {buffer.getReadPointer(0), buffer.getReadPointer(1)};
+    lastBusSilent_ = !busInputAudible(out, buffer.getNumSamples());
+}
+
+ScvbOutputAudioProcessor::EarlyRead ScvbOutputAudioProcessor::readEarlyGroup(scvb::u32 mask, int n, int64_t t0) noexcept
+{
+    // 全有或全无:Input 还直通着,Output 一接上就整条替换总线,差一条它的声音就没了。读失败在读方那边不计(先接窗口开着)。
+    EarlyRead r;
+    for (int ch = 1; ch <= 15; ++ch)
+    {
+        const scvb::u32 bit = 1u << (ch - 1);
+        if ((mask & bit) == 0)
+        {
+            continue;
+        }
+        r.tried |= bit;
+        if (!session_.mixSource(static_cast<scvb::u32>(ch))
+                 .read(t0, trackBuf_[static_cast<std::size_t>(ch - 1)].data(), n, podEpoch_, readerBlockEnd_))
+        {
+            playStart_.noteEarlyWhy(
+                scvb::diag::earlyWhyCode(scvb::diag::EarlyWhy::kRead, static_cast<std::uint32_t>(ch)));
+            return r;
+        }
+        r.ok |= bit;
+    }
+    r.complete = r.ok != 0;
+    return r;
+}
 
 void ScvbOutputAudioProcessor::renderBus(float* const* out, const float* const* in, const float* const* mix, int n,
                                          bool targetMix) noexcept
@@ -1027,7 +1074,27 @@ void ScvbOutputAudioProcessor::renderSpan(juce::AudioBuffer<float>& buffer, int 
     const bool offline = isNonRealtime();
     const scvb::u32 enabled = enabledMask_.load(std::memory_order_acquire);
     // 这一块的 inject 和下面的 startNoData 从同一份快照算。
-    const scvb::output::OutputSession::RealtimeInject realtime = session_.realtimeInject();
+    scvb::output::OutputSession::RealtimeInject realtime = session_.realtimeInject();
+    // 起播时先接:候选的那一组先整组读一遍,都读到了才算数;差一条就当没有这回事,总线保持原声,下一段再看。
+    // 读到的结果留着给下面用,同一段不读第二遍。
+    EarlyRead early;
+    if (!offline && !session_.earlyTaken() && realtime.early != 0)
+    {
+        early = readEarlyGroup(realtime.early & enabled, n, t0);
+        if (early.complete)
+        {
+            session_.takeEarlyStart();
+            playStart_.noteEarlyTaken(offset);
+        }
+        else
+        {
+            realtime = {}; // 候选算数时别的路径一条轨都没带进来
+        }
+    }
+    else if (!offline && realtime.early == 0 && realtime.inject != 0)
+    {
+        session_.dropEarlyStart(); // 块首判定之后 [M] 刚放行了:这一段就按已放行的读
+    }
     const scvb::u32 eligible = offline ? session_.offlineInjectMask() : realtime.inject;
     const scvb::u32 inject = eligible & enabled;
 
@@ -1068,6 +1135,37 @@ void ScvbOutputAudioProcessor::renderSpan(juce::AudioBuffer<float>& buffer, int 
         publishSilentMeters();
         stalledRawLatched_ = false; // [A-8] 同上
         return;
+    }
+
+    if (early.complete)
+    {
+        // 先接的这一段。起播第一块、前面没有声音:全部直接到位,第 0 个样本就对。
+        // 否则走 80 ms 总线等功率交叉,逐轨从 0 一起淡入(上一段还在混的轨接着现在的值),和平时接上同一个形状。总线上的
+        // 原声和混音相同时两者叠乘是 cosθ + (2θ/π)·sinθ,最多高出 0.65 dB、不会凹;逐轨直接置 1 的话会高出 3 dB。
+        // 混音此刻还听不见的话,声像、音量、宽度、M/S 也同块到位:总线直通期间它们停在上一次播放的值上,不能从那里滑过来。
+        const bool snap = offset == 0 && session_.earlyFirstBlock() && lastBusSilent_;
+        if (snap || releasablePrev == 0)
+        {
+            authority_.snapNextBlock();
+            globalWidthSmoother_.setCurrentAndTargetValue(readGlobalWidth());
+            const float t = readMsBalance() / 100.0f;
+            gMSmoother_.setCurrentAndTargetValue(1.0f - std::max(t, 0.0f));
+            gSSmoother_.setCurrentAndTargetValue(1.0f - std::max(-t, 0.0f));
+        }
+        for (int ch = 0; ch < 15; ++ch)
+        {
+            const scvb::u32 bit = 1u << ch;
+            if ((inject & bit) != 0 && (snap || (releasablePrev & bit) == 0))
+            {
+                channelFade_[static_cast<std::size_t>(ch)].setCurrentAndTargetValue(snap ? 1.0f : 0.0f);
+                gapDeClick_[static_cast<std::size_t>(ch)].setCurrentAndTargetValue(1.0f);
+                gapRampMask_ &= ~bit; // 上一次播放留下的缺口和这次接上无关
+            }
+        }
+        if (snap)
+        {
+            busXfade_.snapTo(true);
+        }
     }
 
     // 仲裁 + arm 平滑(整 block 用同一份快照;engineAuthority = output_enabled)。
@@ -1115,7 +1213,10 @@ void ScvbOutputAudioProcessor::renderSpan(juce::AudioBuffer<float>& buffer, int 
             continue;
         }
         const scvb::u32 gapsBefore = src.gapCount(); // 本线程写的计数,relaxed 读即可
-        if (src.read(t0, trackBuf_[static_cast<std::size_t>(ch - 1)].data(), n, podEpoch_, readerBlockEnd_))
+        // 先接的那一组这一段已经读过了(readEarlyGroup)。
+        if ((early.tried & bit) != 0
+                ? (early.ok & bit) != 0
+                : src.read(t0, trackBuf_[static_cast<std::size_t>(ch - 1)].data(), n, podEpoch_, readerBlockEnd_))
         {
             hasData[static_cast<std::size_t>(ch - 1)] = true;
             nch[static_cast<std::size_t>(ch - 1)] = src.channels();
@@ -1289,7 +1390,25 @@ void ScvbOutputAudioProcessor::renderBypassedUnity(juce::AudioBuffer<float>& buf
     // PR#53 复审:早退发生在清零之前 —— 无数据时不清 accum,保留 lastMix 供后续「混音→直通」等功率交叉。
     const bool offline = isNonRealtime();
     const scvb::u32 enabled = enabledMask_.load(std::memory_order_acquire);
-    const scvb::u32 eligible = offline ? session_.offlineInjectMask() : session_.realtimeInjectMask();
+    const auto realtime = session_.realtimeInject();
+    // 起播时先接:判定同 renderSpan。没凑齐就直接返回、保持原声(这条路没有交叉,差一条轨就是硬切掉它)。
+    EarlyRead early;
+    bool earlyMissing = false;
+    if (!offline && !session_.earlyTaken() && realtime.early != 0)
+    {
+        early = readEarlyGroup(realtime.early & enabled, n, t0);
+        earlyMissing = !early.complete;
+        if (early.complete)
+        {
+            session_.takeEarlyStart();
+            playStart_.noteEarlyTaken(offset);
+        }
+    }
+    else if (!offline && realtime.early == 0 && realtime.inject != 0)
+    {
+        session_.dropEarlyStart();
+    }
+    const scvb::u32 eligible = offline ? session_.offlineInjectMask() : (earlyMissing ? 0u : realtime.inject);
     const scvb::u32 inject = eligible & enabled;
     if (inject == 0)
     {
@@ -1328,7 +1447,8 @@ void ScvbOutputAudioProcessor::renderBypassedUnity(juce::AudioBuffer<float>& buf
         {
             continue;
         }
-        if (!src.read(t0, trackBuf_[static_cast<std::size_t>(ch - 1)].data(), n, podEpoch_, readerBlockEnd_))
+        if ((early.tried & (1u << (ch - 1))) == 0 &&
+            !src.read(t0, trackBuf_[static_cast<std::size_t>(ch - 1)].data(), n, podEpoch_, readerBlockEnd_))
         {
             continue; // 缺口 → 该轨该块静音(失准计数已在 read 内)
         }
@@ -1426,10 +1546,12 @@ void ScvbOutputAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& bu
     beginPlayStartBlock(haveTime, t0, total, playing);
     trackPodEpoch(haveTime, t0, total, playing);
     session_.noteBlockTransport(playing, haveTime ? t0 : -1);
+    noteEarlyStart(playing, haveTime, t0, total);
     publishPlayhead(pos, haveTime, playing, /*bypassed=*/true);
     if (!haveTime || t0 < 0)
     {
         publishSilentMeters(); // 与 processBlock 三条早退同口径:不发就冻在最后一次有声的高度
+        noteBusOutput(buffer);
         playStart_.endBlock(total);
         return; // 无时间线:直通(不替换)
     }
@@ -1444,6 +1566,7 @@ void ScvbOutputAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& bu
         renderBypassedUnity(buffer, offset, n, t0 + offset);
         publishMeters(bypassHasData_, bypassChannels_, unityGain, accumL_.data(), accumR_.data(), n);
     }
+    noteBusOutput(buffer);
     playStart_.endBlock(total);
 }
 

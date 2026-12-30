@@ -38,6 +38,7 @@ OutputClaimState OutputSession::prepare(u32 sampleRate, u32 maxBlock, u64 nowMs)
 {
     sampleRate_ = sampleRate;
     maxBlock_ = maxBlock;
+    startGen_.fetch_add(1, std::memory_order_release); // 先接的旧状态由 [A] 自己清,见 noteEarlyStart
     blockCounterAtPrepare_ = blockCounter_.load(std::memory_order_relaxed);
     offlineReadyMask_.store(0, std::memory_order_release);
     reachableMask_.store(0, std::memory_order_release);
@@ -767,6 +768,226 @@ u32 OutputSession::mutedHandoff() const noexcept
     return ready & connected;
 }
 
+void OutputSession::noteEarlyStart(const EarlyStartBlock& b) noexcept
+{
+    // 一次起播 = 在跑(宿主报在播,或者没报但时间线一块接一块往前走,口径同 diag::PlayStartProbe),而且上一块没在跑,或者
+    // 这一块的位置不接着上一块。这一次里只要有别的路径带进过轨(起播判定、mutedHandoff、[M] 已放行),就不再先接:稳态、
+    // 播放中循环 / 定位 / 插轨、看门狗逐轨接回都有已放行的轨,走不到下面的判定,读方也不碰。
+    // 证据是换代:写方时间线一跳就 epoch+1 再写。起播之前 Output 最后跑过的那一块看到的代定格成基线,现在的代和它不同、
+    // 写头又盖过这一块,环里这一块就是写方这次起播写的 —— 停着时写的、上次播放留下的,代都和基线一样。没写数据的换代
+    // (几何改写、离线清环)都先把写头归 0,盖不过这一块。
+    // 宿主没报在播时,时间线跳到新位置的那一块还看不出在跑,下一块接着走了才算起播。写方在跳的那一块就换了代,所以基线要
+    // 取跳之前的;报在播的宿主先挪一块再播也一样。停着没挪过、直接从下一块位置接着走的,写方不换代,证不了,照旧等 [M]。
+    // 写方已经跑在前面的宿主(REAPER 的预先处理)基线可能就取到了新的代,或者写头领先太多,同样照旧等 [M]。
+    const u32 gen = startGen_.load(std::memory_order_acquire);
+    const bool offline = nonRealtime_.load(std::memory_order_relaxed);
+    if (gen != earlyGen_ || offline)
+    {
+        earlyGen_ = gen;
+        dropEarlyStart();
+        earlyRunning_ = false;
+        earlyMoved_ = false;
+        earlyHasPos_ = false;
+        earlySeen_.valid = false;
+    }
+    if (offline)
+    {
+        earlyWhy_ = diag::earlyWhyCode(diag::EarlyWhy::kOffline);
+        return; // 离线的交接归 offlineInjectMask
+    }
+
+    EarlyEpochs now;
+    now.valid = true;
+    now.t0 = b.t0;
+    for (u32 i = 0; i < kMaxChannels; ++i)
+    {
+        const AudioRingBinding* const ring = sources_[i].acquire();
+        if (ring != nullptr && ring->bound && ring->header != nullptr)
+        {
+            now.ring[i] = ring;
+            now.epoch[i] = ring->header->epoch.load(std::memory_order_acquire);
+        }
+    }
+
+    const bool continues = b.haveTime && earlyHasPos_ && b.t0 == earlyNext_;
+    const bool running = b.playing || continues;
+    earlyFirstBlock_ = false;
+    if (!running)
+    {
+        dropEarlyStart();
+    }
+    else if ((!earlyRunning_ || !continues) && !earlyTaken_)
+    {
+        // 已经接上、[M] 还没全放行时位置又跳了,不重新判:和稳态一样由读方自己处理,免得接上了又退回原声。
+        dropEarlyStart();
+        earlyRunOpen_ = true;
+        earlyFirstBlock_ = true;
+        earlyRunT0_ = b.t0;
+        earlyBase_ = continues && earlyMoved_ ? earlyBeforeMove_ : earlySeen_;
+    }
+
+    if (earlyTaken_)
+    {
+        // 逐轨交还:[M] 放行哪一轨,哪一轨就从这里去掉、关掉窗口,这一代按新接上算。[M] 看到走带在跑的那一拍 Input 还没
+        // 静音,它一轨都不会放行,那时整组清掉的话,Input 一静音就是全零。
+        const u32 published = injectMask_.load(std::memory_order_acquire);
+        for (u32 i = 0; i < kMaxChannels; ++i)
+        {
+            if ((earlyMask_ & published & (1u << i)) != 0)
+            {
+                sources_[i].setEarlyStart(false, false);
+            }
+        }
+        earlyMask_ &= ~published;
+        earlyWindows_ &= ~published;
+        if (earlyMask_ == 0)
+        {
+            dropEarlyStart();
+        }
+    }
+    else if (earlyRunOpen_)
+    {
+        if ((injectMask_.load(std::memory_order_acquire) | startReachable() | mutedHandoff()) != 0)
+        {
+            dropEarlyStart();
+            earlyWhy_ = diag::earlyWhyCode(diag::EarlyWhy::kOther);
+        }
+        else
+        {
+            // 有一条这一块不满足就整组先不读,下一块再看。窗口开过的不关:一次起播里关了再开没有意义。
+            earlyMask_ = earlyStartVerdict(b, now);
+        }
+    }
+
+    earlyMoved_ = !running && b.haveTime && earlyHasPos_ && b.t0 != earlyLast_;
+    if (earlyMoved_)
+    {
+        earlyBeforeMove_ = earlySeen_;
+    }
+    earlySeen_ = now;
+    earlyRunning_ = running;
+    earlyHasPos_ = b.haveTime;
+    earlyLast_ = b.t0;
+    earlyNext_ = b.t0 + b.total;
+}
+
+void OutputSession::dropEarlyStart() noexcept
+{
+    for (u32 i = 0; earlyWindows_ != 0 && i < kMaxChannels; ++i)
+    {
+        if ((earlyWindows_ & (1u << i)) != 0)
+        {
+            sources_[i].setEarlyStart(false, false);
+            earlyWindows_ &= ~(1u << i);
+        }
+    }
+    earlyMask_ = 0;
+    earlyTaken_ = false;
+    earlyRunOpen_ = false;
+    earlyWhy_ = 0;
+}
+
+u32 OutputSession::earlyStartVerdict(const EarlyStartBlock& b, const EarlyEpochs& now) noexcept
+{
+    // 全有或全无,理由同 realtimeStartVerdict:Output 一接上就整条替换总线,有一条在用的 Input 判不了,它的声音就没了。
+    // 面板关着的轨也要判:它的 Input 照样直通,总线换掉之后它没声是对的,但它要是没证据,说明这次起播和别的轨不一致。
+    using diag::EarlyWhy;
+    const auto fail = [this](EarlyWhy why, u32 channel) noexcept {
+        earlyWhy_ = diag::earlyWhyCode(why, channel);
+        return u32{0};
+    };
+    const InputSlot* inputs = claimedInputSlots_.load(std::memory_order_acquire);
+    if (inputs == nullptr || claimedSlot_.load(std::memory_order_acquire) == nullptr)
+    {
+        return fail(EarlyWhy::kNoSlot, 0);
+    }
+    if (!b.haveTime || b.t0 < 0)
+    {
+        return fail(EarlyWhy::kNoTime, 0);
+    }
+    if (!earlyBase_.valid)
+    {
+        return fail(EarlyWhy::kNoBase, 0);
+    }
+    const u32 reachable = reachableMask_.load(std::memory_order_acquire);
+    if ((reachable & kOfflineJudged) == 0)
+    {
+        return fail(EarlyWhy::kUnjudged, 0);
+    }
+    const u32 sampleRate = preparedSampleRate_.load(std::memory_order_acquire);
+    u32 verdict = 0;
+    u32 blockOnly = 0;
+    for (u32 i = 0; i < kMaxChannels; ++i)
+    {
+        const InputSlot& slot = inputs[i];
+        if (slot.state.load(std::memory_order_acquire) != kSlotActive)
+        {
+            continue;
+        }
+        const u32 bit = 1u << i;
+        if ((reachable & bit) == 0)
+        {
+            return fail(EarlyWhy::kReach, i + 1);
+        }
+        // 可达是 [M] 上一拍判的,绑定、采样率、布局在这之后还可能变,这里再看一眼。
+        if (now.ring[i] == nullptr)
+        {
+            return fail(EarlyWhy::kUnbound, i + 1);
+        }
+        const u32 inputRate = *static_cast<const volatile u32*>(&slot.sample_rate); // 口径同 offlineStartVerdict
+        if (inputRate != sampleRate)
+        {
+            return fail(EarlyWhy::kRate, i + 1);
+        }
+        if (!sources_[i].layoutCurrent())
+        {
+            return fail(EarlyWhy::kLayout, i + 1);
+        }
+        if (earlyBase_.ring[i] != now.ring[i])
+        {
+            return fail(EarlyWhy::kNoBase, i + 1);
+        }
+        const u64 advanced = now.epoch[i] - earlyBase_.epoch[i];
+        if (advanced == 0)
+        {
+            return fail(EarlyWhy::kStale, i + 1);
+        }
+        verdict |= bit;
+        // 一次加 2 = 写方从它停着的位置后面起播(InputProcessor)。Output 自己也是往后起播的话,两边说的是同一件事;Output
+        // 却是从停着的位置起的,写方就漏了开头一段,那一段环里是旧的,读方这时只认一块的领先。
+        if (advanced >= 2 && earlyRunT0_ <= earlyBase_.t0)
+        {
+            blockOnly |= bit;
+        }
+    }
+    if ((verdict & b.enabled) == 0)
+    {
+        return fail(verdict == 0 ? EarlyWhy::kNoInput : EarlyWhy::kAllOff, 0);
+    }
+    for (u32 i = 0; i < kMaxChannels; ++i)
+    {
+        if ((verdict & b.enabled & (1u << i)) == 0)
+        {
+            continue;
+        }
+        const auto head = sources_[i].earlyHead(b.t0, b.span, b.t0 + b.total, (blockOnly & (1u << i)) != 0);
+        if (head != ShmRingMixSource::EarlyHead::kReady)
+        {
+            return fail(head == ShmRingMixSource::EarlyHead::kBehind ? EarlyWhy::kBehind : EarlyWhy::kAhead, i + 1);
+        }
+    }
+    for (u32 i = 0; i < kMaxChannels; ++i)
+    {
+        if ((verdict & (1u << i)) != 0)
+        {
+            sources_[i].setEarlyStart(true, (blockOnly & (1u << i)) != 0);
+        }
+    }
+    earlyWindows_ |= verdict;
+    earlyWhy_ = 0;
+    return verdict;
+}
+
 void OutputSession::sampleStartScene(bool started, int64_t t0, diag::PlayStartScene& out) noexcept
 {
     using Scene = diag::PlayStartScene;
@@ -1028,6 +1249,7 @@ void OutputSession::tick(u64 nowMs)
 OutputClaimState OutputSession::changeGroup(u32 newGroup, u32 sampleRate, u32 maxBlock, u64 nowMs)
 {
     // 释放旧组 OutputSlot → Unmap 旧组段。
+    startGen_.fetch_add(1, std::memory_order_release);
     claimedSlot_.store(nullptr, std::memory_order_release);
     claimedInputSlots_.store(nullptr, std::memory_order_release);
     offlineReadyMask_.store(0, std::memory_order_release); // 这张判定是旧组的
@@ -1059,6 +1281,7 @@ OutputClaimState OutputSession::changeGroup(u32 newGroup, u32 sampleRate, u32 ma
 
 void OutputSession::release(u64 nowMs)
 {
+    startGen_.fetch_add(1, std::memory_order_release);
     claimedSlot_.store(nullptr, std::memory_order_release);
     claimedInputSlots_.store(nullptr, std::memory_order_release);
     reachableMask_.store(0, std::memory_order_release);
