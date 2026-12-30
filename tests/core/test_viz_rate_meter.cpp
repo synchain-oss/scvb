@@ -557,23 +557,36 @@ TEST_CASE("play-start line: replaced the bus but read nothing, stopped early, or
     }
 }
 
-TEST_CASE("play-start line: a start before the first timer tick is timed from prepare", "[diag][streamlog]")
+TEST_CASE("play-start line: a start is never timed from before the prepare it follows", "[diag][streamlog]")
 {
     scvb::diag::PlayStartProbe p;
     scvb::diag::PlayStartLog log;
-    log.prepared(1000);
+    const auto prepare = [&](std::uint64_t nowMs) {
+        p.restart();
+        scvb::diag::PlayStartProbe::Snapshot s;
+        REQUIRE(p.read(s));
+        log.prepared(nowMs, s.run);
+    };
+    const auto expected = [](int run, int ms) {
+        return "play-start output AU#1 run=" + std::to_string(run) +
+               " nrt=0 playing=1 sr=48000 block=512 mix-at=0 data-at=0 wall=0-" + std::to_string(ms) +
+               "ms rendered=2048 elapsed=" + std::to_string(ms) + "ms" + kEmptyScene;
+    };
+    prepare(1000);
     probeBlocks(p, 4, true, true); // 主线程忙,第一拍 300 ms 后才来
-    CHECK(probeTick(log, p, 1300) == "play-start output AU#1 run=1 nrt=0 playing=1 sr=48000 block=512 mix-at=0 "
-                                     "data-at=0 wall=0-300ms rendered=2048 elapsed=300ms" +
-                                         kEmptyScene);
-    // 已经走过拍的实例重新 prepare,不改上一拍的时刻:起播只可能算早,不会算晚。
-    probeBlocks(p, 1, false, false, /*playing=*/false);
-    CHECK(probeTick(log, p, 1340).empty());
-    log.prepared(1370);
+    CHECK(probeTick(log, p, 1300) == expected(1, 300));
+
+    // release 之后隔了 10 分钟再 prepare(这期间没有拍),第一拍之前就起播:不把那 10 分钟算进去。
+    prepare(601300);
     probeBlocks(p, 4, true, true);
-    CHECK(probeTick(log, p, 1380) == "play-start output AU#1 run=2 nrt=0 playing=1 sr=48000 block=512 mix-at=0 "
-                                     "data-at=0 wall=0-40ms rendered=2048 elapsed=40ms" +
-                                         kEmptyScene);
+    CHECK(probeTick(log, p, 601380) == expected(2, 80));
+
+    // 起播在 prepare 之前、还没有拍看到过:照旧从上一拍算,不能算短。
+    probeBlocks(p, 1, false, false, /*playing=*/false);
+    CHECK(probeTick(log, p, 601420).empty());
+    probeBlocks(p, 4, true, true);
+    prepare(601450);
+    CHECK(probeTick(log, p, 601460) == expected(3, 40));
 }
 
 TEST_CASE("play-start line: the scene of the first block, only taken when a start begins", "[diag][streamlog]")

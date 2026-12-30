@@ -248,21 +248,20 @@ public:
     // 起播这么久还没接上,也写一行(mix-at=-)。
     static constexpr std::uint64_t kGiveUpMs = 3000;
 
-    // prepare 时调一次。第一拍之前就起播的那次,起点的下界取这里;不记的话 wall / elapsed 会偏小。
-    void prepared(std::uint64_t nowMs) noexcept
+    // 每次 prepare 调一次,run = 此刻 probe 里的起播号。之后才起的播不会早于这一刻:release 期间没有拍,拿上一拍当起点
+    // 会把停着的那几秒、几分钟都算进去;一拍都还没来过时没有上一拍可用。
+    void prepared(std::uint64_t nowMs, std::uint32_t run) noexcept
     {
-        if (!seen_)
-        {
-            seen_ = true;
-            prevTickMs_ = nowMs;
-        }
+        preparedMs_ = nowMs;
+        runAtPrepare_ = run;
+        prepared_ = true;
     }
 
     // 返回 true = line 里有一行。接上了(替换总线、读到数据都有了)、停了、或等满 kGiveUpMs 时给。
     bool onTick(std::uint64_t nowMs, const PlayStartProbe::Snapshot& s, const std::string& tag, double sampleRate,
                 std::string& line)
     {
-        const std::uint64_t prev = seen_ ? prevTickMs_ : nowMs;
+        const std::uint64_t prev = seen_ ? prevTickMs_ : (prepared_ ? preparedMs_ : nowMs);
         seen_ = true;
         prevTickMs_ = nowMs;
         if (s.run != run_)
@@ -270,7 +269,8 @@ public:
             run_ = s.run;
             done_ = false;
             mixSeen_ = false;
-            startLoMs_ = prev; // 上一拍还没起播,这一拍已经起了
+            // 上一拍还没起播,这一拍已经起了
+            startLoMs_ = prepared_ && s.run != runAtPrepare_ && preparedMs_ > prev ? preparedMs_ : prev;
             startHiMs_ = nowMs;
         }
         if (run_ == 0 || done_)
@@ -335,6 +335,9 @@ private:
 
     bool seen_ = false;
     std::uint64_t prevTickMs_ = 0;
+    std::uint64_t preparedMs_ = 0;
+    std::uint32_t runAtPrepare_ = 0;
+    bool prepared_ = false;
     std::uint32_t run_ = 0;
     bool done_ = false;
     bool mixSeen_ = false;
