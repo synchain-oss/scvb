@@ -42,7 +42,7 @@
 | 措辞落点 | 说的是什么 | 实现落点 |
 | --- | --- | --- |
 | IPC_CONTRACT §4「[静音即接] 注入注」 | 判定条件、全有或全无 | `OutputSession::mutedHandoff` / `realtimeInject` |
-| 同上,「总线保持原声」那一句 | 总线听得见或一条都没读到时不替换 | `ScvbOutputAudioProcessor::renderSpan`(`handoffRaw` / `startNoData`)、`renderBypassedUnity` |
+| 同上,「要等到总线静下来」那一句 | 总线听得见或一条都没读到时不替换 | `ScvbOutputAudioProcessor::renderSpan`(`handoffRaw` / `startNoData`)、`renderBypassedUnity` |
 
 ### 为什么要等总线静下来
 
