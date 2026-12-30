@@ -30,6 +30,7 @@ import {
     valueUnitPrefix,
 } from "../shared/i18n.js";
 import { DESIGN } from "../shared/design-box.js";
+import { setRuleText } from "../shared/guide-ref.js";
 import {
     createTabMaster,
     deepMerge,
@@ -1294,7 +1295,7 @@ function renderGuideRules() {
             ...GUIDE_RULE_KEYS.map((k) => {
                 const li = document.createElement("li");
                 li.setAttribute("data-t", k);
-                li.textContent = dictNow[k];
+                setRuleText(li, dictNow[k]);
                 return li;
             }),
         );

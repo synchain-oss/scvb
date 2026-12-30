@@ -723,6 +723,89 @@ u32 OutputSession::realtimeStartVerdict(int64_t t0) const noexcept
     return verdict;
 }
 
+u32 OutputSession::mutedHandoff() const noexcept
+{
+    // J32 的顺序是「先置 connected 位,等 Input 的 muted 确认位,再注入」。确认位在段里,[M] 却要到下一拍才看:Input 的
+    // 80 ms 淡出走完、[M] 还没来的那一段,总线是全零。按实时放最多一拍,[M] 卡住多久就多长(KI-22);宿主渲染比实时快、
+    // 又不报离线的话,再按倍速放大(#457)。所以 [M] 置位之后,由 [A] 每块自己看确认位。
+    //  · 只看 [M] 判可达、而且已经置了位的轨。走带停满 500 ms 位就清了,起播时 [M] 看过之前这里是 0,读不到停着时
+    //    留在环里的旧内容,也不碰起播窗口。被看门狗闩住、采样率不符、判了持续读不到的轨,两样都没有。
+    //  · 全有或全无。Output 一读就整条替换总线,有一条还没静音,就照旧等 [M](200 ms 兜底也在那边)。走带在跑时,可达而
+    //    还没置位的轨也要等:[M] 这一拍还没轮到它,它的原声可能还在总线上。停着时不等:写头冻着的轨 [M] 本来就不置位。
+    //  · 已经放行的轨不受影响,这里只加不减。
+    if (nonRealtime_.load(std::memory_order_relaxed))
+    {
+        return 0; // 离线的交接归 offlineInjectMask
+    }
+    const OutputSlot* slot = claimedSlot_.load(std::memory_order_acquire);
+    const InputSlot* inputs = claimedInputSlots_.load(std::memory_order_acquire);
+    if (slot == nullptr || inputs == nullptr)
+    {
+        return 0;
+    }
+    const u32 reachable = reachableMask_.load(std::memory_order_acquire) & ~kOfflineJudged;
+    const u32 connected = slot->connected_mask.load(std::memory_order_acquire) & reachable;
+    if ((connected & ~injectMask_.load(std::memory_order_acquire)) == 0)
+    {
+        return 0; // 稳态走这里:都放行了,不去逐轨看
+    }
+    const u32 mustBeMuted = blockWasPlaying_.load(std::memory_order_relaxed) ? reachable : connected;
+    u32 ready = 0;
+    for (u32 i = 0; i < kMaxChannels; ++i)
+    {
+        const u32 bit = 1u << i;
+        if ((mustBeMuted & bit) == 0 || inputs[i].state.load(std::memory_order_acquire) != kSlotActive)
+        {
+            continue; // 槽已释放的不算在内,也不读
+        }
+        if ((inputs[i].flags.load(std::memory_order_acquire) & kFlagMuted) == 0)
+        {
+            return 0;
+        }
+        ready |= bit;
+    }
+    return ready & connected;
+}
+
+void OutputSession::sampleStartScene(bool started, int64_t t0, diag::PlayStartScene& out) noexcept
+{
+    using Scene = diag::PlayStartScene;
+    const InputSlot* inputs = started ? claimedInputSlots_.load(std::memory_order_acquire) : nullptr;
+    if (started)
+    {
+        const OutputSlot* slot = claimedSlot_.load(std::memory_order_acquire);
+        const u64 stoppedAt = stoppedAt_.load(std::memory_order_relaxed);
+        out[Scene::kAt] = t0;
+        out[Scene::kParked] = stoppedAtPos(stoppedAt);
+        out[Scene::kStopped] = stoppedAtMask(stoppedAt);
+        out[Scene::kReachable] = reachableMask_.load(std::memory_order_acquire) & ~kOfflineJudged;
+        out[Scene::kConnected] = slot != nullptr ? slot->connected_mask.load(std::memory_order_acquire) : 0u;
+    }
+    for (u32 i = 0; i < kMaxChannels; ++i)
+    {
+        const std::int64_t bit = std::int64_t{1} << i;
+        const u64 epoch = sources_[i].epoch();
+        const bool fresh = epoch != sceneEpoch_[i];
+        sceneEpoch_[i] = epoch;
+        if (inputs == nullptr || inputs[i].state.load(std::memory_order_acquire) != kSlotActive)
+        {
+            continue;
+        }
+        out[Scene::kActive] |= bit;
+        out[Scene::kMuted] |= (inputs[i].flags.load(std::memory_order_acquire) & kFlagMuted) != 0 ? bit : 0;
+        if (!sources_[i].bound())
+        {
+            continue;
+        }
+        out[Scene::kFresh] |= fresh ? bit : 0;
+        const std::int64_t lead = static_cast<std::int64_t>(sources_[i].writeHead()) - t0;
+        const bool first = out[Scene::kBound] == 0;
+        out[Scene::kLeadMin] = first ? lead : std::min(out[Scene::kLeadMin], lead);
+        out[Scene::kLeadMax] = first ? lead : std::max(out[Scene::kLeadMax], lead);
+        out[Scene::kBound] |= bit;
+    }
+}
+
 void OutputSession::noteClaimedForOffline() noexcept
 {
     claimedInputSlots_.store(registry_.inputSlot(1), std::memory_order_release);

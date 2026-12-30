@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "diag/StreamLog.h"
 #include "diag/VizRateMeter.h"
 #include "diag/VizRateSink.h"
 #include "ipc/SegmentBackendInProcess.h"
@@ -438,4 +439,222 @@ TEST_CASE("[M07b] MonitorVizRate names the group, segment state and editor flag"
     REQUIRE(capturedLines().size() == 2);
     CHECK(capturedLines()[1].rfind("viz-rate monitor AU#2 group=5 seg=? editor=off window=1.0s tick=10.0Hz poll=0.0Hz",
                                    0) == 0);
+}
+
+// ===========================================================================
+// 音频流启停与起播的诊断行(src/core/diag/StreamLog.h,#457)
+// ===========================================================================
+namespace
+{
+constexpr int kProbeBlock = 512;
+// 没取现场时行尾的样子。
+const std::string kEmptyScene = " at=0 parked=0 act=0000 bound=0000 reach=0000 stop=0000 conn=0000 mute=0000 "
+                                "fresh=0000 lead=-";
+
+// [A] 跑 count 块。replaced / hasData 是这几块里 renderSpan 给的结果。
+void probeBlocks(scvb::diag::PlayStartProbe& p, int count, bool replaced, bool hasData, bool playing = true,
+                 const scvb::diag::PlayStartScene& scene = {})
+{
+    for (int i = 0; i < count; ++i)
+    {
+        p.beginBlock(playing, /*advancing=*/false, /*nonRealtime=*/false, kProbeBlock, scene);
+        p.noteMix(0, replaced, hasData);
+        p.endBlock(kProbeBlock);
+    }
+}
+
+// [M] 一拍。
+std::string probeTick(scvb::diag::PlayStartLog& log, const scvb::diag::PlayStartProbe& p, std::uint64_t nowMs)
+{
+    scvb::diag::PlayStartProbe::Snapshot s;
+    REQUIRE(p.read(s));
+    std::string line;
+    return log.onTick(nowMs, s, "AU#1", 48000.0, line) ? line : std::string();
+}
+} // namespace
+
+TEST_CASE("stream line: prepare / release / nrt-change carry nrt, sample rate and block size", "[diag][streamlog]")
+{
+    scvb::diag::StreamLine s;
+    s.role = "input";
+    s.event = "prepare";
+    s.group = 2;
+    s.channel = 3;
+    s.nonRealtime = true;
+    s.sampleRate = 44100.0;
+    s.block = 1024;
+    CHECK(scvb::diag::formatStreamLine("AU#4", s) ==
+          "stream input AU#4 prepare group=2 ch=3 nrt=1 sr=44100 block=1024");
+    s.role = "output";
+    s.event = "release";
+    s.channel = 0;
+    s.nonRealtime = false;
+    CHECK(scvb::diag::formatStreamLine("AU#4", s) == "stream output AU#4 release group=2 nrt=0 sr=44100 block=1024");
+
+    // 没装日志:什么都不做;装了:原样一行。
+    scvb::diag::setVizRateSink(nullptr);
+    scvb::diag::reportStream("AU#4", s);
+    CaptureGuard guard;
+    scvb::diag::reportStream("AU#4", s);
+    REQUIRE(capturedLines().size() == 1);
+    CHECK(capturedLines()[0] == "stream output AU#4 release group=2 nrt=0 sr=44100 block=1024");
+    CHECK(isPrintableAscii(capturedLines()[0]));
+}
+
+TEST_CASE("play-start line: one per start, with where and when the mix took over", "[diag][streamlog]")
+{
+    scvb::diag::PlayStartProbe p;
+    scvb::diag::PlayStartLog log;
+    CHECK(probeTick(log, p, 1000).empty()); // 还没起播过
+    probeBlocks(p, 5, false, false, /*playing=*/false); // 停着
+    CHECK(probeTick(log, p, 1040).empty());
+
+    probeBlocks(p, 10, false, false); // 起播,还是原声
+    CHECK(probeTick(log, p, 1080).empty());
+    probeBlocks(p, 10, false, false);
+    CHECK(probeTick(log, p, 1120).empty());
+    probeBlocks(p, 3, false, false);
+    probeBlocks(p, 7, true, true);
+    // 起播在 1040–1080 之间,接上在 1120–1160 之间。
+    CHECK(probeTick(log, p, 1160) == "play-start output AU#1 run=1 nrt=0 playing=1 sr=48000 block=512 mix-at=11776 "
+                                     "data-at=11776 wall=40-120ms rendered=15360 elapsed=120ms" +
+                                         kEmptyScene);
+    probeBlocks(p, 100, true, true);
+    CHECK(probeTick(log, p, 1200).empty()); // 这一次写过了
+
+    // 停了再播:另一次。[M] 卡住 300 ms,起播和接上落在同一拍里,下界是 0。
+    probeBlocks(p, 1, false, false, /*playing=*/false);
+    CHECK(probeTick(log, p, 1240).empty());
+    probeBlocks(p, 4, true, true);
+    CHECK(probeTick(log, p, 1540) == "play-start output AU#1 run=2 nrt=0 playing=1 sr=48000 block=512 mix-at=0 "
+                                     "data-at=0 wall=0-300ms rendered=2048 elapsed=300ms" +
+                                         kEmptyScene);
+}
+
+TEST_CASE("play-start line: replaced the bus but read nothing, stopped early, or never took over", "[diag][streamlog]")
+{
+    scvb::diag::PlayStartProbe p;
+    scvb::diag::PlayStartLog log;
+    CHECK(probeTick(log, p, 1000).empty());
+    SECTION("替换了总线却一直读不到:等满 3 秒写,data-at 空着")
+    {
+        probeBlocks(p, 2, false, false);
+        probeBlocks(p, 2, true, false);
+        CHECK(probeTick(log, p, 1040).empty());
+        CHECK(probeTick(log, p, 4039).empty());
+        CHECK(probeTick(log, p, 4040) == "play-start output AU#1 run=1 nrt=0 playing=1 sr=48000 block=512 "
+                                         "mix-at=1024 data-at=- wall=0-40ms rendered=2048 elapsed=3040ms" +
+                                             kEmptyScene);
+    }
+    SECTION("没接上就停了")
+    {
+        probeBlocks(p, 2, false, false);
+        probeBlocks(p, 1, false, false, /*playing=*/false);
+        CHECK(probeTick(log, p, 1040) == "play-start output AU#1 run=1 nrt=0 playing=1 sr=48000 block=512 mix-at=- "
+                                         "data-at=- wall=- rendered=1024 elapsed=40ms" +
+                                             kEmptyScene);
+        CHECK(probeTick(log, p, 1080).empty());
+    }
+}
+
+TEST_CASE("play-start line: a start is never timed from before the prepare it follows", "[diag][streamlog]")
+{
+    scvb::diag::PlayStartProbe p;
+    scvb::diag::PlayStartLog log;
+    const auto prepare = [&](std::uint64_t nowMs) {
+        p.restart();
+        scvb::diag::PlayStartProbe::Snapshot s;
+        REQUIRE(p.read(s));
+        log.prepared(nowMs, s.run);
+    };
+    const auto expected = [](int run, int ms) {
+        return "play-start output AU#1 run=" + std::to_string(run) +
+               " nrt=0 playing=1 sr=48000 block=512 mix-at=0 data-at=0 wall=0-" + std::to_string(ms) +
+               "ms rendered=2048 elapsed=" + std::to_string(ms) + "ms" + kEmptyScene;
+    };
+    prepare(1000);
+    probeBlocks(p, 4, true, true); // 主线程忙,第一拍 300 ms 后才来
+    CHECK(probeTick(log, p, 1300) == expected(1, 300));
+
+    // release 之后隔了 10 分钟再 prepare(这期间没有拍),第一拍之前就起播:不把那 10 分钟算进去。
+    prepare(601300);
+    probeBlocks(p, 4, true, true);
+    CHECK(probeTick(log, p, 601380) == expected(2, 80));
+
+    // 起播在 prepare 之前、还没有拍看到过:照旧从上一拍算,不能算短。
+    probeBlocks(p, 1, false, false, /*playing=*/false);
+    CHECK(probeTick(log, p, 601420).empty());
+    probeBlocks(p, 4, true, true);
+    prepare(601450);
+    CHECK(probeTick(log, p, 601460) == expected(3, 40));
+}
+
+TEST_CASE("play-start line: the scene of the first block, only taken when a start begins", "[diag][streamlog]")
+{
+    using Scene = scvb::diag::PlayStartScene;
+    scvb::diag::PlayStartProbe p;
+    scvb::diag::PlayStartLog log;
+    CHECK(probeTick(log, p, 1000).empty());
+    Scene scene;
+    scene[Scene::kAt] = 96000;
+    scene[Scene::kParked] = -1;
+    scene[Scene::kActive] = 0x7FFF;
+    scene[Scene::kBound] = 0x000F;
+    scene[Scene::kReachable] = 0x4001;
+    scene[Scene::kStopped] = 0x0002;
+    scene[Scene::kConnected] = 0x0003;
+    scene[Scene::kMuted] = 0x0010;
+    scene[Scene::kFresh] = 0x000B;
+    scene[Scene::kLeadMin] = -96000;
+    scene[Scene::kLeadMax] = 512;
+    probeBlocks(p, 1, true, true, /*playing=*/true, scene);
+    probeBlocks(p, 3, true, true); // 之后的块不改它
+    const std::string line = probeTick(log, p, 1040);
+    CHECK(line == "play-start output AU#1 run=1 nrt=0 playing=1 sr=48000 block=512 mix-at=0 data-at=0 wall=0-40ms "
+                  "rendered=2048 elapsed=40ms at=96000 parked=- act=7fff bound=000f reach=4001 stop=0002 conn=0003 "
+                  "mute=0010 fresh=000b lead=-96000..512");
+    CHECK(isPrintableAscii(line));
+}
+
+TEST_CASE("play-start probe: what counts as a start", "[diag][streamlog]")
+{
+    using scvb::diag::PlayStartProbe;
+    PlayStartProbe p;
+    const auto runOf = [&p] {
+        PlayStartProbe::Snapshot s;
+        REQUIRE(p.read(s));
+        return s;
+    };
+    const auto block = [&p](bool playing, bool advancing) {
+        p.beginBlock(playing, advancing, /*nonRealtime=*/true, kProbeBlock, {});
+        p.endBlock(kProbeBlock);
+    };
+    CHECK(runOf().run == 0);
+
+    // 宿主没报在播,时间线却在走:算一次,playing 记 0。
+    block(false, true);
+    block(false, true);
+    CHECK(runOf().run == 1);
+    CHECK_FALSE(runOf().playing);
+    CHECK(runOf().nonRealtime);
+    CHECK(runOf().rendered == 2 * kProbeBlock);
+    // 这时按下播放:另一次。
+    block(true, true);
+    block(true, false); // 循环回跳:还在播,不另算
+    CHECK(runOf().run == 2);
+    CHECK(runOf().playing);
+    CHECK(runOf().rendered == 2 * kProbeBlock);
+    // 停下的那一块时间线还接着,不另算;再停就结束。
+    block(false, true);
+    CHECK(runOf().run == 2);
+    CHECK(runOf().running);
+    block(false, false);
+    CHECK_FALSE(runOf().running);
+    CHECK(runOf().run == 2);
+    // 中间没有停走带的块,直接重新 prepare。
+    block(true, false);
+    p.restart();
+    CHECK_FALSE(runOf().running);
+    block(true, false);
+    CHECK(runOf().run == 4);
 }

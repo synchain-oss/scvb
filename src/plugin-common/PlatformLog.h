@@ -32,7 +32,8 @@
 //
 // 【viz 实得速率】(B 线 M07b)installAt() 同时把 scvb_core 的 viz-rate 槽(core/diag/VizRateSink.h)接到
 // 本日志:Output / Monitor 的定时器回调每约 10 s 交一行 `viz-rate ...`(行的口径见 core/diag/VizRateMeter.h)。
-// 源头本身就按窗口限了频(每实例每窗一行);sink 另有一道全局上限 LineBudget(每 kVizRateBudgetWindowMs
+// viz-rate 的源头按窗口限了频(每实例每窗一行);音频流启停与起播的行(core/diag/StreamLog.h)也走这个槽,
+// 每次启停、每次起播一行,源头不限频。sink 另有一道全局上限 LineBudget(每 kVizRateBudgetWindowMs
 // 最多 kVizRateLinesPerWindow 行,任意实例合计),挡住「同一个二进制里开了一大把实例」把日志撑满,
 // 被挡下的条数进下一条落行。uninstall() 摘掉。Windows 生产路径从不 install,槽一直是空的。
 //
@@ -145,10 +146,11 @@ private:
     std::uint32_t dropped_ = 0;
 };
 
-// viz-rate 行的全局上限:每 60 s 最多 60 行 = 每个实例每 10 s 一行时可容 10 个实例同时报。
-// 按每行约 200 字节算,封顶约 12 KB / 分钟,一份 1 MB 日志至少撑约 80 分钟才轮转。
+// viz-rate 与音频流 / 起播行合计的全局上限:每 60 s 最多 240 行。15 条 Input 各写一次 release 加 prepare 就是 30 行,
+// 一次导出前后各来一两轮,再加每个实例每 10 s 一行,留足余量,不让真正要看的起播行被挡掉。
+// 按每行约 200 字节算,封顶约 48 KB / 分钟;要一直顶着上限才会在约 20 分钟内写满一份 1 MB 日志。
 inline constexpr std::uint32_t kVizRateBudgetWindowMs = 60000;
-inline constexpr std::uint32_t kVizRateLinesPerWindow = 60;
+inline constexpr std::uint32_t kVizRateLinesPerWindow = 240;
 
 // 生产入口(三个插件的 createPluginFilter 调):本角色的默认日志文件 + IPC 诊断 sink,再写一行开场
 // (角色、版本、pid、宿主可执行名)。每个插件二进制只装一次,后续调用是空操作;非 mac 平台恒为空操作。

@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "diag/StreamLog.h" // 音频流启停的诊断行
+#include "diag/VizRateMeter.h" // makeVizRateInstanceTag
 #include "input/InputSession.h"
 #include "input/OutputStage.h"
 #include "ipc/CtrlPlane.h"
@@ -261,6 +263,12 @@ private:
     // 才插上 Output(或改组重建段),否则 nextHop/fpHop 停在 0 而时间线已经走远(见 processBlock)。
     bool featBoundPrev_ = false;
     uint64_t lastHeartbeatMs_ = 0;
+
+    // 诊断行(口径见 diag/StreamLog.h;没装平台文件日志时什么都不做)。
+    const std::string logTag_{
+        scvb::diag::makeVizRateInstanceTag(juce::AudioProcessor::getWrapperTypeDescription(wrapperType))};
+    bool loggedNonRealtime_ = false; // 上次写进日志的离线标志。持 lifecycleMutex_
+    void logStream(const char* event); // 非实时线程,持 lifecycleMutex_
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ScvbInputAudioProcessor)
 };

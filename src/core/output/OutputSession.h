@@ -13,7 +13,8 @@
 // 不再让轨掉线:缺口之后又读到了的轨照旧在线,只缺读不到的那几块;缺口之后持续读不到的轨(见 kMisalignExcludeConfirmMs)
 // 才掉线。注入经 [J32] 延迟 ——
 // 置位后等该轨 muted 确认位或延迟 ≥200ms(先到者)才置 injectMask 位([A] 按 injectMask 混音;
-// 走带刚起、[M] 还没看到的那几块 [A] 自己看 muted 确认位,见 noteBlockTransport)。
+// 走带刚起、[M] 还没看到的那几块 [A] 自己看 muted 确认位,见 noteBlockTransport;[M] 已经置位、这一组都静音了的,
+// [A] 当块就接上,不等 [M] 的下一拍,见 mutedHandoff)。
 // 停摆看门狗的 hold 掩码(KI-6,CtrlPlane::watchdogHoldMask)里的轨一律不算 CH_ONLINE:不置位、不注入。
 // 离线渲染不看 hold:跳闸只清位,[A] 接着读、读到就置位(#473,IPC_CONTRACT §4 [J95①] 注)。
 // [A-8] E2「挂起 ≠ 掉线」:走带在跑时,CH_SUSPENDED(写头冻结)不再让轨掉线 —— 其余在线条件
@@ -31,6 +32,7 @@
 
 #include "analysis/FeatureFingerprint.h"
 #include "analysis/FrameStore.h"
+#include "diag/StreamLog.h" // PlayStartScene
 #include "ipc/CtrlPlane.h"
 #include "ipc/FeatRing.h"
 #include "ipc/ISegmentBackend.h"
@@ -173,23 +175,32 @@ public:
     // [A] 每块开头调一次(旁路路径也调):看走带是不是刚起。t0 < 0 = 这一块没有时间线。判据见 OutputSession.cpp
     // 的实现注释。
     void noteBlockTransport(bool playing, int64_t t0) noexcept;
-    // [A] 实时这一块该读哪些轨(inject):[M] 发布的 injectMask,加上走带刚起、[M] 还没看到时的起播判定。
+    // [A] 实时这一块该读哪些轨(inject):[M] 发布的 injectMask,加上走带刚起、[M] 还没看到时的起播判定,再加上
+    // [M] 已经置位、全部静音了的那一组(mutedHandoff)。
     // 起播判定再和 [M] 最新的可达判定求交:改组、看门狗清位当拍就生效,不用等 [A] 下一个判定。
-    // startOnly = 其中只由起播判定带进来、[M] 还没判的轨。两样从同一次读算出来:分两次读的话,中间 [M] 发布了新的
+    // startOnly = 其中只由 [A] 带进来、[M] 还没放行的轨。两样从同一次读算出来:分两次读的话,中间 [M] 发布了新的
     // injectMask,两处判断用的就不是同一刻的状态。一块里要用到两样的,取一次快照。
+    // injectMask 最后读:[M] 在读的中间放行了这些轨的话,它们就不再算 startOnly。
+    // handoff = startOnly 里由 mutedHandoff 带进来的那些(起播判定也通过的不算):总线上还听得见原声时,只靠它们不换总线
+    // (见 OutputProcessor::renderSpan)。
     struct RealtimeInject
     {
         u32 inject;
         u32 startOnly;
+        u32 handoff;
     };
     RealtimeInject realtimeInject() const noexcept
     {
-        const u32 published = injectMask();
         const u32 start = startReachable();
-        return {published | start, start & ~published};
+        const u32 handoff = mutedHandoff();
+        const u32 published = injectMask();
+        return {published | start | handoff, (start | handoff) & ~published, handoff & ~start & ~published};
     }
     u32 realtimeInjectMask() const noexcept { return realtimeInject().inject; }
     u32 startOnlyMask() const noexcept { return realtimeInject().startOnly; }
+    // [A] 起播那一刻的现场,只给诊断行(diag/StreamLog.h 的 play-start),不参与判定。装了日志才调,每块一次:
+    // started = 这一块是一次新的起播,这时才填 out;别的块只记下各轨的代,起播时好看出写方换没换代。
+    void sampleStartScene(bool started, int64_t t0, diag::PlayStartScene& out) noexcept;
     // [A] 离线导出这一块该读哪些轨。判据与时机见 OutputSession.cpp 的实现注释。实时路径不调它。
     u32 offlineInjectMask() noexcept;
     // [A] 离线:这些轨这一块确实读到了,置 connected_mask 位,Input 下一块跟着静音。从没读到过的轨不置:它还直通。
@@ -356,6 +367,8 @@ private:
     {
         return startMask_.load(std::memory_order_relaxed) & reachableMask_.load(std::memory_order_acquire);
     }
+    // [A] [M] 已经置了 connected 位、这一组又全部静音了:这一块就能读的轨。判据见 OutputSession.cpp。
+    u32 mutedHandoff() const noexcept;
     void refreshGlobalInfo(u64 nowMs);
     void consumeCommands(u64 nowMs);
 
@@ -419,6 +432,7 @@ private:
     std::atomic<bool> blockWasPlaying_{false};
     std::atomic<u32> startMask_{0};
     bool startWindowOpen_ = false; // 只有 [A]:mixSource 的起播窗口现在开着
+    std::array<u64, kMaxChannels> sceneEpoch_{}; // 只有 [A]:sampleStartScene 上一块看到的代
     // [A] 第一块判定用:这次 prepare 的时刻(音频线程没有时钟,心跳新鲜度按它算)与采样率。
     std::atomic<u64> preparedAtMs_{0};
     std::atomic<u32> preparedSampleRate_{0};

@@ -929,6 +929,32 @@ TEST_CASE("parseUiScaleArg rejects non-numeric/off-preset and accepts preset (§
     CHECK(out == 2.5f);
 }
 
+// 推给页面的档位要能原样传回来:页面取消预览 / 10 秒超时,就是把收到的值再交给 setUiScale。
+// float 直接进 var 时 0.8、0.65、0.33 都对不上档位表,判 badArg,窗口就停在预览的大小。
+TEST_CASE("UI scale pushed to the page round-trips through setUiScale for every preset (§1.28)")
+{
+    const auto roundTrips = [](const auto& presets, const char* role) {
+        for (const double preset : presets)
+        {
+            CAPTURE(role, preset);
+            scvb::bridge::UiSeed seed;
+            seed.role = role;
+            seed.uiScale = static_cast<float>(preset); // WebViewHost 内部存的是 float
+
+            const auto snapshot = scvb::bridge::buildUiSnapshot(seed);
+            const auto pushed = snapshot.getProperty(scvb::bridge::Init::UiScale, juce::var());
+            CHECK(static_cast<double>(pushed) == preset); // 页面按值找「当前」那一档
+
+            float back = 0.0f;
+            CHECK(scvb::bridge::parseUiScaleArg(juce::Array<juce::var>{pushed}, role, back));
+            CHECK(back == seed.uiScale);
+        }
+    };
+    roundTrips(scvb::design::kOutputPresets, "output");
+    roundTrips(scvb::design::kInputPresets, "input");
+    roundTrips(scvb::design::kMonitorPresets, "monitor");
+}
+
 TEST_CASE("badArgResponse has {ok:false, reason:badArg} shape (§1.28)")
 {
     const auto v = scvb::bridge::badArgResponse();
@@ -1942,8 +1968,8 @@ TEST_CASE("[M07b] viz-rate lines share one budget per window; dropped lines are 
         CHECK(v.emit);
         CHECK(v.dropped == 1);
     }
-    // 生产口径:每分钟最多 60 行(每实例每 10 s 一行时可容 10 个实例)。
-    CHECK(scvb::platformlog::kVizRateLinesPerWindow == 60);
+    // 生产口径:每分钟最多 240 行,viz-rate 与音频流 / 起播行合计(余量怎么算见 PlatformLog.h)。
+    CHECK(scvb::platformlog::kVizRateLinesPerWindow == 240);
     CHECK(scvb::platformlog::kVizRateBudgetWindowMs == 60000);
 }
 

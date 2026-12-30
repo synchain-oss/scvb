@@ -869,13 +869,20 @@
             .traj-stage__follow:hover {
                 background: rgba(var(--wh), 0.9);
             }
+            /* 居中的带底色小块:背后的 0 线与时间竖线不穿字 */
             .traj-stage__empty {
                 position: absolute;
                 inset: 0;
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                padding: 0 var(--sp-16);
+                width: fit-content;
+                height: fit-content;
+                max-width: calc(100% - 2 * var(--sp-16));
+                margin: auto;
+                padding: var(--sp-5) var(--sp-12);
+                border-radius: var(--r-pill);
+                background: rgba(var(--wh), 0.92);
                 text-align: center;
                 font-size: var(--fs-115);
                 color: var(--txt-4);

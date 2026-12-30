@@ -9,6 +9,7 @@ import { analyzeRefusalNote } from "../shared/analyze-note.js";
 import { GROUP_IDS } from "./tab-master.js";
 // 词句里的数值包 .sc-v(#455:拉丁界面走等宽数字,中文界面不改样式)
 import { fillValues, valueSegments } from "../shared/i18n.js";
+import { setRuleText } from "../shared/guide-ref.js";
 // =============================================================================
 // SCVB Output · Tab4「设置」—— 状态机与桥接线(T35 交付物)。
 // -----------------------------------------------------------------------------
@@ -1339,7 +1340,7 @@ export function createTabSettings(opts) {
                         text(num, i + 1 + ".");
                         const body = document.createElement("span");
                         body.setAttribute("data-t", k);
-                        text(body, t[k]);
+                        setRuleText(body, t[k]);
                         li.append(num, body);
                         return li;
                     }),

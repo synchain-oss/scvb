@@ -105,12 +105,28 @@ void ScvbInputAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     // stoppedLastBlock_ / stoppedT0_ 不清:停着时重新 prepare(宿主改设置,或者按下播放时才 prepare),之后第一块就是
     // 播放块时,还要知道停着时在重写哪里,才分得出是不是从别处起播(epoch 加 2,见 processBlock)。
     prepared_ = true;
+    logStream("prepare");
     startTimerHz(25); // [M] 25Hz:健康判定 + 心跳(4Hz 折半在 timerCallback 内)
+}
+
+void ScvbInputAudioProcessor::logStream(const char* event)
+{
+    loggedNonRealtime_ = isNonRealtime();
+    scvb::diag::StreamLine line;
+    line.role = "input";
+    line.event = event;
+    line.group = groupId_;
+    line.channel = channelId_;
+    line.nonRealtime = loggedNonRealtime_;
+    line.sampleRate = sampleRate_;
+    line.block = preparedMaxBlock_;
+    scvb::diag::reportStream(logTag_, line);
 }
 
 void ScvbInputAudioProcessor::releaseResources()
 {
     const juce::ScopedLock lock(lifecycleMutex_);
+    logStream("release");
     session_.release(scvb::steadyNowMs());
     stageMachine_.forcePassthrough();
     // 模式字跟状态机一起回直通。不跟的话 [A] 读到的还是上一轮的静音,要等 [M] 下一拍才改:
@@ -466,6 +482,11 @@ void ScvbInputAudioProcessor::timerCallback()
         }
     }
     captureArmed_.store(armed ? 1u : 0u, std::memory_order_relaxed);
+
+    if (isNonRealtime() != loggedNonRealtime_)
+    {
+        logStream("nrt-change"); // 宿主没有重新 prepare 就切了离线标志
+    }
 
     drainFpReports();
     publishTrackName(); // [J150] 轨道名 → ctrl 段轨道名区(Output 据此自动填 label)

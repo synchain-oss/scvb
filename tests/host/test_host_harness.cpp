@@ -40,6 +40,7 @@
 
 #include "BridgeArgs.h"
 #include "analysis/HopMath.h" // [SL-263] 采样点→hop 的唯一换算口径(与实现同源)
+#include "diag/VizRateSink.h" // 诊断行接线:用例期间接一个收行的 sink
 #include "output/SegmentDiff.h" // [SL-279] segmentsIdentical(撤销「同一条步」那格比段表用)
 #include "BridgeBase.h" // [SL-234] Min/MaxUiScale + clampUiScalePercent(档位边界真源)
 #include "InputBridgeLogic.h"
@@ -61,6 +62,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <functional> // [J148] withPrmsRoot 的编辑回调
+#include <initializer_list>
 #include <limits>
 #include <set> // [SL-231] GestureSpy 的配对校验
 
@@ -12657,6 +12659,491 @@ TEST_CASE("HOST:起播时被旁路的只读观察实例不动总线", "[host][pl
         CHECK(blockDiff(bus, {kBusLevel, kBusLevel}) <= kBusTransparentTolerance);
     }
     second->releaseResources();
+}
+
+// ---- 静音即接:Output 的 [M] 置了 connected 位之后卡住,音频照跑(宿主渲染比实时快时,[M] 的一拍就是很多块)。Input 看到
+// 位就淡出静音,Output 要是等 [M] 下一拍才接上,这一段就是全零(KI-22、#457)。
+
+namespace
+{
+// 只停这一个实例的 [M];Timer 是私有基类,C 风格转换才够得着。
+void freezeTimer(ScvbOutputAudioProcessor& p)
+{
+    ((juce::Timer&)p).stopTimer();
+}
+void freezeTimer(ScvbInputAudioProcessor& p)
+{
+    ((juce::Timer&)p).stopTimer();
+}
+void resumeTimer(ScvbOutputAudioProcessor& p)
+{
+    ((juce::Timer&)p).startTimerHz(25);
+}
+void resumeTimer(ScvbInputAudioProcessor& p)
+{
+    ((juce::Timer&)p).startTimerHz(25);
+}
+
+constexpr std::array<float, 4> kHandoffLevels{0.5f, 0.25f, 0.125f, 0.0625f};
+
+// 一块:Input 先跑,输出加起来进 bus。返回各 Input 输出之和(都是正的常数,静音了就是 0)。不动播放头。
+float handoffInputs(MonoMultiRig& r, juce::AudioBuffer<float>& bus)
+{
+    bus.clear();
+    for (std::size_t i = 0; i < r.ins.size(); ++i)
+    {
+        fillConstant(r.inBuf, kHandoffLevels[i]);
+        r.ins[i]->processBlock(r.inBuf, r.midi);
+        for (int c = 0; c < 2; ++c)
+        {
+            bus.addFrom(c, 0, r.inBuf, 0, 0, kBlock);
+        }
+    }
+    return bus.getMagnitude(0, 0, kBlock);
+}
+
+void handoffOutput(MonoMultiRig& r, juce::AudioBuffer<float>& bus, bool outputBypassed)
+{
+    if (outputBypassed)
+    {
+        r.out.processBlockBypassed(bus, r.midi);
+    }
+    else
+    {
+        r.out.processBlock(bus, r.midi);
+    }
+    r.ph.timeSamples += kBlock;
+}
+
+bool allHealthy(MonoMultiRig& r)
+{
+    bool healthy = true;
+    for (auto& in : r.ins)
+    {
+        healthy = in->bridgeTickSnapshot().healthy && healthy;
+    }
+    return healthy;
+}
+
+// 起播到 Output 的 [M] 刚置好 connected 位为止,然后把它停住。Input 的 [M] 先不跑,所以还都是直通,总线是原声。
+void playUntilConnected(MonoMultiRig& r, juce::AudioBuffer<float>& bus, bool outputBypassed = false)
+{
+    setExportPans(r);
+    for (auto& in : r.ins)
+    {
+        freezeTimer(*in);
+    }
+    r.ph.playing = true;
+    bool connected = false;
+    for (int tries = 0; tries < 300 && !connected; ++tries)
+    {
+        CHECK(handoffInputs(r, bus) > 0.0f);
+        const float raw = bus.getReadPointer(0)[0];
+        handoffOutput(r, bus, outputBypassed);
+        CHECK(blockDiff(bus, {raw, raw}) <= kBusTransparentTolerance);
+        MonoMultiRig::pump(5);
+        connected = allHealthy(r);
+    }
+    freezeTimer(r.out);
+    REQUIRE(connected);
+}
+} // namespace
+
+// 反向 = realtimeInject 不看 mutedHandoff ⇒ Input 淡出完之后全是零,一直到 [M] 恢复。
+TEST_CASE("HOST:Input 刚静音、Output 的 [M] 卡住 100 / 300 ms,总线没有一块全零", "[host][playstart][mutedhandoff]")
+{
+    for (const bool outputBypassed : {false, true})
+    {
+        for (const int frozenMs : {100, 300})
+        {
+            MonoMultiRig r;
+            juce::AudioBuffer<float> bus(2, kBlock);
+            playUntilConnected(r, bus, outputBypassed);
+
+            int block = 0;
+            int zeroBlocks = 0;
+            int firstZero = -1;
+            float quietest = 1.0f;
+            const auto run = [&] {
+                const float inputs = handoffInputs(r, bus);
+                handoffOutput(r, bus, outputBypassed);
+                const float peak = std::min(bus.getMagnitude(0, 0, kBlock), bus.getMagnitude(1, 0, kBlock));
+                quietest = std::min(quietest, peak);
+                if (peak == 0.0f)
+                {
+                    ++zeroBlocks;
+                    firstZero = firstZero < 0 ? block : firstZero;
+                }
+                ++block;
+                return inputs;
+            };
+
+            for (auto& in : r.ins)
+            {
+                resumeTimer(*in);
+            }
+            bool silent = false;
+            for (int tries = 0; tries < 300 && !silent; ++tries)
+            {
+                silent = run() == 0.0f;
+                if (!silent)
+                {
+                    MonoMultiRig::pump(5);
+                }
+            }
+            REQUIRE(silent);
+            const int silentAt = block - 1;
+
+            // [M] 一拍都不来,音频再跑这么久。
+            const int frozenBlocks = static_cast<int>(kSr * frozenMs / 1000.0) / kBlock + 1;
+            for (int b = 0; b < frozenBlocks; ++b)
+            {
+                CHECK(run() == 0.0f);
+            }
+            INFO("旁路=" << outputBypassed << " 卡住 " << frozenMs << " ms;Input 静音@" << silentAt
+                         << " 全零块=" << zeroBlocks << " 第一块全零@" << firstZero << " 最低峰值=" << quietest);
+            CHECK(zeroBlocks == 0);
+
+            // 三轨都在、淡入走完:旁路 = 等权相加,不旁路 = 按声像混好的(左右不等)。
+            const ExportLevel level{bus.getReadPointer(0)[kBlock - 1], bus.getReadPointer(1)[kBlock - 1]};
+            CHECK(blockDiff(bus, level) <= kBusTransparentTolerance);
+            if (outputBypassed)
+            {
+                CHECK(std::abs(level[0] - kExportDry) <= kBusTransparentTolerance);
+            }
+            else
+            {
+                CHECK(std::abs(level[0] - level[1]) > 0.05f);
+            }
+
+            // [M] 恢复之后由它接管,电平一个样本都不变。
+            resumeTimer(r.out);
+            for (int i = 0; i < 20; ++i)
+            {
+                MonoMultiRig::pump(20);
+                CHECK(run() == 0.0f);
+                CHECK(blockDiff(bus, level) <= kBusTransparentTolerance);
+            }
+            for (int ch = 1; ch <= MonoMultiRig::kCount; ++ch)
+            {
+                CHECK(r.out.misalignCount(ch) == 0u);
+            }
+        }
+    }
+}
+
+// Output 一读就整条替换总线,还在直通的那一条的声音会没。所以有一条没确认静音,就照旧等 [M]。
+// 反向 = mutedHandoff 跳过没静音的轨 ⇒ 总线被替换成另外三条。
+TEST_CASE("HOST:四条 Input 有一条没确认静音,[M] 卡住时总线不被替换", "[host][playstart][mutedhandoff]")
+{
+    MonoMultiRig r;
+    auto fourth = std::make_unique<ScvbInputAudioProcessor>();
+    juce::AudioProcessor::BusesLayout mono;
+    mono.inputBuses.add(juce::AudioChannelSet::mono());
+    mono.outputBuses.add(juce::AudioChannelSet::mono());
+    fourth->setBusesLayout(mono);
+    fourth->setGroupId(MonoMultiRig::kGroup);
+    fourth->setChannelId(4);
+    fourth->setPlayHead(&r.ph);
+    fourth->prepareToPlay(kSr, kBlock);
+    r.ins.push_back(std::move(fourth));
+
+    juce::AudioBuffer<float> bus(2, kBlock);
+    playUntilConnected(r, bus);
+    for (int i = 0; i < MonoMultiRig::kCount; ++i) // 第四条的 [M] 不跑:位置了,它一直没静音
+    {
+        resumeTimer(*r.ins[static_cast<std::size_t>(i)]);
+    }
+    const auto run = [&] {
+        const float inputs = handoffInputs(r, bus);
+        const ExportLevel raw{bus.getReadPointer(0)[kBlock - 1], bus.getReadPointer(1)[kBlock - 1]};
+        handoffOutput(r, bus, /*outputBypassed=*/false);
+        CHECK(std::abs(bus.getReadPointer(0)[kBlock - 1] - raw[0]) <= kBusTransparentTolerance);
+        CHECK(std::abs(bus.getReadPointer(1)[kBlock - 1] - raw[1]) <= kBusTransparentTolerance);
+        return inputs;
+    };
+    bool onlyFourth = false;
+    for (int tries = 0; tries < 300 && !onlyFourth; ++tries)
+    {
+        MonoMultiRig::pump(5);
+        onlyFourth = run() == kHandoffLevels[3];
+    }
+    REQUIRE(onlyFourth);
+    for (int b = 0; b < 32; ++b)
+    {
+        run();
+        CHECK(blockDiff(bus, {kHandoffLevels[3], kHandoffLevels[3]}) <= kBusTransparentTolerance);
+    }
+
+    // 它也静音了:当块就接上,四条都在,中间没有全零的块。
+    resumeTimer(*r.ins[3]);
+    bool silent = false;
+    for (int tries = 0; tries < 300 && !silent; ++tries)
+    {
+        MonoMultiRig::pump(5);
+        silent = handoffInputs(r, bus) == 0.0f;
+        handoffOutput(r, bus, /*outputBypassed=*/false);
+        CHECK(bus.getMagnitude(0, 0, kBlock) > 0.0f);
+    }
+    REQUIRE(silent);
+    for (int b = 0; b < 16; ++b)
+    {
+        CHECK(handoffInputs(r, bus) == 0.0f);
+        handoffOutput(r, bus, /*outputBypassed=*/false);
+    }
+    CHECK(std::abs(bus.getReadPointer(0)[0] - bus.getReadPointer(1)[0]) > 0.05f);
+}
+
+// 总线上还有没接 Input 的声源时,[A] 不自己动手换总线(等 [M],和原来一样);静下来的那一块才换,换了就不再退回去。
+// 反向 = 去掉 handoffRaw ⇒ 第一段红;去掉其中的 busTargetMix_ ⇒ 最后一段红。
+TEST_CASE("HOST:静音即接时总线上还听得见别的声源,就等 [M]", "[host][playstart][mutedhandoff]")
+{
+    MonoMultiRig r;
+    juce::AudioBuffer<float> bus(2, kBlock);
+    playUntilConnected(r, bus);
+    for (auto& in : r.ins)
+    {
+        resumeTimer(*in);
+    }
+    constexpr float kOther = 0.3f;
+    const auto run = [&](float other) { // Input 的输出不接进来,总线上只有这个声源
+        const float inputs = handoffInputs(r, bus);
+        fillConstant(bus, other);
+        handoffOutput(r, bus, /*outputBypassed=*/false);
+        return inputs;
+    };
+    int silentBlocks = 0;
+    for (int b = 0; b < 300 && silentBlocks < 32; ++b)
+    {
+        silentBlocks += run(kOther) == 0.0f ? 1 : 0;
+        CHECK(blockDiff(bus, {kOther, kOther}) <= kBusTransparentTolerance);
+        if (silentBlocks == 0)
+        {
+            MonoMultiRig::pump(5);
+        }
+    }
+    REQUIRE(silentBlocks == 32);
+
+    for (int b = 0; b < 10; ++b)
+    {
+        run(0.0f);
+        CHECK(bus.getMagnitude(0, 0, kBlock) > 0.0f);
+    }
+    const ExportLevel level{bus.getReadPointer(0)[kBlock - 1], bus.getReadPointer(1)[kBlock - 1]};
+    CHECK(std::abs(level[0] - level[1]) > 0.05f);
+    for (int b = 0; b < 16; ++b)
+    {
+        run(kOther);
+        CHECK(blockDiff(bus, level) <= kBusTransparentTolerance);
+    }
+}
+
+// 已经换到混音之后,有一块整组没读到(宿主这一块没调 Input,或者循环回跳),总线上又正好有别的声源:读回来就接着用混音。
+// 反向 = 那一块把 busTargetMix_ 清掉 ⇒ 总线停在别的声源上,一直等到 [M]。
+TEST_CASE("HOST:静音即接换过去之后漏读一块,读回来接着用混音", "[host][playstart][mutedhandoff]")
+{
+    MonoMultiRig r;
+    juce::AudioBuffer<float> bus(2, kBlock);
+    playUntilConnected(r, bus);
+    for (auto& in : r.ins)
+    {
+        resumeTimer(*in);
+    }
+    int silentBlocks = 0;
+    for (int b = 0; b < 300 && silentBlocks < 32; ++b)
+    {
+        silentBlocks += handoffInputs(r, bus) == 0.0f ? 1 : 0;
+        handoffOutput(r, bus, /*outputBypassed=*/false);
+        if (silentBlocks == 0)
+        {
+            MonoMultiRig::pump(5);
+        }
+    }
+    REQUIRE(silentBlocks == 32);
+    const ExportLevel level{bus.getReadPointer(0)[kBlock - 1], bus.getReadPointer(1)[kBlock - 1]};
+    REQUIRE(std::abs(level[0] - level[1]) > 0.05f); // 已经是混音
+
+    constexpr float kOther = 0.3f;
+    fillConstant(bus, kOther); // 这一块 Input 没跑
+    handoffOutput(r, bus, /*outputBypassed=*/false);
+    REQUIRE(blockDiff(bus, level) > kBusTransparentTolerance); // 前提:这一块确实没读到
+    for (int b = 0; b < 32; ++b)
+    {
+        handoffInputs(r, bus);
+        fillConstant(bus, kOther);
+        handoffOutput(r, bus, /*outputBypassed=*/false);
+        INFO("第 " << b << " 块");
+        if (b >= 16) // 80 ms 过渡走完
+        {
+            CHECK(blockDiff(bus, level) <= kBusTransparentTolerance);
+        }
+    }
+}
+
+// 都确认静音了、环里却读不到(Input 被宿主旁路:[M] 照跑,processBlock 不来)。总线上是它们的原声,不能换成空混音。
+// 反向 = [A] 先带进来的轨不算 startOnly ⇒ 总线往空混音走。
+TEST_CASE("HOST:静音即接时一条都读不到,总线保持原声", "[host][playstart][mutedhandoff]")
+{
+    for (const bool outputBypassed : {false, true})
+    {
+        MonoMultiRig r;
+        juce::AudioBuffer<float> bus(2, kBlock);
+        playUntilConnected(r, bus, outputBypassed);
+        for (auto& in : r.ins)
+        {
+            resumeTimer(*in);
+        }
+        MonoMultiRig::pump(300); // Input 的 [M] 看到位、置 muted;音频一块都没跑
+        for (int b = 0; b < 48; ++b)
+        {
+            fillConstant(bus, kExportDry);
+            handoffOutput(r, bus, outputBypassed);
+            INFO("旁路=" << outputBypassed << " 第 " << b << " 块");
+            CHECK(blockDiff(bus, {kExportDry, kExportDry}) <= kBusTransparentTolerance);
+        }
+    }
+}
+
+// 同组的只读观察实例:别人的 Output 正在这样接,它的总线一个样本都不动。
+TEST_CASE("HOST:静音即接时只读观察实例不动总线", "[host][playstart][mutedhandoff]")
+{
+    MonoMultiRig r;
+    juce::AudioBuffer<float> bus(2, kBlock);
+    playUntilConnected(r, bus);
+    auto second = std::make_unique<ScvbOutputAudioProcessor>();
+    second->setGroupId(r.out.groupId());
+    second->setPlayHead(&r.ph);
+    second->prepareToPlay(kSr, kBlock);
+    REQUIRE(second->isReadOnly());
+    for (auto& in : r.ins)
+    {
+        resumeTimer(*in);
+    }
+    constexpr float kBusLevel = 0.3f;
+    juce::AudioBuffer<float> other(2, kBlock);
+    int silentBlocks = 0;
+    for (int b = 0; b < 300 && silentBlocks < 16; ++b)
+    {
+        silentBlocks += handoffInputs(r, bus) == 0.0f ? 1 : 0;
+        fillConstant(other, kBusLevel);
+        if (b % 2 == 0)
+        {
+            second->processBlock(other, r.midi);
+        }
+        else
+        {
+            second->processBlockBypassed(other, r.midi);
+        }
+        CHECK(blockDiff(other, {kBusLevel, kBusLevel}) <= kBusTransparentTolerance);
+        handoffOutput(r, bus, /*outputBypassed=*/false);
+        if (silentBlocks == 0)
+        {
+            MonoMultiRig::pump(5);
+        }
+    }
+    CHECK(silentBlocks == 16);
+    CHECK(bus.getMagnitude(0, 0, kBlock) > 0.0f); // 同一时间真正的 Output 已经接上
+    second->releaseResources();
+}
+
+// 诊断行的接线(拼行与计数的口径由 scvb_tests 的 [streamlog] 钉):启停各一行、离线标志变了一行、每次起播一行。
+namespace
+{
+std::vector<std::string>& streamLogLines()
+{
+    static std::vector<std::string> lines;
+    return lines;
+}
+
+void captureStreamLog(const char* line) noexcept
+{
+    try
+    {
+        streamLogLines().emplace_back(line);
+    }
+    catch (...)
+    {
+    }
+}
+
+struct StreamLogCapture
+{
+    StreamLogCapture()
+    {
+        streamLogLines().clear();
+        scvb::diag::setVizRateSink(&captureStreamLog);
+    }
+    ~StreamLogCapture() { scvb::diag::setVizRateSink(nullptr); }
+};
+
+// 同时含有这几段的行有几条。
+int countStreamLog(std::initializer_list<const char*> parts)
+{
+    return static_cast<int>(
+        std::count_if(streamLogLines().begin(), streamLogLines().end(), [&](const std::string& line) {
+            return std::all_of(parts.begin(), parts.end(),
+                               [&](const char* part) { return line.find(part) != std::string::npos; });
+        }));
+}
+} // namespace
+
+TEST_CASE("HOST:音频流启停、离线标志变化、每次起播各写一行诊断", "[host][streamlog]")
+{
+    StreamLogCapture capture;
+    {
+        MonoMultiRig r;
+        juce::AudioBuffer<float> bus(2, kBlock);
+        CHECK(countStreamLog({"stream output ", " prepare group=3 nrt=0 sr=48000 block=512"}) == 1);
+        for (const char* ch : {" ch=1 ", " ch=2 ", " ch=3 "})
+        {
+            CHECK(countStreamLog({"stream input ", " prepare group=3", ch, "nrt=0 sr=48000 block=512"}) == 1);
+        }
+
+        r.out.setNonRealtime(true);
+        r.ins[1]->setNonRealtime(true);
+        MonoMultiRig::pump(300);
+        CHECK(countStreamLog({" nrt-change "}) == 2);
+        CHECK(countStreamLog({"stream output ", " nrt-change group=3 nrt=1"}) == 1);
+        CHECK(countStreamLog({"stream input ", " nrt-change group=3 ch=2 nrt=1"}) == 1);
+        r.out.setNonRealtime(false);
+        r.ins[1]->setNonRealtime(false);
+        MonoMultiRig::pump(300);
+        CHECK(countStreamLog({" nrt-change "}) == 4);
+        CHECK(countStreamLog({"play-start "}) == 0);
+
+        // 放到接上为止再多放一会儿:只有一行。停了再放:又一行。
+        for (const char* run : {" run=1 ", " run=2 "})
+        {
+            r.ph.playing = true;
+            for (int tries = 0; tries < 300 && countStreamLog({"play-start ", run}) == 0; ++tries)
+            {
+                handoffInputs(r, bus);
+                handoffOutput(r, bus, /*outputBypassed=*/false);
+                MonoMultiRig::pump(5);
+            }
+            for (int i = 0; i < 20; ++i)
+            {
+                handoffInputs(r, bus);
+                handoffOutput(r, bus, /*outputBypassed=*/false);
+                MonoMultiRig::pump(10);
+            }
+            INFO((streamLogLines().empty() ? std::string("-") : streamLogLines().back()));
+            CHECK(countStreamLog({"play-start output ", run, " nrt=0 playing=1 sr=48000 block=512 "}) == 1);
+            for (const char* missing : {" mix-at=-", " data-at=-", " wall=-"}) // 接上了,位置和时长都有数
+            {
+                CHECK(countStreamLog({"play-start ", run, missing}) == 0);
+            }
+            CHECK(countStreamLog({"play-start ", run, " act=0007 bound=0007 reach=0007 "}) == 1); // 起播现场也填了
+            r.ph.playing = false;
+            handoffInputs(r, bus);
+            handoffOutput(r, bus, /*outputBypassed=*/false);
+            MonoMultiRig::pump(100);
+        }
+        CHECK(countStreamLog({"play-start "}) == 2);
+        CHECK(countStreamLog({" release "}) == 0);
+    }
+    CHECK(countStreamLog({"stream output ", " release group=3 nrt=0 sr=48000 block=512"}) == 1);
+    CHECK(countStreamLog({"stream input ", " release group=3 "}) == 3);
 }
 
 // 写方每次换代加几(契约 §2「实时起播」):走带运行中定位加 1;停着之后从停住的位置或它前面起播加 1,从它后面起播加 2。

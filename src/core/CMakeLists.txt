@@ -101,6 +101,7 @@ add_library(scvb_core STATIC
   export/SuggestionExport.h
   # [B 线 M07b] viz 实得速率的进程内计数与 10 s 汇总(Output / Monitor 定时器回调里用;不进共享内存)。
   diag/VizRateMeter.cpp
+  diag/StreamLog.h
   diag/VizRateMeter.h
   diag/VizRateSink.h
 )
