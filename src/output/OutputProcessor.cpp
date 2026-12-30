@@ -221,6 +221,7 @@ void ScvbOutputAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     // 释放中读环、响 80ms。连调两次 prepareToPlay(中间不 release)时 inject 不被清,同样靠这一行挡。
     releasableMask_ = 0;
     stalledRawLatched_ = false; // [A-8] 音频流重起:上一轮「全部停滞、已回原声」的闩不延续
+    busTargetMix_ = false; // 和 busXfade_ 一起回到直通端
 
     // 打印器接线(C8 setShot 已在构造完成;此处重绑车道 + 启打印 Timer,见 startPrinting)。
     rebindVersion();
@@ -229,6 +230,8 @@ void ScvbOutputAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     lastT0Out_ = std::numeric_limits<int64_t>::lowest();
     expectedNextOut_ = std::numeric_limits<int64_t>::lowest();
     prepared_ = true;
+    playStart_.restart(); // 导出前重新 prepare、中间没有停走带的块,之后第一块也算一次起播
+    logStream("prepare");
 
     // [T44/J75] viz 段**不在这里建**。建/释放一律交给 [M] 每拍按 claim 态裁决(syncVizSegment)——
     // 理由见 R1:同组第二个 Output 是 kObserver([J66]「同组内只读观察」),它若也建段并 4Hz 写,
@@ -275,6 +278,7 @@ void ScvbOutputAudioProcessor::releaseResources()
     // 两层都留:这一层不依赖快照内容,那一层还管着 mode / UI phase 等别的读者。
     printer_.stopPrinting();
     const juce::ScopedLock lock(lifecycleMutex_);
+    logStream("release"); // 排在采样率清零之前
     session_.release(scvb::steadyNowMs());
     vizPublisher_.release(); // [T44] viz 段与主链路同生命周期
     printer_.endAllGestures();
@@ -304,6 +308,38 @@ void ScvbOutputAudioProcessor::releaseResources()
     timelineValid_.store(1, std::memory_order_relaxed);
 }
 
+void ScvbOutputAudioProcessor::logStream(const char* event)
+{
+    loggedNonRealtime_ = isNonRealtime();
+    scvb::diag::StreamLine line;
+    line.role = "output";
+    line.event = event;
+    line.group = groupId_;
+    line.nonRealtime = loggedNonRealtime_;
+    line.sampleRate = sampleRate_.load(std::memory_order_relaxed);
+    line.block = preparedMaxBlock_;
+    scvb::diag::reportStream(logTag_, line);
+}
+
+void ScvbOutputAudioProcessor::tickStreamLog(std::uint64_t nowMs)
+{
+    if (isNonRealtime() != loggedNonRealtime_)
+    {
+        logStream("nrt-change"); // 宿主没有重新 prepare 就切了离线标志
+    }
+    if (scvb::diag::vizRateSink() == nullptr)
+    {
+        return;
+    }
+    scvb::diag::PlayStartProbe::Snapshot shot;
+    std::string line;
+    if (playStart_.read(shot) &&
+        playStartLog_.onTick(nowMs, shot, logTag_, sampleRate_.load(std::memory_order_relaxed), line))
+    {
+        scvb::diag::reportVizRate(line);
+    }
+}
+
 void ScvbOutputAudioProcessor::rebindVersion()
 {
     authority_.setVersionActive(versionActive_);
@@ -326,6 +362,17 @@ float ScvbOutputAudioProcessor::readGlobalWidth() const noexcept
 float ScvbOutputAudioProcessor::readMsBalance() const noexcept
 {
     return handles_.rawMsBalance != nullptr ? handles_.rawMsBalance->load(std::memory_order_relaxed) : 0.0f;
+}
+
+void ScvbOutputAudioProcessor::beginPlayStartBlock(bool haveTime, int64_t t0, int total, bool playing) noexcept
+{
+    const bool advancing = haveTime && t0 >= 0 && t0 == expectedNextOut_;
+    scvb::diag::PlayStartScene scene;
+    if (scvb::diag::vizRateSink() != nullptr)
+    {
+        session_.sampleStartScene(playStart_.startsRun(playing, advancing), haveTime ? t0 : -1, scene);
+    }
+    playStart_.beginBlock(playing, advancing, isNonRealtime(), total, scene);
 }
 
 void ScvbOutputAudioProcessor::trackPodEpoch(bool haveTime, int64_t t0, int total, bool playing) noexcept
@@ -860,6 +907,7 @@ void ScvbOutputAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         }
     }
 
+    beginPlayStartBlock(haveT0, t0, total, playing);
     trackPodEpoch(haveT0, t0, total, playing);
     session_.noteBlockTransport(playing, haveT0 ? t0 : -1);
     readerBlockEnd_ = t0 + total; // [A-5] 超长块按段读时,读环要知道这一宿主块写方写到哪(IMixSource::read)
@@ -887,6 +935,7 @@ void ScvbOutputAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         const int n = juce::jmin(preparedMaxBlock_, total - offset);
         renderSpan(buffer, offset, n, haveT0, t0 + offset);
     }
+    playStart_.endBlock(total);
 }
 
 namespace
@@ -927,6 +976,7 @@ void ScvbOutputAudioProcessor::renderBus(float* const* out, const float* const* 
         busXfade_.snapTo(targetMix);
     }
     busXfade_.render(out, in, mix, n, targetMix);
+    busTargetMix_ = targetMix;
 }
 
 void ScvbOutputAudioProcessor::renderSpan(juce::AudioBuffer<float>& buffer, int offset, int n, bool haveT0, int64_t t0)
@@ -1182,9 +1232,13 @@ void ScvbOutputAudioProcessor::renderSpan(juce::AudioBuffer<float>& buffer, int 
         injectHasData = injectHasData || ((inject & (1u << ch)) != 0 && hasData[static_cast<std::size_t>(ch)]);
     }
     const bool allStalled = inject != 0 && (inject & ~session_.stalledMask()) == 0 && !injectHasData;
-    // 起播判定带进来的轨一条都还没读到时,先不往混音走:混音是空的,Input 全在静音,走过去什么也得不到;
+    // [A] 先带进来、[M] 还没放行的轨一条都还没读到时,先不往混音走:混音是空的,Input 全在静音,走过去什么也得不到;
     // 总线上要是有原声(没接 Input 的声源),这段交叉还会把它的句首吃掉。读到第一块再走。
     const bool startNoData = (inject & ~realtime.startOnly) == 0 && !injectHasData;
+    // 这一组只有 [A] 自己看 muted 位带进来的轨时,总线上还听得见原声(Input 还在淡出,或者有没接 Input 的声源)就先不换,
+    // 等它静下来,或者等 [M] 放行。要补的只是「Input 静音了、[M] 还没来」那段全零。门限和下面 [A-8] 用同一个。
+    // 已经换过去的不退回来:中途总线上又有别的声音,也接着用混音。
+    const bool handoffRaw = (inject & ~realtime.handoff) == 0 && !busTargetMix_ && !offline && busInputAudible(in, n);
     if (!allStalled)
     {
         stalledRawLatched_ = false;
@@ -1199,9 +1253,10 @@ void ScvbOutputAudioProcessor::renderSpan(juce::AudioBuffer<float>& buffer, int 
     // [A-8] 注入轨全部停滞且总线输入听得见时同样交叉回直通(见上)。
     // 离线下一条注入轨都没读到数据时同样回直通:Input 这一块没写(被旁路、宿主没调它),它的声音还在总线输入上。
     const float* mix[2] = {accumL_.data(), accumR_.data()};
-    renderBus(out, in, mix, n,
-              /*targetMix=*/inject != 0 && !(allStalled && stalledRawLatched_) && !(offline && !injectHasData) &&
-                  !startNoData);
+    const bool targetMix = inject != 0 && !(allStalled && stalledRawLatched_) && !(offline && !injectHasData) &&
+                           !startNoData && !handoffRaw;
+    renderBus(out, in, mix, n, targetMix);
+    playStart_.noteMix(offset, targetMix, injectHasData);
 
     // 电平发布(§2.5):轨道取 post-gain/pre-pan,总线取求和后的 accum。
     publishMeters(hasData, nch, meterGain, accumL_.data(), accumR_.data(), n);
@@ -1282,6 +1337,7 @@ void ScvbOutputAudioProcessor::renderBypassedUnity(juce::AudioBuffer<float>& buf
         session_.offlineConfirmInjected(readOkMask | (eligible & ~enabled));
     }
 
+    playStart_.noteMix(offset, anyData, anyData);
     if (!anyData)
     {
         return; // 有注入轨但均无可读数据(缺口):直通,不清 accum(保留 lastMix)
@@ -1358,6 +1414,7 @@ void ScvbOutputAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& bu
         }
     }
     // 旁路也要发布播放头:不发的话快照冻在旁路前那一刻,停走带之后打印器还以为在跑,gesture 一直开着。
+    beginPlayStartBlock(haveTime, t0, total, playing);
     trackPodEpoch(haveTime, t0, total, playing);
     session_.noteBlockTransport(playing, haveTime ? t0 : -1);
     publishPlayhead(pos, haveTime, playing, /*bypassed=*/true);
@@ -1377,6 +1434,7 @@ void ScvbOutputAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& bu
         renderBypassedUnity(buffer, offset, n, t0 + offset);
         publishMeters(bypassHasData_, bypassChannels_, unityGain, accumL_.data(), accumR_.data(), n);
     }
+    playStart_.endBlock(total);
 }
 
 void ScvbOutputAudioProcessor::publishEnabledMask() noexcept
@@ -1430,6 +1488,7 @@ void ScvbOutputAudioProcessor::timerCallback()
         session_.setTransportPosition(playhead.timeSamples);
     }
     session_.tick(now);
+    tickStreamLog(now);
     reapRetiredJobs(); // 退休分析作业的非阻塞回收(见 retiredJobs_ 头注)
     leadRecorder_.drainInto(leadTimeline_); // [SL-216] 音频线程记下的 lead_select 块并入时间线
 

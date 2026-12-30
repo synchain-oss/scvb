@@ -5725,3 +5725,297 @@ TEST_CASE("起播判定:observer 判定恒为 0(冒烟,host 那条才钉总线)"
     observer.noteBlockTransport(true, 0);
     CHECK(observer.realtimeInjectMask() == 0);
 }
+
+// ---- [M] 置位之后、放行之前:这一组全部静音了,[A] 当块就读,不等 [M] 的下一拍(OutputSession::mutedHandoff)----
+// 从同一个样子出发:两条 Input 在线、写头在走、走带在跑,[M] 刚置好 connected 位;Input 都还没静音,injectMask 是 0。
+
+namespace
+{
+struct MutedHandoffFixture
+{
+    static constexpr u32 kA = 1u << 0; // channel 1
+    static constexpr u32 kB = 1u << 2; // channel 3
+    static constexpr u32 kBits = kA | kB;
+
+    scvb::SegmentBackendInProcess backend;
+    std::unique_ptr<InputSession> a;
+    std::unique_ptr<InputSession> b;
+    std::unique_ptr<OutputSession> out;
+    std::uint64_t now = 1000;
+    std::uint64_t head = 0;
+
+    MutedHandoffFixture()
+    {
+        scvb::SegmentBackendInProcess::resetAll();
+        a = std::make_unique<InputSession>(backend, 1001);
+        b = std::make_unique<InputSession>(backend, 1002);
+        out = std::make_unique<OutputSession>(backend, 2001);
+        a->setChannelId(1);
+        b->setChannelId(3);
+        REQUIRE(a->prepare(48000, 512, 1, now) == InputClaimState::kActive);
+        REQUIRE(b->prepare(48000, 512, 1, now) == InputClaimState::kActive);
+        write(*a);
+        write(*b);
+        head += 16;
+        REQUIRE(out->prepare(48000, 512, now) == OutputClaimState::kActive);
+        out->setTransportPlaying(true);
+        out->noteBlockTransport(true, 4096);
+        REQUIRE(out->realtimeInjectMask() == 0); // [M] 一拍都没跑过:位还没置
+        tick();
+        REQUIRE(out->injectMask() == 0);
+        REQUIRE(out->realtimeInjectMask() == 0);
+    }
+
+    void write(InputSession& in)
+    {
+        float buf[16] = {};
+        scvb::AudioRing::write(in.audioRing().acquire(), head, buf, 16);
+    }
+
+    void tick(std::uint64_t stepMs = 40)
+    {
+        now += stepMs;
+        write(*a);
+        write(*b);
+        head += 16;
+        a->heartbeat(now);
+        b->heartbeat(now);
+        out->bumpBlockCounter();
+        out->tick(now);
+    }
+
+    void check(u32 inject, u32 startOnly) const
+    {
+        const auto r = out->realtimeInject();
+        CHECK(r.inject == inject);
+        CHECK(r.startOnly == startOnly);
+        CHECK(r.handoff == startOnly); // 这里没有起播判定,[A] 先带进来的都是这一种
+    }
+};
+} // namespace
+
+// 反向 = realtimeInject 不看 mutedHandoff ⇒ 第三条红;只加已静音的那几条 ⇒ 第二条红。
+TEST_CASE("静音即接:全部确认静音才读,少一条都等 [M]", "[output][session][mutedhandoff]")
+{
+    MutedHandoffFixture f;
+    f.check(0, 0);
+    f.a->setMuted(true);
+    f.check(0, 0);
+    f.b->setMuted(true);
+    f.check(MutedHandoffFixture::kBits, MutedHandoffFixture::kBits); // [M] 还没放行:都算 startOnly
+    CHECK(f.out->injectMask() == 0);
+
+    f.b->setMuted(false); // 又回直通了:退回去等 [M]
+    f.check(0, 0);
+    f.b->setMuted(true);
+
+    f.tick(); // [M] 自己也看到了,之后以它为准
+    CHECK(f.out->injectMask() == MutedHandoffFixture::kBits);
+    f.check(MutedHandoffFixture::kBits, 0);
+}
+
+// 200 ms 兜底归 [M],计时从它自己置位那一拍算,[A] 先读了多少块都不改它。
+TEST_CASE("静音即接:一直不确认静音的轨仍走 [M] 的 200 ms 兜底", "[output][session][mutedhandoff]")
+{
+    MutedHandoffFixture f;
+    f.a->setMuted(true);
+    for (int i = 0; i < 4; ++i) // 置位之后 160 ms
+    {
+        f.tick();
+        f.check(MutedHandoffFixture::kA, 0); // a 由 [M] 放行,b 还在等
+    }
+    f.tick();
+    f.check(MutedHandoffFixture::kBits, 0);
+}
+
+// 已经在混音里的轨不受后来者影响;后来者没静音就只是等着,静音了当块加入。
+// 它等的时候原声已经被总线替换盖住,这一段和 [M] 放行的做法一样;[A] 只会让它早一点接上。
+TEST_CASE("静音即接:播放中加入的轨", "[output][session][mutedhandoff]")
+{
+    MutedHandoffFixture f;
+    f.a->setMuted(true);
+    f.b->setMuted(true);
+    f.tick();
+    REQUIRE(f.out->injectMask() == MutedHandoffFixture::kBits);
+
+    InputSession c(f.backend, 1003);
+    c.setChannelId(5);
+    REQUIRE(c.prepare(48000, 512, 1, f.now) == InputClaimState::kActive);
+    f.write(c);
+    c.setMuted(true);
+    f.check(MutedHandoffFixture::kBits, 0); // [M] 还没判过、没置位:静音了也不读
+    c.setMuted(false);
+    f.tick();
+    constexpr u32 kC = 1u << 4;
+    f.check(MutedHandoffFixture::kBits, 0);
+    c.setMuted(true);
+    f.check(MutedHandoffFixture::kBits | kC, kC);
+
+    f.a->setMuted(false); // 已放行的轨没静音:后来者照旧等 [M],已放行的不动
+    f.check(MutedHandoffFixture::kBits, 0);
+}
+
+// 反向 = 走带在跑时只看已置位的轨 ⇒「在跑」那一节读了 a,b 的原声没了。
+TEST_CASE("静音即接:可达但还没置位的轨", "[output][session][mutedhandoff]")
+{
+    // 停着时 b 的写头冻住满 500 ms,只有 a 还连着;b 仍然可达。
+    MutedHandoffFixture f;
+    f.out->setTransportPlaying(false);
+    f.out->noteBlockTransport(false, 4096);
+    for (int i = 0; i < 15; ++i)
+    {
+        f.now += 40;
+        f.a->setMuted(false);
+        f.a->heartbeat(f.now);
+        f.b->heartbeat(f.now);
+        f.out->bumpBlockCounter();
+        if (i == 14)
+        {
+            f.write(*f.a); // a 的写头刚动:这一拍它重新置位
+        }
+        f.head += 16;
+        f.out->tick(f.now);
+    }
+    REQUIRE(f.out->injectMask() == 0);
+    f.a->setMuted(true);
+    SECTION("走带在跑:等它")
+    {
+        f.out->noteBlockTransport(true, 8192);
+        f.check(0, 0);
+        f.b->setMuted(true);
+        f.check(MutedHandoffFixture::kA, MutedHandoffFixture::kA); // 没置位的轨不挡了,但也不读
+    }
+    SECTION("走带停着:写头冻着的轨本来就不置位,不等")
+    {
+        f.check(MutedHandoffFixture::kA, MutedHandoffFixture::kA);
+    }
+}
+
+// [M] 撤掉的轨当场失效。反向 = 不看 reachableMask_ ⇒ 前三节里有红的;不看 nonRealtime ⇒ 离线那节红。
+TEST_CASE("静音即接:[M] 撤了判定、换了组、重新 prepare、离线 → 不读", "[output][session][mutedhandoff]")
+{
+    MutedHandoffFixture f;
+    f.a->setMuted(true);
+    f.b->setMuted(true);
+    REQUIRE(f.out->realtimeInjectMask() == MutedHandoffFixture::kBits);
+    SECTION("连续无时间线")
+    {
+        f.out->forceClearMask();
+        f.out->forceSetConnectedMaskBit(1); // 位还在也不算:可达判定已经撤了
+        f.check(0, 0);
+    }
+    SECTION("改组")
+    {
+        REQUIRE(f.out->changeGroup(2, 48000, 512, f.now) == OutputClaimState::kActive);
+        f.check(0, 0);
+    }
+    SECTION("重新 prepare:不走 claim 里的清零,位还在")
+    {
+        REQUIRE(f.out->prepare(48000, 512, f.now) == OutputClaimState::kActive);
+        f.check(0, 0);
+    }
+    SECTION("离线")
+    {
+        f.out->setNonRealtime(true);
+        f.check(0, 0);
+    }
+    SECTION("槽已释放的轨不读,也不挡别的轨")
+    {
+        f.b->release(f.now);
+        f.check(MutedHandoffFixture::kA, MutedHandoffFixture::kA);
+    }
+}
+
+// 采样率不符的轨 [M] 判不可达:它没静音也不挡别的轨(和 [M] 的做法一样)。
+TEST_CASE("静音即接:判了不可达的轨不挡别的轨", "[output][session][mutedhandoff]")
+{
+    MutedHandoffFixture f;
+    REQUIRE(f.b->prepare(44100, 512, 1, f.now) == InputClaimState::kActive);
+    f.b->setMuted(false);
+    f.tick();
+    f.a->setMuted(true);
+    f.check(MutedHandoffFixture::kA, MutedHandoffFixture::kA);
+}
+
+// 看门狗跳闸:[M] 清位并闩住,恢复之后逐轨放开。没放开的轨不读。
+TEST_CASE("静音即接:看门狗跳闸之后 → 不读,放开一条接一条", "[output][session][mutedhandoff]")
+{
+    MutedHandoffFixture f;
+    f.a->setMuted(true);
+    f.b->setMuted(true);
+    f.tick();
+    REQUIRE(f.out->injectMask() == MutedHandoffFixture::kBits);
+    bool tripped = false;
+    for (int i = 0; i < 40 && !tripped; ++i) // Output 没被调用(块计数不动),写头还在走
+    {
+        f.write(*f.a);
+        f.write(*f.b);
+        f.head += 16;
+        f.now += 100;
+        f.a->heartbeat(f.now);
+        f.b->heartbeat(f.now);
+        f.out->tick(f.now);
+        tripped = f.out->injectMask() == 0;
+    }
+    REQUIRE(tripped);
+    f.check(0, 0);
+
+    // 停得够久,Input 已经切回直通;恢复之后逐轨放开。没放开的轨还在直通,也不可达。
+    f.a->setMuted(false);
+    f.b->setMuted(false);
+    bool oneByOne = false;
+    for (int i = 0; i < 40 && !oneByOne; ++i)
+    {
+        f.tick();
+        f.a->setMuted(f.a->isHealthy(f.now));
+        f.b->setMuted(f.b->isHealthy(f.now));
+        const u32 inject = f.out->realtimeInjectMask();
+        oneByOne = inject == MutedHandoffFixture::kA || inject == MutedHandoffFixture::kB;
+        CHECK(inject != MutedHandoffFixture::kBits); // 不会一次全放开
+    }
+    CHECK(oneByOne);
+}
+
+// 起播现场(只给诊断行):掩码、写头领先多少、写方换没换代。
+TEST_CASE("起播现场:第一块看到的各轨状态", "[output][session][streamlog]")
+{
+    using Scene = scvb::diag::PlayStartScene;
+    PlayStartFixture f; // 停在 0,两条 Input 都在重写 0
+    f.b->setMuted(false);
+    Scene scene;
+    f.out->sampleStartScene(false, 0, scene);
+    CHECK(scene.values == Scene{}.values); // 不是起播:什么都不填
+    f.a->audioRing().acquire()->header->epoch.fetch_add(1); // 轨 1 的写方已经从新位置写了
+    f.out->sampleStartScene(true, 0, scene);
+    CHECK(scene[Scene::kAt] == 0);
+    CHECK(scene[Scene::kParked] == 0);
+    CHECK(scene[Scene::kActive] == PlayStartFixture::kBits);
+    CHECK(scene[Scene::kBound] == PlayStartFixture::kBits);
+    CHECK(scene[Scene::kReachable] == PlayStartFixture::kBits);
+    CHECK(scene[Scene::kStopped] == PlayStartFixture::kBits);
+    CHECK(scene[Scene::kMuted] == 1);
+    CHECK(scene[Scene::kFresh] == 1);
+    CHECK(scene[Scene::kLeadMin] == 16);
+    CHECK(scene[Scene::kLeadMax] == 16);
+
+    Scene next;
+    f.out->sampleStartScene(true, 64, next); // 上一块之后没再换代;写头落在这一块后面
+    CHECK(next[Scene::kFresh] == 0);
+    CHECK(next[Scene::kLeadMin] == -48);
+}
+
+TEST_CASE("静音即接:只读观察实例恒为 0", "[output][session][mutedhandoff]")
+{
+    MutedHandoffFixture f;
+    f.a->setMuted(true);
+    f.b->setMuted(true);
+    OutputSession observer(f.backend, 2002);
+    REQUIRE(observer.prepare(48000, 512, f.now) == OutputClaimState::kObserver);
+    f.now += 40;
+    f.a->heartbeat(f.now);
+    f.b->heartbeat(f.now);
+    observer.tick(f.now);
+    observer.noteBlockTransport(true, 4096);
+    CHECK(observer.realtimeInjectMask() == 0);
+    CHECK(f.out->realtimeInjectMask() == MutedHandoffFixture::kBits);
+}

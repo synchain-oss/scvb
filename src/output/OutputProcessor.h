@@ -20,6 +20,7 @@
 #include "OutputParams.h"
 #include "OutputUiState.h" // [J148] OutputActiveTab(runtime_.activeTab 的序号类型)
 #include "ParamUndo.h" // [SL-536] 参数 / 配置进插件撤销栈
+#include "diag/StreamLog.h" // 音频流启停与起播的诊断行
 #include "diag/VizRateMeter.h" // [B 线 M07b] viz 实得速率(进程内计数,不进共享内存)
 #include "dsp/ParamSmoother.h"
 #include "engine/PlayheadShot.h"
@@ -938,11 +939,13 @@ private:
     scvb::output::OutputSession session_;
     // [T44/J75] viz 段发布器(Monitor 只读数据面)。只在 [M] 触碰;processBlock 对 viz 段零写入。
     scvb::output::VizPublisher vizPublisher_;
+    // 日志行里的实例标签,几种行共用一个,对得上是哪个实例。声明在 vizRate_ 之前:它的初值要用。
+    const std::string logTag_{
+        scvb::diag::makeVizRateInstanceTag(juce::AudioProcessor::getWrapperTypeDescription(wrapperType))};
     // [B 线 M07b] viz 实得速率(tick = vizTimer_ 回调,publish = 发布器真的发出去的帧),每约 10 s 收一窗,
     // 装了平台文件日志(mac)时写一行 viz-rate。只在 vizTimer_ 回调里记(消息线程、持 lifecycleMutex_),
     // prepareToPlay 里 restart;processBlock 不碰。声明在 vizTimer_ 之前:析构时定时器先拆、它后拆。
-    scvb::diag::OutputVizRate vizRate_{
-        scvb::diag::makeVizRateInstanceTag(juce::AudioProcessor::getWrapperTypeDescription(wrapperType))};
+    scvb::diag::OutputVizRate vizRate_{logTag_};
     // [SL-192] viz 发布的**独立定时器**,与主 25Hz [M] tick 分开。
     //
     // 为什么不把主 tick 提到 30Hz:那条 tick 上挂着心跳、session tick、看门狗、配置广播、
@@ -1141,6 +1144,14 @@ private:
     void publishEnabledMask() noexcept; // [M] 从 runtime_.channels 算出 enabledMask_
     void syncNonRealtimeFlag() noexcept; // [A] 块首
 
+    // 诊断行(口径见 diag/StreamLog.h;没装平台文件日志时什么都不做)。
+    scvb::diag::PlayStartProbe playStart_; // [A] 写 / [M] 读
+    scvb::diag::PlayStartLog playStartLog_; // [M]
+    bool loggedNonRealtime_ = false; // 上次写进日志的离线标志。持 lifecycleMutex_
+    void logStream(const char* event); // 非实时线程,持 lifecycleMutex_
+    void tickStreamLog(std::uint64_t nowMs); // [M] 25Hz,持 lifecycleMutex_
+    void beginPlayStartBlock(bool haveTime, int64_t t0, int total, bool playing) noexcept; // [A] trackPodEpoch 之前调
+
     // 音频线程零分配缓冲(prepareToPlay 分配)。
     std::vector<float> accumL_;
     std::vector<float> accumR_;
@@ -1171,6 +1182,7 @@ private:
     // [A-8] U3(b)-ii:注入轨全部停滞期间,总线输入一旦听得见就闩成「回原声」,直到有注入轨重新读到数据(或不再全部
     // 停滞)为止。见 renderSpan 里那一段的注释。[A] 独占;prepareToPlay 与 renderSpan 的两条早退清它。
     bool stalledRawLatched_ = false;
+    bool busTargetMix_ = false; // [A] 上一段总线在往混音走(renderBus 记,prepareToPlay 清)
 
     // [M] 状态。
     uint64_t lastHeartbeatMs_ = 0;

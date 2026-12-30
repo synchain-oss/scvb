@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+// StreamLog —— 音频流启停与起播的诊断行(#457:LUNA 导出像是走了实时路径,要看宿主实际给了什么)。
+//
+// 走 VizRateSink 那个槽落盘:没装平台文件日志时什么都不拼、不写;装了就和 viz-rate 行共用同一道每分钟行数上限
+// (PlatformLog.h 的 kVizRateLinesPerWindow)。两种行:
+//   stream <role> <tag> <event> group=1 [ch=3 ]nrt=0 sr=48000 block=512
+//       event = prepare / release / nrt-change。nrt = 宿主此刻报没报离线。
+//   play-start output <tag> run=3 nrt=0 playing=1 sr=48000 block=512 mix-at=36864 data-at=36864 wall=80-160ms
+//       rendered=61440 elapsed=200ms at=0 parked=0 act=0007 bound=0007 reach=0007 stop=0007 conn=0000 mute=0000
+//       fresh=0007 lead=512..512
+//       每次起播一行(不是每块):
+//       · run = 本实例第几次起播,从 1 起。[M] 没来得及看到的那次没有行,号会跳。
+//       · playing = 宿主报没报在播。没报、但时间线一块接一块往前走,也算起播,记 0。
+//       · mix-at / data-at = 从起播算起,Output 第一次替换总线 / 第一次读到数据的样本位置。`-` = 到写这一行为止还没有。
+//       · wall = 替换总线离起播多少毫秒,给上下界:只在 [M] 的拍上看表,起播与接上各差最多一拍。
+//       · rendered / elapsed = 写这一行时已经算了多少样本、最多过了多少毫秒。两者相除是宿主渲染的速度(下界)。
+//       · 从 at 起是起播第一块那一刻的现场,用来看「从第一块就接上」缺哪一条(掩码十六进制,最低位 = 轨 1):
+//         at = 第一块的时间线位置;parked = [M] 停着时看到的位置(`-` = 没有);act = 槽活跃的 Input;bound = 读方已绑上;
+//         reach = [M] 判可达;stop = [M] 停着时看到它在重写 parked;conn = 已置位;mute = 已静音;
+//         fresh = 写方这一块换过代(它已经从新位置写了);lead = 写头领先 at 多少样本,绑上的轨里最小..最大。
+//
+// 行里只有数字、插件格式和实例序号,没有路径、工程名、轨道名。文案一律 ASCII(理由见 VizRateSink.h)。
+//
+// 【线程】PlayStartProbe:[A] 写、[M] 读,全是原子量,[A] 不看表、不分配。PlayStartLog 与拼行只在非实时线程。
+// header-only,不链接任何东西。
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#include "VizRateSink.h"
+
+namespace scvb::diag
+{
+
+struct StreamLine
+{
+    const char* role = "?"; // "input" / "output"
+    const char* event = "?"; // "prepare" / "release" / "nrt-change"
+    int group = 0;
+    int channel = 0; // 0 = 不写这一项
+    bool nonRealtime = false;
+    double sampleRate = 0.0;
+    int block = 0;
+};
+
+inline std::string formatStreamLine(const std::string& tag, const StreamLine& s)
+{
+    std::string line = "stream ";
+    line += s.role;
+    line += ' ';
+    line += tag;
+    line += ' ';
+    line += s.event;
+    line += " group=" + std::to_string(s.group);
+    if (s.channel > 0)
+    {
+        line += " ch=" + std::to_string(s.channel);
+    }
+    line += s.nonRealtime ? " nrt=1" : " nrt=0";
+    line += " sr=" + std::to_string(static_cast<long long>(s.sampleRate));
+    line += " block=" + std::to_string(s.block);
+    return line;
+}
+
+// 没装日志时连行都不拼。
+inline void reportStream(const std::string& tag, const StreamLine& s)
+{
+    if (vizRateSink() != nullptr)
+    {
+        reportVizRate(formatStreamLine(tag, s));
+    }
+}
+
+// 起播第一块那一刻的现场(OutputSession::sampleStartScene 填,口径见文件头)。
+struct PlayStartScene
+{
+    enum Field : std::size_t
+    {
+        kAt,
+        kParked,
+        kActive,
+        kBound,
+        kReachable,
+        kStopped,
+        kConnected,
+        kMuted,
+        kFresh,
+        kLeadMin,
+        kLeadMax,
+        kFieldCount
+    };
+    std::array<std::int64_t, kFieldCount> values{};
+
+    std::int64_t& operator[](Field f) noexcept { return values[f]; }
+    std::int64_t operator[](Field f) const noexcept { return values[f]; }
+};
+
+// [A] 每次起播数一遍,[M] 每拍来取。
+class PlayStartProbe
+{
+public:
+    static constexpr std::int64_t kNone = -1;
+
+    struct Snapshot
+    {
+        std::uint32_t run = 0; // 0 = 还没起播过
+        bool running = false;
+        bool playing = false;
+        bool nonRealtime = false;
+        int block = 0;
+        std::int64_t mixAt = kNone;
+        std::int64_t dataAt = kNone;
+        std::int64_t rendered = 0;
+        PlayStartScene scene;
+    };
+
+    // 音频流重起(prepareToPlay;宿主不让它和音频回调并发):之后第一个在跑的块另算一次。
+    void restart() noexcept
+    {
+        runningNow_ = false;
+        playingNow_ = false;
+        running_.store(false, std::memory_order_relaxed);
+    }
+
+    // [A] 这一块算不算一次新的起播。停着时间线也在走的宿主,按下播放另算一次。
+    bool startsRun(bool playing, bool advancing) const noexcept
+    {
+        return ((playing || advancing) && !runningNow_) || (playing && !playingNow_);
+    }
+
+    // [A] 块首。advancing = 这一块的时间线正好接着上一块(宿主没报在播、时间线却在走时用)。scene 只在新的起播时取用。
+    void beginBlock(bool playing, bool advancing, bool nonRealtime, int block, const PlayStartScene& scene) noexcept
+    {
+        const bool running = playing || advancing;
+        if (startsRun(playing, advancing))
+        {
+            renderedNow_ = 0;
+            mixSeen_ = false;
+            dataSeen_ = false;
+            // 新的一次:这几样要一起换,读方按 seq 前后双读(写法同 PlayheadShot,只是字段本身也是原子量)。
+            seq_.fetch_add(1, std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_release);
+            playing_.store(playing, std::memory_order_relaxed);
+            nonRealtime_.store(nonRealtime, std::memory_order_relaxed);
+            block_.store(block, std::memory_order_relaxed);
+            mixAt_.store(kNone, std::memory_order_relaxed);
+            dataAt_.store(kNone, std::memory_order_relaxed);
+            rendered_.store(0, std::memory_order_relaxed);
+            for (std::size_t i = 0; i < scene_.size(); ++i)
+            {
+                scene_[i].store(scene.values[i], std::memory_order_relaxed);
+            }
+            running_.store(true, std::memory_order_relaxed);
+            seq_.fetch_add(1, std::memory_order_release);
+        }
+        else if (!running && runningNow_)
+        {
+            running_.store(false, std::memory_order_relaxed);
+        }
+        runningNow_ = running;
+        playingNow_ = playing;
+    }
+
+    // [A] 这一段的结果:replaced = 总线在往混音走;hasData = 至少一条注入轨读到了。
+    void noteMix(int offset, bool replaced, bool hasData) noexcept
+    {
+        if (!runningNow_)
+        {
+            return;
+        }
+        if (replaced && !mixSeen_)
+        {
+            mixSeen_ = true;
+            mixAt_.store(renderedNow_ + offset, std::memory_order_relaxed);
+        }
+        if (hasData && !dataSeen_)
+        {
+            dataSeen_ = true;
+            dataAt_.store(renderedNow_ + offset, std::memory_order_relaxed);
+        }
+    }
+
+    // [A] 块尾。
+    void endBlock(int samples) noexcept
+    {
+        if (runningNow_)
+        {
+            renderedNow_ += samples;
+            rendered_.store(renderedNow_, std::memory_order_relaxed);
+        }
+    }
+
+    // [M] 返回 false = 正好撞上换到新的一次,下一拍再取。
+    bool read(Snapshot& out) const noexcept
+    {
+        const std::uint32_t before = seq_.load(std::memory_order_acquire);
+        if ((before & 1u) != 0u)
+        {
+            return false;
+        }
+        out.run = before / 2u;
+        out.playing = playing_.load(std::memory_order_relaxed);
+        out.nonRealtime = nonRealtime_.load(std::memory_order_relaxed);
+        out.block = block_.load(std::memory_order_relaxed);
+        out.mixAt = mixAt_.load(std::memory_order_relaxed);
+        out.dataAt = dataAt_.load(std::memory_order_relaxed);
+        out.rendered = rendered_.load(std::memory_order_relaxed);
+        out.running = running_.load(std::memory_order_relaxed);
+        for (std::size_t i = 0; i < scene_.size(); ++i)
+        {
+            out.scene.values[i] = scene_[i].load(std::memory_order_relaxed);
+        }
+        std::atomic_thread_fence(std::memory_order_acquire);
+        return seq_.load(std::memory_order_relaxed) == before;
+    }
+
+private:
+    std::atomic<std::uint32_t> seq_{0};
+    std::atomic<bool> running_{false};
+    std::atomic<bool> playing_{false};
+    std::atomic<bool> nonRealtime_{false};
+    std::atomic<int> block_{0};
+    std::atomic<std::int64_t> mixAt_{kNone};
+    std::atomic<std::int64_t> dataAt_{kNone};
+    std::atomic<std::int64_t> rendered_{0};
+    std::array<std::atomic<std::int64_t>, PlayStartScene::kFieldCount> scene_{};
+    static_assert(std::atomic<std::int64_t>::is_always_lock_free && std::atomic<bool>::is_always_lock_free &&
+                      std::atomic<int>::is_always_lock_free,
+                  "PlayStartProbe must be lock-free (CLAUDE.md section 8)");
+    // 只有 [A] 用。
+    bool runningNow_ = false;
+    bool playingNow_ = false;
+    bool mixSeen_ = false;
+    bool dataSeen_ = false;
+    std::int64_t renderedNow_ = 0;
+};
+
+// [M] 每拍看一眼 probe,一次起播最多给一行。时刻由调用方传入。
+class PlayStartLog
+{
+public:
+    // 起播这么久还没接上,也写一行(mix-at=-)。
+    static constexpr std::uint64_t kGiveUpMs = 3000;
+
+    // 返回 true = line 里有一行。接上了(替换总线、读到数据都有了)、停了、或等满 kGiveUpMs 时给。
+    bool onTick(std::uint64_t nowMs, const PlayStartProbe::Snapshot& s, const std::string& tag, double sampleRate,
+                std::string& line)
+    {
+        const std::uint64_t prev = seen_ ? prevTickMs_ : nowMs;
+        seen_ = true;
+        prevTickMs_ = nowMs;
+        if (s.run != run_)
+        {
+            run_ = s.run;
+            done_ = false;
+            mixSeen_ = false;
+            startLoMs_ = prev; // 上一拍还没起播,这一拍已经起了
+            startHiMs_ = nowMs;
+        }
+        if (run_ == 0 || done_)
+        {
+            return false;
+        }
+        if (!mixSeen_ && s.mixAt >= 0)
+        {
+            mixSeen_ = true;
+            wallMinMs_ = prev > startHiMs_ ? prev - startHiMs_ : 0;
+            wallMaxMs_ = nowMs - startLoMs_;
+        }
+        if (!(mixSeen_ && s.dataAt >= 0) && s.running && nowMs - startHiMs_ < kGiveUpMs)
+        {
+            return false;
+        }
+        done_ = true;
+
+        const auto position = [](std::int64_t v) { return v >= 0 ? std::to_string(v) : std::string("-"); };
+        line = "play-start output " + tag;
+        line += " run=" + std::to_string(run_);
+        line += s.nonRealtime ? " nrt=1" : " nrt=0";
+        line += s.playing ? " playing=1" : " playing=0";
+        line += " sr=" + std::to_string(static_cast<long long>(sampleRate));
+        line += " block=" + std::to_string(s.block);
+        line += " mix-at=" + position(s.mixAt);
+        line += " data-at=" + position(s.dataAt);
+        line += " wall=";
+        line += mixSeen_ ? std::to_string(wallMinMs_) + "-" + std::to_string(wallMaxMs_) + "ms" : std::string("-");
+        line += " rendered=" + std::to_string(s.rendered);
+        line += " elapsed=" + std::to_string(nowMs - startLoMs_) + "ms";
+        appendScene(line, s.scene);
+        return true;
+    }
+
+private:
+    static void appendScene(std::string& line, const PlayStartScene& s)
+    {
+        const auto mask = [&](const char* name, PlayStartScene::Field f) {
+            static constexpr char kHex[] = "0123456789abcdef";
+            line += name;
+            for (int shift = 12; shift >= 0; shift -= 4)
+            {
+                line += kHex[(s[f] >> shift) & 0xF];
+            }
+        };
+        line += " at=" + std::to_string(s[PlayStartScene::kAt]);
+        line += " parked=";
+        line += s[PlayStartScene::kParked] >= 0 ? std::to_string(s[PlayStartScene::kParked]) : std::string("-");
+        mask(" act=", PlayStartScene::kActive);
+        mask(" bound=", PlayStartScene::kBound);
+        mask(" reach=", PlayStartScene::kReachable);
+        mask(" stop=", PlayStartScene::kStopped);
+        mask(" conn=", PlayStartScene::kConnected);
+        mask(" mute=", PlayStartScene::kMuted);
+        mask(" fresh=", PlayStartScene::kFresh);
+        line += " lead=";
+        line += s[PlayStartScene::kBound] != 0
+                    ? std::to_string(s[PlayStartScene::kLeadMin]) + ".." + std::to_string(s[PlayStartScene::kLeadMax])
+                    : std::string("-");
+    }
+
+    bool seen_ = false;
+    std::uint64_t prevTickMs_ = 0;
+    std::uint32_t run_ = 0;
+    bool done_ = false;
+    bool mixSeen_ = false;
+    std::uint64_t startLoMs_ = 0;
+    std::uint64_t startHiMs_ = 0;
+    std::uint64_t wallMinMs_ = 0;
+    std::uint64_t wallMaxMs_ = 0;
+};
+
+} // namespace scvb::diag
