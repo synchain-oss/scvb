@@ -3,6 +3,7 @@
 
 #include <limits>
 
+#include "BridgeBase.h" // uiScaleForPage
 #include "ipc/SegmentLayout.h" // kMaxChannels(§4.3 channelLabels 15 张卡)
 
 namespace scvb::input::bridge
@@ -177,7 +178,7 @@ juce::var buildStatePayload(int channelId, int groupId, const juce::String& clai
         o->setProperty("abi_remote", static_cast<int>(*abiRemote));
     }
     auto* ui = new juce::DynamicObject();
-    ui->setProperty("scale", uiScale);
+    ui->setProperty("scale", scvb::bridge::uiScaleForPage(uiScale));
     ui->setProperty("language", lang);
     ui->setProperty("guide_seen", guideSeen); // §4.1 载荷行:ui 三字段与 §3.1 快照同拼写(A-30)
     o->setProperty("ui", juce::var(ui));
@@ -336,7 +337,7 @@ juce::var buildInputSnapshot(int channelId, int groupId, const InputConnSnapshot
     o->setProperty("conn", buildConnPayload(conn));
     o->setProperty("config", buildConfigPayload(config));
     auto* ui = new juce::DynamicObject();
-    ui->setProperty("scale", uiScale);
+    ui->setProperty("scale", scvb::bridge::uiScaleForPage(uiScale));
     ui->setProperty("language", lang);
     ui->setProperty("guide_seen", guideSeen); // §3.1:会话内的已读位,不随工程保存([J177])
     o->setProperty("ui", juce::var(ui));

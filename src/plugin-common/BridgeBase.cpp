@@ -19,7 +19,7 @@ std::vector<std::pair<juce::String, juce::var>> buildUiSeedPairs(const UiSeed& s
         {juce::String(Init::Role), juce::var(seed.role)},
         {juce::String(Init::ChannelLimit), juce::var(seed.channelLimit)},
         {juce::String(Init::Lang), juce::var(seed.lang)},
-        {juce::String(Init::UiScale), juce::var(seed.uiScale)},
+        {juce::String(Init::UiScale), juce::var(uiScaleForPage(seed.uiScale))},
     };
 }
 

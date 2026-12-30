@@ -270,6 +270,9 @@ TEST_CASE("T30 buildStatePayload:键名 + abi_remote 条件存在(§4.1)")
     CHECK(static_cast<int>(withRemote->getProperty("abi_remote")) == 7); // 探测到 → 存在
     const auto ui = obj(withRemote->getProperty("ui"));
     CHECK(static_cast<float>(ui->getProperty("scale")) == 1.25f);
+    // 双精度比:页面拿它跟档位表的 0.33 比,也拿它回传 setUiScale
+    const auto minScale = buildStatePayload(3, 2, "active", 1, juce::Optional<scvb::u32>(), 0.33f, "zh", true);
+    CHECK(static_cast<double>(minScale["ui"]["scale"]) == 0.33);
     CHECK(ui->getProperty("language").toString() == "fr");
     // [SL-258] §4.1 载荷行的 ui 第三字段:setGuideSeen 写入后的回推路径。
     CHECK(static_cast<bool>(ui->getProperty("guide_seen")) == true);

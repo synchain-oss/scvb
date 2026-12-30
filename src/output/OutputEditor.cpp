@@ -1025,7 +1025,7 @@ juce::var OutputEditor::buildStateSubtree(bool /*full*/) const
     put(o, "features", features);
 
     juce::var ui = obj();
-    put(ui, "scale", static_cast<float>(processor_.uiScalePercent()) / 100.0f);
+    put(ui, "scale", scvb::bridge::uiScaleForPage(static_cast<float>(processor_.uiScalePercent()) / 100.0f));
     put(ui, "language", processor_.uiLanguage());
     // [J148] atomic 序号(get/setStateInformation 在宿主线程碰它),换回 §1.31 的枚举字面量再上桥。
     put(ui, "active_tab", juce::String(scvb::output::activeTabName(rt.activeTab.load(std::memory_order_relaxed))));

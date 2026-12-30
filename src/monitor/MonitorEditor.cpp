@@ -124,7 +124,7 @@ juce::var MonitorEditor::buildSnapshot()
     // 键名拼写照契约 §0.2 规则①与裁定 A-30:镜像宪法 state 字段的键**逐字 snake_case**
     // (`group_id` / `ui:{scale, language}` / `groups_online`);camelCase 在 §8.3 明记为旧文。
     auto* ui = new juce::DynamicObject();
-    ui->setProperty("scale", uiScale());
+    ui->setProperty("scale", scvb::bridge::uiScaleForPage(uiScale()));
     ui->setProperty("language", lang());
 
     auto* obj = new juce::DynamicObject();
@@ -143,7 +143,7 @@ juce::var MonitorEditor::buildStatePayload() const
     // 拼写同上:`group_id` + 嵌套 `ui:{scale, language}`,与快照回执**同一种键名**
     // (A-30:同一 state 字段全契约只有一种拼写)。
     auto* ui = new juce::DynamicObject();
-    ui->setProperty("scale", uiScale());
+    ui->setProperty("scale", scvb::bridge::uiScaleForPage(uiScale()));
     ui->setProperty("language", lang());
 
     auto* obj = new juce::DynamicObject();

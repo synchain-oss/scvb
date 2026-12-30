@@ -54,6 +54,14 @@ inline constexpr float MaxUiScale = 3.0f;
 // clamp 到 [MinUiScale, MaxUiScale](与 Bridge 逐条一致)。
 float clampUiScale(float scale);
 
+// 推给页面的档位:百分数 ÷ 100 的双精度值,与 DesignBox.h 的档位表逐值相等。
+// float 直接进 juce::var 会变成 0.800000011920929:页面拿它对不上档位表里的 0.8(没有「当前」标记),
+// 取消 / 超时回退时又原样传回来,被 parseUiScaleArg 判 badArg,窗口就停在预览的大小。
+inline double uiScaleForPage(float scale)
+{
+    return juce::roundToInt(scale * 100.0f) / 100.0;
+}
+
 // [SL-234] 百分比档位 clamp,边界 = 上面同一对常量 ×100(**禁止再写第三份硬编码边界**)。
 // 调用方三处:桥面 setUiScale(bridge*SetUiScalePercent)、**加载期** CFGS.uiScale
 // (STATE_SCHEMA §三 明写 `ui.scale` 在 CFGS 解码器里「不作范围校验(原样透出,**由上层处理**)」——
