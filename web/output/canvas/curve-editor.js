@@ -43,11 +43,13 @@ export const MAX_POINTS = 16;
 export const PREVIEW_MIN_INTERVAL_MS = 50;
 
 /**
- * 滚轮攒够这么多位移(px)算一格。鼠标滚一格的位移都比它大,一记事件就是一格;触控板滑一下
- * 是几十记小位移,每记都算一格的话 Q 一下就到头。停手超过 WHEEL_GAP_MS 后的第一记总算一格。
+ * 触控板滑一下是几十记小位移,每记都算一格的话 Q 一下就到头,所以攒够 WHEEL_STEP_PX 才算一格。
+ * 鼠标的一格不能靠位移大小认:Windows 一格 100 px,Mac 上慢慢拨一格只有约 4 px(系统按速度放大)。
+ * 改按间隔认:触控板每 8–16 ms 一记,手拨滚轮的两格隔得比 WHEEL_GAP_MS 久,隔开的每一记都算一格;
+ * 拨得比这还快时,系统已经把每格放大到 WHEEL_STEP_PX 以上。
  */
 const WHEEL_STEP_PX = 30;
-const WHEEL_GAP_MS = 200;
+const WHEEL_GAP_MS = 50;
 
 /** 单调时钟(ms);节流只看差值。node 冒烟与浏览器都有 performance。 */
 function nowMs() {

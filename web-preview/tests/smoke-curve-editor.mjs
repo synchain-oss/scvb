@@ -1110,6 +1110,18 @@ console.log(
         );
         E.wheel(0);
         eq(E.ed.diag().hasPreview, false, "横向滚动(纵向位移 0)⇒ Q 不动");
+        // Mac 上普通鼠标慢慢拨:一格只有约 4 px。这里的间隔就是被测的输入,不是在等状态。
+        const q2 = stored(28).q;
+        for (let i = 0; i < 6; i++) {
+            await new Promise((r) => setTimeout(r, 90));
+            E.wheel(-4.000244);
+        }
+        await awaitState(
+            () => stored(28).q / q2,
+            (v) => Math.abs(v - Math.pow(1.12, 6)) < 1e-4,
+            "Mac 鼠标慢拨 6 格,每格都算",
+        );
+        await settled();
     }
 
     // ---- 加在最右边的点,状态没回来时不许丢选中 ----

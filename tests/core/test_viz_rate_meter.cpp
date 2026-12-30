@@ -557,6 +557,25 @@ TEST_CASE("play-start line: replaced the bus but read nothing, stopped early, or
     }
 }
 
+TEST_CASE("play-start line: a start before the first timer tick is timed from prepare", "[diag][streamlog]")
+{
+    scvb::diag::PlayStartProbe p;
+    scvb::diag::PlayStartLog log;
+    log.prepared(1000);
+    probeBlocks(p, 4, true, true); // 主线程忙,第一拍 300 ms 后才来
+    CHECK(probeTick(log, p, 1300) == "play-start output AU#1 run=1 nrt=0 playing=1 sr=48000 block=512 mix-at=0 "
+                                     "data-at=0 wall=0-300ms rendered=2048 elapsed=300ms" +
+                                         kEmptyScene);
+    // 已经走过拍的实例重新 prepare,不改上一拍的时刻:起播只可能算早,不会算晚。
+    probeBlocks(p, 1, false, false, /*playing=*/false);
+    CHECK(probeTick(log, p, 1340).empty());
+    log.prepared(1370);
+    probeBlocks(p, 4, true, true);
+    CHECK(probeTick(log, p, 1380) == "play-start output AU#1 run=2 nrt=0 playing=1 sr=48000 block=512 mix-at=0 "
+                                     "data-at=0 wall=0-40ms rendered=2048 elapsed=40ms" +
+                                         kEmptyScene);
+}
+
 TEST_CASE("play-start line: the scene of the first block, only taken when a start begins", "[diag][streamlog]")
 {
     using Scene = scvb::diag::PlayStartScene;

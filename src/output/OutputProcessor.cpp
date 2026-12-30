@@ -231,6 +231,7 @@ void ScvbOutputAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     expectedNextOut_ = std::numeric_limits<int64_t>::lowest();
     prepared_ = true;
     playStart_.restart(); // 导出前重新 prepare、中间没有停走带的块,之后第一块也算一次起播
+    playStartLog_.prepared(scvb::steadyNowMs());
     logStream("prepare");
 
     // [T44/J75] viz 段**不在这里建**。建/释放一律交给 [M] 每拍按 claim 态裁决(syncVizSegment)——

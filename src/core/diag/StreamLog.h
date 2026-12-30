@@ -19,7 +19,8 @@
 //       · 从 at 起是起播第一块那一刻的现场,用来看「从第一块就接上」缺哪一条(掩码十六进制,最低位 = 轨 1):
 //         at = 第一块的时间线位置;parked = [M] 停着时看到的位置(`-` = 没有);act = 槽活跃的 Input;bound = 读方已绑上;
 //         reach = [M] 判可达;stop = [M] 停着时看到它在重写 parked;conn = 已置位;mute = 已静音;
-//         fresh = 写方这一块换过代(它已经从新位置写了);lead = 写头领先 at 多少样本,绑上的轨里最小..最大。
+//         fresh = 环的代和 Output 上一块看到的不一样。定位后写方从新位置写会换代,但写方重新 prepare、Output 新绑上 /
+//         换组也会,那时它可能一个样本都没写,所以要和 lead 一起看;lead = 写头领先 at 多少样本,绑上的轨里最小..最大。
 //
 // 行里只有数字、插件格式和实例序号,没有路径、工程名、轨道名。文案一律 ASCII(理由见 VizRateSink.h)。
 //
@@ -246,6 +247,16 @@ class PlayStartLog
 public:
     // 起播这么久还没接上,也写一行(mix-at=-)。
     static constexpr std::uint64_t kGiveUpMs = 3000;
+
+    // prepare 时调一次。第一拍之前就起播的那次,起点的下界取这里;不记的话 wall / elapsed 会偏小。
+    void prepared(std::uint64_t nowMs) noexcept
+    {
+        if (!seen_)
+        {
+            seen_ = true;
+            prevTickMs_ = nowMs;
+        }
+    }
 
     // 返回 true = line 里有一行。接上了(替换总线、读到数据都有了)、停了、或等满 kGiveUpMs 时给。
     bool onTick(std::uint64_t nowMs, const PlayStartProbe::Snapshot& s, const std::string& tag, double sampleRate,
