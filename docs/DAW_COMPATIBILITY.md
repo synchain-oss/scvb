@@ -231,7 +231,7 @@ Song → Export Mixdown 正确;**Dropout Protection** 是唯一已知会出现**
 
 ### 2.5 LUNA(macOS,Apple Silicon;beta,未上机)
 
-> **本节每一条都是「设计上预期 / 未实测」**:LUNA 的真机验收([validation/luna-acceptance.md](validation/luna-acceptance.md))还没做,下面写的是按插件设计和 LUNA 的已知行为推出来的预期,不是实测结论。验收后由统筹回填;回填之前不要把它们当成保证。唯一的例外是「LUNA 只在系统目录找 VST3」那一条,它是用户用 Synchain 的另一个插件实测的。
+> **本节每一条都是「设计上预期 / 未实测」**:LUNA 的真机验收([validation/luna-acceptance.md](validation/luna-acceptance.md))还没做,下面写的是按插件设计和 LUNA 的已知行为推出来的预期,不是实测结论。验收后由统筹回填;回填之前不要把它们当成保证。例外有两条:「LUNA 只在系统目录找 VST3」是用户用 Synchain 的另一个插件实测的;「Export Mixdown 要勾选 Real-Time」是测试者用 SCVB 实测的。
 
 #### 装与扫描
 
@@ -250,6 +250,7 @@ Song → Export Mixdown 正确;**Dropout Protection** 是唯一已知会出现**
 
 #### 导出与渲染
 
+- **Export Mixdown 要勾选 Real-Time**(实测,2026-12-30,LUNA 3.1.4,AU):不勾选时文件开头约 0.8 秒是没处理过的原声;勾选时没有这一段。写了自动化也一样,见 [KNOWN_ISSUES.md](KNOWN_ISSUES.md) KI-29。
 - Export Mixdown 与 Bounce:对单条人声轨做 Bounce 时选 **Keep**(保留源轨)。设计上预期单条人声轨的 Bounce 会得到静音文件(KI-4),选 Keep 是为了不把原轨换成静音;未实测(验收 T8)。
 - 含尾音(tail)的导出长度是否被拉长,验收时只记录现象(T4);AU tail 策略本版没做。
 

@@ -228,6 +228,8 @@ The Input's first-run guide covers this too (it appears the first time you open 
 
 An offline export from the REAPER window can occasionally come out completely silent: once in 68 tries in testing, with a one-level project. It also happened in a project with no plugins at all. The cause hasn't been found yet; see KI-27 in [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Look at the waveform after exporting, and export again if it's silent. Two silent exports in a row have been seen too, so it can take another try or two.
 
+**When you export from LUNA, tick Real-Time.** Without it, roughly the first 0.8 seconds of the file are the original vocals, not processed by SCVB, even if you have written automation. See KI-29 in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+
 ## Nesting: two levels of SCVB
 
 To balance several groups of vocals against each other, route each group's bus into a level above it. Each group is balanced on its own bus first, then the upper level treats every group bus as one track.
