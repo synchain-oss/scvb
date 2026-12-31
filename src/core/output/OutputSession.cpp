@@ -903,6 +903,7 @@ void OutputSession::dropEarlyStart() noexcept
         }
     }
     earlyMask_ = 0;
+    earlyLate_ = 0;
     earlyTaken_ = false;
     earlyRunOpen_ = false;
     earlyWhy_ = 0;
@@ -929,6 +930,14 @@ u32 OutputSession::earlyStartVerdict(const EarlyStartBlock& b, const EarlyEpochs
     if (!earlyBase_.valid)
     {
         return fail(EarlyWhy::kNoBase, 0);
+    }
+    // 先把每一轨都看一遍再判:下面碰到第一条不满足的就返回了。
+    for (u32 i = 0; i < kMaxChannels; ++i)
+    {
+        if (now.ring[i] != nullptr && now.ring[i] == earlyBase_.ring[i] && now.epoch[i] == earlyBase_.epoch[i])
+        {
+            earlyLate_ |= 1u << i;
+        }
     }
     const u32 reachable = reachableMask_.load(std::memory_order_acquire);
     if ((reachable & kOfflineJudged) == 0)
@@ -979,10 +988,13 @@ u32 OutputSession::earlyStartVerdict(const EarlyStartBlock& b, const EarlyEpochs
             return fail(now.head[i] - b.t0 > b.total ? EarlyWhy::kOffset : EarlyWhy::kNoBase, i + 1);
         }
         verdict |= bit;
-        // 停着时两边对不齐,只认一块的领先(见 noteEarlyStart)。
-        // 一次加 2 = 写方从它停着的位置后面起播(InputProcessor)。Output 自己也是往后起播的话,两边说的是同一件事;Output
-        // 却是从停着的位置起的,写方就漏了开头一段,那一段环里是旧的,同样只认一块。
-        if ((earlyBase_.aligned & bit) == 0 || (advanced >= 2 && earlyRunT0_ <= earlyBase_.t0))
+        // 停着时两边对不齐,只认一块的领先(见 noteEarlyStart)。下面两种也只认一块,都说明写方这一代可能比 Output
+        // 起得晚,中间 那段环里是旧的:
+        //  · 代加多了。写方从它停着的位置后面起播,一次加 2(InputProcessor);别的起法加 1。Output 自己也往后起播时加 2 是
+        //    同一件事,Output 从停着的位置起、写方却加 2,就是漏了开头一段;再多就是起播之后位置又跳过。
+        //  · 这次起播里前几块还没换代(静音段宿主晚一点才调用它)。
+        const u64 expected = earlyRunT0_ > earlyBase_.t0 ? 2 : 1;
+        if ((earlyBase_.aligned & bit) == 0 || advanced > expected || (earlyLate_ & bit) != 0)
         {
             blockOnly |= bit;
         }

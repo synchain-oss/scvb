@@ -6603,6 +6603,91 @@ TEST_CASE("先接:写方说从后面起、Output 从停着的位置起,只认一
     }
 }
 
+// 平时领先几块的宿主,起播后有一轨晚几块才被调用(静音段宿主不调它):它第一次写的位置在 Output
+// 的起点后面,中间那段环里是旧的。 领先还在平时量到的提前量以内,只看写头看不出来。 反向 = 不记「这次起播里还没换代」⇒
+// 第一节红;只在碰到第一条不满足的轨时记 ⇒ 第二节红。
+TEST_CASE("先接:平时领先几块的宿主,起播后晚几块才写的轨只认一块", "[output][session][earlystart]")
+{
+    constexpr int kN = EarlyStartFixture::kN;
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    EarlyStartFixture f;
+    f.measureLead(8 * kN);
+    f.startWriters(EarlyStartFixture::kParked);
+    f.block(false, EarlyStartFixture::kParked);
+    // 前四块:轨 3 没被调用。轨 1 在第一节里正常领先;第二节里也没被调用,第五块才写到、只领先一块,自己没有问题。
+    const bool bothLate = GENERATE(false, true);
+    INFO("两条都晚:" << bothLate);
+    if (!bothLate)
+    {
+        f.jump(*f.a, kFrom, 8, 2);
+    }
+    for (int i = 0; i < 4; ++i)
+    {
+        CHECK(f.block(true, kFrom + static_cast<std::int64_t>(i) * kN) == 0);
+        if (!bothLate)
+        {
+            f.write(*f.a, kFrom + static_cast<std::int64_t>(8 + i) * kN);
+        }
+    }
+    // 第五块:轨 3 从领先八块的位置起写,前面七块是旧内容。
+    if (bothLate)
+    {
+        f.jump(*f.a, kFrom + 4 * kN, 1, 2);
+    }
+    f.jump(*f.b, kFrom + 11 * kN, 1, 2);
+    CHECK(f.block(true, kFrom + 4 * kN) == 0);
+    INFO(scvb::diag::earlyWhyText(f.out->earlyWhy()));
+    CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kOffset, 3));
+    CHECK_FALSE(f.out->mixSource(3).earlyStart());
+}
+
+// 锁步的宿主,晚几块才写的轨一写到就接上:只认一块也够。
+// 反向 = 晚过的轨一律不接 ⇒ 红。
+TEST_CASE("先接:锁步宿主上晚几块才写的轨,写到了照样接上", "[output][session][earlystart]")
+{
+    constexpr int kN = EarlyStartFixture::kN;
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    EarlyStartFixture f;
+    f.jump(*f.a, kFrom, 1, 2);
+    CHECK(f.block(true, kFrom) == 0);
+    CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kStale, 3));
+    f.write(*f.a, kFrom + kN);
+    f.jump(*f.b, kFrom + kN, 1, 2);
+    CHECK(f.block(true, kFrom + kN) == EarlyStartFixture::kBits);
+}
+
+// 起播时间戳又跳了几次:代加得比一次起播该加的多,写方最后落脚的位置可能在 Output 起点的后面。
+// 反向 = 只看「加 2 而 Output 没往后起播」⇒ 第一节接上了。
+TEST_CASE("先接:代加得比一次起播该加的多,只认一块", "[output][session][earlystart]")
+{
+    constexpr int kN = EarlyStartFixture::kN;
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    EarlyStartFixture f;
+    f.measureLead(4 * kN);
+    f.startWriters(EarlyStartFixture::kParked);
+    f.block(false, EarlyStartFixture::kParked);
+    SECTION("往后起播加了 4")
+    {
+        f.jump(*f.a, kFrom, 4, 4);
+        f.jump(*f.b, kFrom, 4, 4);
+        CHECK(f.block(true, kFrom) == 0);
+        CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kOffset, 1));
+    }
+    SECTION("往后起播加 2,是正常的一次")
+    {
+        f.jump(*f.a, kFrom, 4, 2);
+        f.jump(*f.b, kFrom, 4, 2);
+        CHECK(f.block(true, kFrom) == EarlyStartFixture::kBits);
+    }
+    SECTION("往前起播加 1,也是正常的一次")
+    {
+        const std::int64_t before = EarlyStartFixture::kParked - 24000;
+        f.jump(*f.a, before, 4, 1);
+        f.jump(*f.b, before, 4, 1);
+        CHECK(f.block(true, before) == EarlyStartFixture::kBits);
+    }
+}
+
 // 宿主按延迟补偿给 Output 的位置比 Input 早 d 个样本:平时量到的提前量正好是一块加 d,按它放行的话,开头 d 个样本是环里的
 // 旧内容。停着时的写头看得出两边对不齐,那就只认一块。对得齐的(上面那条「都从后面起」),平时领先几块、起播也领先几块照样
 // 接上。

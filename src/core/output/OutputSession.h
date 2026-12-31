@@ -497,6 +497,7 @@ private:
     bool earlyTaken_ = false;
     u32 earlyMask_ = 0;
     u32 earlyWindows_ = 0; // 读方的先接窗口开着的轨
+    u32 earlyLate_ = 0; // 这一次起播里见过「写方还没换代」的轨:它比 Output 起得晚
     u32 earlyWhy_ = 0;
     // [A] 第一块判定用:这次 prepare 的时刻(音频线程没有时钟,心跳新鲜度按它算)与采样率。
     std::atomic<u64> preparedAtMs_{0};
