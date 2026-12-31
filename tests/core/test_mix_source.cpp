@@ -2878,6 +2878,46 @@ TEST_CASE("ShmRingMixSource A-6 持续读不到在读方漏读之后重新起算
     CHECK(src.gapCount() == 1u); // 回来之后满 21 块:照计
 }
 
+// 面板关掉一条轨期间读方不读它的环,写方照写;宿主停调 Output 一阵也一样,只是回来时读方的代号也变了。隔得比一圈环还久时,
+// 回来那一步的写头差是漏掉的整段,不是写方一次写的;量成步长的话在途保护比环还长,之后一块都读不出来。
+// 反向 = 漏读过的那一块也量步长 ⇒ 四格都红;只排除代号没变的那种 ⇒ 代号变了的两格红。
+TEST_CASE("ShmRingMixSource 漏读超过一圈环再回来,第一块就读得到", "[mix][ring]")
+{
+    constexpr int kN = 512;
+    const bool readerJumps = GENERATE(false, true);
+    const int awayMs = GENERATE(12000, 30000);
+    INFO("漏读 " << awayMs << " ms,回来时读方代号变了=" << readerJumps);
+    RingFixture f(scvb::kDefaultRingFrames, 2);
+    f.header.epoch.store(1, std::memory_order_release);
+    ShmRingMixSource src;
+    src.bind(&f.header, f.data.data());
+    std::vector<float> out(static_cast<std::size_t>(kN) * 2, -1.0f);
+    int64_t pos = 480000;
+    u64 readerEpoch = 1;
+    // 锁步的宿主:写方写一块,读方读同一块。返回读到而且内容正确的块数。
+    const auto play = [&](int blocks, bool reads) {
+        int good = 0;
+        for (int b = 0; b < blocks; ++b)
+        {
+            writePositions(f, pos, kN);
+            good += reads && src.read(pos, out.data(), kN, readerEpoch) && holdsPositions(out, pos, kN) ? 1 : 0;
+            pos += kN;
+        }
+        return good;
+    };
+    REQUIRE(play(200, true) == 200);
+    play(awayMs * 48 / kN, false);
+    readerEpoch += readerJumps ? 1u : 0u;
+    CHECK(play(500, true) == 500);
+    CHECK(src.gapCount() == 0u);
+    // 之后一起定位,也不受那一段影响。
+    pos = 487000;
+    f.header.epoch.fetch_add(1, std::memory_order_acq_rel);
+    ++readerEpoch;
+    CHECK(play(200, true) == 200);
+    CHECK(src.gapCount() == 0u);
+}
+
 TEST_CASE("ShmRingMixSource A-6 (b) 读方卡在锚点之下:超过「实测提前量上界 + 宽限」才计失准(H1 的安全网)",
           "[mix][ring][a6]")
 {

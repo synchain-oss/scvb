@@ -474,8 +474,14 @@ void ShmRingMixSource::sameGeneration(int64_t w, bool flux, bool jumped, bool sk
         const int64_t step = w - lastW_;
         if (!startWindow_) // 起播那一下的突发不算写方的常态,不带进下一代的上界。提前量同理,见 read 末尾。
         {
-            stepMaxCur_ = std::max(stepMaxCur_, step);
-            stepMinCur_ = stepMinCur_ > 0 ? std::min(stepMinCur_, step) : step;
+            // 读方漏读过(面板关掉这条轨一阵)的那一步是漏掉的整段,不是写方一次写的:算进来的话,漏得比一圈环还久时在途
+            // 保护(inflightGuard)也比环还长,之后一块都读不到。读方自己跳变时照量:那可能真是写方一口气补渲染的;超过半圈
+            // 环的不算,那是宿主停调 Output 期间写方走的整段。
+            if (!skipped && !(jumped && step > ring / 2))
+            {
+                stepMaxCur_ = std::max(stepMaxCur_, step);
+                stepMinCur_ = stepMinCur_ > 0 ? std::min(stepMinCur_, step) : step;
+            }
         }
         if (prevOn_ && step > spanBound(prevN, ring))
         {
