@@ -271,7 +271,7 @@ The Input on a group bus takes the audio before the fader, so:
 | Solo a group bus | Only that group | No effect |
 | Solo a vocal track | Only that track | No effect |
 | Solo the upper bus | Same as no solo | Same as no solo |
-| Bypass an Output at either level | That level's pan and level stop applying; the audio stays | Same |
+| Bypass an Output at either level | That level's pan and level stop applying; the audio stays | Same, but wait at least 6 seconds after bypassing before you play, or the start will be silent (KI-30) |
 | Bypass the Input on a group bus | That group is gone | That group is gone |
 | Bypass the Input on a vocal track | That track is gone | That track is gone |
 
