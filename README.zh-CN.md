@@ -40,7 +40,7 @@
 
 1. **采集。** 打开采集开关,把歌正常播放一遍。
 2. **分析。** 点一下**分析**。
-3. **写入。** 把 DAW 的自动化模式设为 Latch 或 Write,打开输出开关并确认,再播一遍。
+3. **写入。** 把 DAW 的自动化模式设为 Latch 或 Write,打开输出开关并确认,再播一遍。写完后把 DAW 切回 Read,再关掉输出开关,之后你在 DAW 里改的自动化才会生效。
 
 <p align="center"><img src="docs/images/readme/automation-write-zh.gif" alt="一个 Latch 模式的 DAW 自动化窗口:随着播放线前进,三条人声轨的声像和音量车道逐条画出" width="720"></p>
 <p align="center"><sub>播放时,SCVB 为每一轨写出声像和音量两条自动化。示意动画,不是 DAW 录屏。</sub></p>
@@ -82,7 +82,7 @@
 - Apple Silicon(M1 及以后)的 Mac,macOS 11 Big Sur 或更高版本。不支持 Intel Mac
 - 宿主必须以 Apple Silicon 原生方式运行:插件只含 arm64 代码,在 Rosetta 下运行的宿主不会列出它们
 - 支持 VST3 或 Audio Unit 的宿主。不支持 GarageBand。Logic Pro 只加载 Audio Unit
-- 编辑器界面用系统 WebKit(Safari 15.4 或更高)。所有窗口缩放档位都可选,SCVB Output 默认 80%;缩放走 WebKit 原生页面缩放。在 LUNA 3.1.4(Audio Unit,测试包)的一次实测里,SCVB Output 的 65% 和 80%、SCVB Input 的 125% 都切换成功;SCVB Input 低于 100% 的档位和 SCVB Monitor 没有测(见 [KI-16](docs/KNOWN_ISSUES.md))。这只是测试包的一次实测,macOS 的验收还没有完成,所以下面的表里 LUNA 仍写「待验证」
+- 编辑器界面用系统 WebKit(Safari 15.4 或更高)。所有窗口缩放档位都可选,SCVB Output 默认 80%;缩放走 WebKit 原生页面缩放,在真实宿主里的验收还没有完成(见 [KI-16](docs/KNOWN_ISSUES.md))
 - macOS 版是 **beta**,**没有 Apple 开发者签名、没有公证**:复制完插件后要用 `xattr` 去掉隔离属性(见「安装」)
 
 ## 支持的 DAW

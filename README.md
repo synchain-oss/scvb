@@ -40,7 +40,7 @@ Put **SCVB Input** on every vocal track and **SCVB Output** on the vocal bus. Th
 
 1. **Capture.** Switch Capture on and play the song once.
 2. **Analyse.** Click the **Analyze** button once.
-3. **Write.** Put your DAW in Latch or Write, switch Output on and confirm, then play the song again.
+3. **Write.** Put your DAW in Latch or Write, switch Output on and confirm, then play the song again. When it is done, put the DAW back in Read and switch Output off. From then on, your own edits to the automation take effect.
 
 <p align="center"><img src="docs/images/readme/automation-write-en.gif" alt="A DAW automation window in Latch mode: the pan lane and the volume lane of three vocal tracks are drawn as the playhead moves" width="720"></p>
 <p align="center"><sub>SCVB writes a pan lane and a volume lane for each track while the song plays. Illustration, not a DAW recording.</sub></p>
@@ -82,7 +82,7 @@ The automation parameter surface is frozen at 123 declared (124 host-visible); e
 - A Mac with Apple Silicon (M1 or later), macOS 11 Big Sur or later. Intel Macs are not supported
 - The host must run natively on Apple Silicon: the plugins contain arm64 code only, so a host running under Rosetta does not list them
 - A VST3 or Audio Unit host. GarageBand is not supported. Logic Pro loads Audio Units only
-- The editor UI uses the system WebKit (Safari 15.4 or later). All window scale presets are available and SCVB Output opens at 80% by default; scaling uses WebKit's native page zoom. In one test run in LUNA 3.1.4 (Audio Unit, on a test build), SCVB Output at 65% and 80% and SCVB Input at 125% switched correctly; SCVB Input below 100% and SCVB Monitor were not tested (see [KI-16](docs/KNOWN_ISSUES.md)). That was one run on a test build and the macOS acceptance is not finished, so the table below still lists LUNA as pending verification
+- The editor UI uses the system WebKit (Safari 15.4 or later). All window scale presets are available and SCVB Output opens at 80% by default; scaling uses WebKit's native page zoom, and its acceptance test in real hosts is not finished (see [KI-16](docs/KNOWN_ISSUES.md))
 - The macOS build is a **beta** and has **no Apple developer signature and is not notarized**: after copying the plugins you have to clear the quarantine flag with `xattr` (see Install)
 
 ## Supported DAWs
