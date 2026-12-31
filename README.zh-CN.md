@@ -8,21 +8,49 @@
 
 # SCVB — Synchain Vocal Balancer
 
-> 多人多声部人声的自动声像与音量平衡,以一对配套 VST3 插件的形式落地。
+> 把多轨人声的声像和音量放在一起算好,再写成 DAW 里普通的自动化。
 
-<p align="center"><img src="docs/images/readme/hero-zh.jpg" alt="SCVB 把所有人声轨放在一起分析,给每一轨算出声像和音量曲线,直接写成 DAW 自动化" width="100%"></p>
+<p align="center"><img src="docs/images/readme/hero-zh.webp" alt="SCVB 把所有人声轨放在一起分析,给每一轨算出声像和音量曲线,直接写成 DAW 自动化" width="100%"></p>
+<p align="center"><sub>示意图。两个窗口是 SCVB Output 与 SCVB Monitor,使用演示数据。</sub></p>
 
-SCVB 是由 [Synchain](https://synchain.ca) 主导的开源插件项目,源码与文档完全公开,欢迎在 [GPL-3.0-or-later](LICENSE) 的条款下自由使用、修改与分发。如果它帮你省下了时间,也欢迎去 [synchain.ca](https://synchain.ca) 看看我们的其他产品 —— 用得顺手的话,把 Synchain 推荐给你的朋友和同事,就是对我们最好的支持。
+多人合唱或和声声部很多的歌,每条人声轨都要画声像和音量自动化,手工画要花上几个小时,而且全是重复劳动。SCVB 替你做第一遍:把所有人声轨放在一起分析,给每一轨算出一条声像曲线和一条音量曲线。
 
-> **状态:预发布(rc)阶段。** 预发布版见 [Releases 页](https://github.com/synchain-oss/scvb/releases)。正式版发布之前,功能与界面仍可能调整;已知限制见 [KNOWN_ISSUES](docs/KNOWN_ISSUES.md)。
+[官网](https://www.synchain.cn/zh/scvb) · [下载](https://github.com/synchain-oss/scvb/releases) · [快速上手](#快速上手) · [看介绍片(1:56)](https://www.bilibili.com/video/BV1fPJQ6FEkZ/)
 
-## 它解决什么问题
+> **状态:预发布(beta)阶段。** 现在能下载的是 Windows 版(VST3),在 [Releases 页](https://github.com/synchain-oss/scvb/releases)。Apple Silicon 的 macOS 版(VST3 与 Audio Unit)还是测试中的 beta,Releases 上暂时没有 Mac 的安装包。本页已经按下一个 beta 来写,个别细节比现在能下载的版本新。正式版发布之前,功能与界面仍可能调整;已知限制见 [KNOWN_ISSUES](docs/KNOWN_ISSUES.md)。
 
-混音师经常需要花大量时间,为几十轨不同人的主人声和和声画音量与声像自动化:让人声在空间上不要挤在一起,或者确保多个演唱者的唱段之间响度听上去一致。这些工作非常花费时间和精力,大多枯燥无味、重复性强,还会显著加重腱鞘炎风险。
+## 为什么用 SCVB
 
-SCVB 正是为了解决这个问题、节约大家的时间而设计:它采集每一条人声轨,放在一起分析,再给每轨一条声像位置曲线和一条音量曲线,让各声部彼此错开而不是挤在同一个位置互相打架,并确保段落之间的响度接近一致。
+- **每个声部都有自己的位置。** 所有人声轨放在一起分析,各声部彼此错开,段落之间的响度接近一致。
+- **整首歌只要三步。** 播一遍,点一下,DAW 开 Latch 或 Write 再播一遍,每条人声轨的声像和音量就都成了自动化。
+- **最后怎么定,由你说了算。** 写进 DAW 的是普通的自动化,最多 30 条(15 轨,每轨声像、音量各一条)。之后照常手工微调,做法和 Waves 的 Vocal Rider 那种「先打印、再微调」一样。
+- **你改过的地方会留着。** 手工改过的分段,重新分析时不会被覆盖;锁定的分段,连「重新识别(含手动段)」也不会动它。
+- **免费、开源、不联网。** 以 [GPL-3.0-or-later](LICENSE) 开源。没有账号、更新检查和使用统计;采集时只存响度特征,不存音频。
+- **大编制也够用。** 每组最多 15 轨人声,8 个互相独立的组(A–H),2 个版本槽可以对比。
+
+<p align="center"><img src="docs/images/readme/pan-spread-zh.gif" alt="15 个声部起初挤在正中,随后散开,在左右之间各占一个位置" width="720"></p>
+<p align="center"><sub>交给 SCVB 前后:15 个声部从挤在一起到各有位置。示意动画,声像取自真实工程,音量为合成数据。</sub></p>
+
+## 怎么用
+
+在每条人声轨上插一个 **SCVB Input**,在人声总线上插一个 **SCVB Output**,然后分三步:
 
 <p align="center"><img src="docs/images/readme/how-it-works-zh.jpg" alt="怎么用:01 采集,正常播放一遍;02 分析,点一下;03 写入,DAW 开 Latch 或 Write 再播一遍" width="100%"></p>
+<p align="center"><sub>三步用法示意图。</sub></p>
+
+1. **采集。** 打开采集开关,把歌正常播放一遍。
+2. **分析。** 点一下**分析**。
+3. **写入。** 把 DAW 的自动化模式设为 Latch 或 Write,打开输出开关并确认,再播一遍。写完后把 DAW 切回 Read,再关掉输出开关,之后你在 DAW 里改的自动化才会生效。
+
+<p align="center"><img src="docs/images/readme/automation-write-zh.gif" alt="一个 Latch 模式的 DAW 自动化窗口:随着播放线前进,三条人声轨的声像和音量车道逐条画出" width="720"></p>
+<p align="center"><sub>播放时,SCVB 为每一轨写出声像和音量两条自动化。示意动画,不是 DAW 录屏。</sub></p>
+
+完整的摆放方法和必须遵守的规则见[快速上手](#快速上手)。
+
+<p align="center"><a href="https://www.bilibili.com/video/BV1fPJQ6FEkZ/"><img src="docs/images/readme/video-thumb-zh.webp" alt="SCVB 介绍片封面,带播放按钮,写着「在 B 站观看 · 1:56」" width="560"></a></p>
+<p align="center"><sub>在 B 站看 SCVB 介绍片(1:56)。片子是动画,不是录屏;片尾显示的是早先的版本号。</sub></p>
+
+## 插件组成
 
 **两个插件,一套系统。** **SCVB Input** 插在每条人声轨上负责采集;**SCVB Output** 插在人声总线上,负责分析、平衡、求和,并替换总线输入。另有一个可选的第三件 **SCVB Monitor**:只读窗口,用来看整组的声像与音量变化。界面逐 tab 的说明见[用户手册](docs/USER_GUIDE.zh-CN.md)。
 
@@ -37,11 +65,9 @@ SCVB 正是为了解决这个问题、节约大家的时间而设计:它采集�
   </tr>
 </table>
 
-<sub>界面为示意图,使用演示数据。</sub>
+<sub>界面为示意图,使用演示数据,画的是下一个 beta 的界面。</sub>
 
-觉得引擎分析的效果一般、跟你想象中的安排不符,想要微调?没问题!你可以参考 Waves 的 Vocal Rider 那种「先打印自动化、再手工微调」的工作流,使用自动化写入功能把引擎的分析结果写成自动化记录到宿主中,再在宿主里基于这些结果微调 —— 相信这能省下你不少时间。
-
-每组最多 15 轨人声,8 个互相独立的组(A–H),2 个版本槽。自动化参数面冻结在 123 个(宿主可见 124),其余一切走 state。
+自动化参数面冻结在 123 个(宿主可见 124),其余一切走 state。
 
 ## 系统要求
 
@@ -56,7 +82,7 @@ SCVB 正是为了解决这个问题、节约大家的时间而设计:它采集�
 - Apple Silicon(M1 及以后)的 Mac,macOS 11 Big Sur 或更高版本。不支持 Intel Mac
 - 宿主必须以 Apple Silicon 原生方式运行:插件只含 arm64 代码,在 Rosetta 下运行的宿主不会列出它们
 - 支持 VST3 或 Audio Unit 的宿主。不支持 GarageBand。Logic Pro 只加载 Audio Unit
-- 编辑器界面用系统 WebKit(Safari 15.4 或更高)。所有窗口缩放档位都可选,SCVB Output 默认 80%;缩放走 WebKit 原生页面缩放,尚未在真实宿主里确认(见 [KI-16](docs/KNOWN_ISSUES.md))
+- 编辑器界面用系统 WebKit(Safari 15.4 或更高)。所有窗口缩放档位都可选,SCVB Output 默认 80%;缩放走 WebKit 原生页面缩放,在真实宿主里的验收还没有完成(见 [KI-16](docs/KNOWN_ISSUES.md))
 - macOS 版是 **beta**,**没有 Apple 开发者签名、没有公证**:复制完插件后要用 `xattr` 去掉隔离属性(见「安装」)
 
 ## 支持的 DAW
@@ -79,7 +105,7 @@ SCVB 正是为了解决这个问题、节约大家的时间而设计:它采集�
 
 ## 安装
 
-预发布版(rc)与之后的正式版都发布在本仓库的 [Releases 页](https://github.com/synchain-oss/scvb/releases);也可以从源码自行构建(见下)。
+预发布版(beta)与之后的正式版都发布在本仓库的 [Releases 页](https://github.com/synchain-oss/scvb/releases);也可以从源码自行构建(见下)。
 
 ### Windows
 
@@ -157,6 +183,7 @@ macOS(Apple Silicon):本地编译、测试与打包见 [docs/build-macos.md](doc
 - **别单独渲染装了 SCVB Input 的人声轨**:单轨就地渲染(Render in Place)、冻结(Freeze)或单轨导出得到的是静音文件,选了「替换原音频」会把原素材换成静音。请对人声总线整体导出(KI-4)。
 - **DAW 的推子对 SCVB 的输出不起作用,静音和独奏因宿主而异**:Cubase 上都不起作用;REAPER 上静音会去掉这条轨,独奏实时不起作用、导出时生效。要把某一轨从 SCVB 的输出里去掉,关掉 Output 轨道页该轨的「ON」开关(KI-8)。
 - **同一台电脑同一时间只开一个使用 SCVB 的工程**;确实要同时开,让两个工程用不同的组(KI-5)。
+- **在 macOS 的 LUNA(beta)里离线导出,开头约 0.8 秒是没处理过的原声**;导出时勾选 **Real-Time**(KI-29)。
 - **宿主停止调用 Output 时**(Ableton Live 停用设备、FL Studio 的 smart disable 等),人声约 5.5 秒无声,之后变成未平衡的原始声像,直到宿主重新调用 Output;之后各轨逐条接回,没轮到的轨暂时无声(KI-6)。
 - **齐唱 / 加倍段落的平衡估算有偏差**:几条轨唱同一句、声音高度相似时,合起来往往比分析预想的更响(KI-9)。
 - **SCVB Output 不向 DAW 报告延迟**,对齐靠时间线寻址;不要用延迟补偿(PDC)去「修正」它(九条规则第 8 条)。
@@ -182,8 +209,10 @@ macOS(Apple Silicon):本地编译、测试与打包见 [docs/build-macos.md](doc
 
 本仓源码采用 [GPL-3.0-or-later](LICENSE)。发布的 `.vst3` 二进制里还编进了只按 GPLv3 授权和按 AGPLv3 授权的组件,所以二进制整体按 GPLv3 分发(说明见 THIRD-PARTY-NOTICES.md)。编进插件的第三方组件(JUCE、VST3 SDK、JUCE 编进来的各个库、WebView2 loader、字体)及其许可证见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md),许可证全文在 `LICENSES/`。
 
-## 相关项目
+## Synchain 的其他项目
 
-- [synchain-oss/synchain-bridge](https://github.com/synchain-oss/synchain-bridge) —— 把 DAW 音频桥接到浏览器的 VST3 插件
-- [synchain-oss/synchain-cli](https://github.com/synchain-oss/synchain-cli) —— `@synchain/cli` 命令行客户端
-- [synchain.ca](https://synchain.ca) —— 项目官网
+SCVB 是由 [Synchain](https://www.synchain.cn/zh) 主导的开源插件项目。如果它帮你省下了时间,欢迎来看看我们的其他产品,也欢迎把它推荐给你的朋友和同事。
+
+- [SCVB 的官网页面](https://www.synchain.cn/zh/scvb)
+- [Synchain Bridge](https://github.com/synchain-oss/synchain-bridge):把 DAW 里的音频实时接进浏览器的插件
+- [Miciri](https://github.com/synchain-oss/miciri):检查人声录音设置的插件(开发中)
