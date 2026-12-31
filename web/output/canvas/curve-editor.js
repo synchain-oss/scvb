@@ -1851,35 +1851,45 @@ export function createCurveEditor(opts) {
     }
 
     /**
-     * 三种形状里工具条最大能有多宽、多高。定位按它算,不按此刻这种形状算:换形状会增减按钮组,
+     * 三种形状里工具条最大能有多宽。定位按它算,不按此刻这种形状算:换形状会增减按钮组,
      * 按此刻的宽度夹,靠右时整条会横着挪开,连点两下的第二下就落到别的按钮或画布上。
-     * 在一份看不见的副本上量,不去动用户正按着的那份。量过的留着,语言或此刻的宽度变了才重量。
+     * 在一份看不见的副本上量,不去动用户正按着的那份。量过的留着,语言、卡片宽或此刻的宽度变了才重量。
      */
     let _barSize = null;
     function widestBar() {
         const { bar } = _toolbar;
         const lang = document.documentElement.lang;
         const w = bar.offsetWidth;
-        if (_barSize && _barSize.lang === lang && _barSize.seen.has(w))
-            return _barSize;
+        const cardW = card.clientWidth;
+        if (
+            _barSize &&
+            _barSize.lang === lang &&
+            _barSize.cardW === cardW &&
+            _barSize.seen.has(w)
+        )
+            return _barSize.w;
         const probe = bar.cloneNode(true);
         probe.style.visibility = "hidden";
         const slope = probe.querySelector("[data-curve-slope-group]");
         const q = probe.querySelector(".curve-toolbar__q");
         const side = probe.querySelector("[data-curve-side-group]");
         bar.after(probe);
-        const size = { lang, w, h: bar.offsetHeight, seen: new Set([w]) };
+        const size = {
+            lang,
+            cardW,
+            w,
+            seen: new Set([w]),
+        };
         for (const shape of SHAPES) {
             side.hidden = shape === "bell";
             slope.hidden = shape !== "cut";
             q.hidden = shape === "cut";
             size.seen.add(probe.offsetWidth);
             size.w = Math.max(size.w, probe.offsetWidth);
-            size.h = Math.max(size.h, probe.offsetHeight);
         }
         probe.remove();
         _barSize = size;
-        return size;
+        return size.w;
     }
 
     /**
@@ -1893,13 +1903,12 @@ export function createCurveEditor(opts) {
         if (local.dragMoved) return; // 拖动中不挪,松手后再定位
         const plot = canvas.parentElement;
         if (!plot || !(bar.offsetWidth > 0)) return; // 页签没显示时量不到
-        const size = widestBar();
         const at = toolbarPlace(pt, {
             cardW: card.clientWidth,
             plotTop: plot.offsetTop,
             plotH: plot.offsetHeight,
-            barW: size.w,
-            barH: size.h,
+            barW: widestBar(),
+            barH: bar.offsetHeight,
         });
         bar.style.left = at.left.toFixed(1) + "px";
         bar.style.top = at.top.toFixed(1) + "px";
@@ -1961,9 +1970,6 @@ export function createCurveEditor(opts) {
         }
         if (local.selected >= (local.dragPoints || points()).length)
             local.selected = -1;
-        // 工具条跟着点表走,撤销 / 重做 / 换版本之后也不例外:这些路径只会走到这里。
-        syncToolbar();
-        draw();
         if (_toolbar) {
             for (const b of _toolbar.bar.querySelectorAll(
                 "[data-curve-shape]",
@@ -2025,6 +2031,10 @@ export function createCurveEditor(opts) {
                     getT()["curve.deleteLabel"] || "Delete",
                 );
         }
+        // 工具条跟着点表走,撤销 / 重做 / 换版本之后也不例外:这些路径只会走到这里。
+        // 放在上面刷完按钮文字之后:定位要量宽度,量到的得是这种语言的字。
+        syncToolbar();
+        draw();
     }
 
     return {
