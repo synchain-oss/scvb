@@ -542,11 +542,30 @@ async function pick(angle, db) {
     check(await ensureHit(pt), `前提:(${angle}°, ${db} dB) 处命中画布`);
     await clickAt(pt);
 }
-const setLang = (lang) =>
-    evaluate(
+/**
+ * 换语言,等这一次的状态回声到了才算换完。回声晚一拍才到,不等就接着换的话,前一次的会把页面短暂带回旧语言,
+ * 工具条跟着重新定位,刚量好的坐标就点空了(CI 上红过)。
+ */
+async function setLang(lang) {
+    await evaluate(`(() => {
+        const mock = window.__SCVB_PREVIEW_MOCK__;
+        window.__langEcho = "";
+        if (window.__langEchoOf === mock) return;
+        window.__langEchoOf = mock;
+        mock.addEventListener("scvb.state", (s) => {
+            if (s.ui && s.ui.language) window.__langEcho = s.ui.language;
+        });
+    })()`);
+    const set = await evaluate(
         IN(`gb("header-lang-${lang}").click();
             return d.documentElement.lang === "${lang}";`),
     );
+    return (
+        set &&
+        (await waitFor(`window.__langEcho === "${lang}"`, 5000)) &&
+        (await evaluate(IN(`return d.documentElement.lang === "${lang}";`)))
+    );
+}
 /** 壳页扮宿主改缩放档位(窗口 = 设计盒 × 档位),等页面倍率跟上、画布稳住。 */
 async function setZoom(f) {
     await evaluate(`window.__SCVB_PREVIEW_MOCK__.setUiScale(${f}), true`);
