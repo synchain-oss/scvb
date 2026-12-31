@@ -382,7 +382,8 @@ private:
     int64_t framesSinceGen_ = 0; // 本代首次观测以来读方读过的帧数
     LeadStat leadCur_{};
     // 本代相邻两次观测之间写头的最大前进量。两种步子不量,它们是读方没看见的整段,不是写方一次写的:读方漏读过的;读方
-    // 跳变、那一步又超过半圈环的。在途保护(inflightGuard)就靠它。
+    // 跳变、那一步又超过半圈环的。在途保护(inflightGuard)就靠它。读方跳变、不到半圈的照量:宿主停调 Output 5 秒再恢复,
+    // 这一代的最大步长就约为 5 秒,带进下一代可能多丢一块,不会读错。
     int64_t stepMaxCur_ = 0;
     int64_t stepMinCur_ = 0; // [A-13] ……最小前进量(只算动了的;与 stepMaxCur_ 同时有值)
 

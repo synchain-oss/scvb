@@ -2941,7 +2941,7 @@ TEST_CASE("ShmRingMixSource 漏读超过一圈环再回来,第一块就读得到
         return good;
     };
     REQUIRE(play(200, true) == 200);
-    play(awayMs * 48 / kN, false);
+    play(awayMs * 48 / kN, false); // 环按 48 kHz(RingFixture),每毫秒 48 个样本
     readerEpoch += readerJumps ? 1u : 0u;
     CHECK(play(500, true) == 500);
     CHECK(src.gapCount() == 0u);
@@ -2960,7 +2960,7 @@ TEST_CASE("ShmRingMixSource 写方领先一秒,停调 Output 不到一圈环再�
 {
     constexpr int kN = 512;
     constexpr int64_t kLead = 48000;
-    constexpr int kAway = 937; // 10 秒,多于半圈环、少于一圈
+    constexpr int kAway = 937; // 约 10 秒,多于半圈环、少于一圈
     RingFixture f(scvb::kDefaultRingFrames, 2);
     f.header.epoch.store(1, std::memory_order_release);
     ShmRingMixSource src;
