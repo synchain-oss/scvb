@@ -20284,8 +20284,10 @@ TEST_CASE("HOST:块长一直在变的宿主,起播第 0 个样本就是混音", 
 }
 
 // 停着时两边对得齐,起播第一块 Output 的位置才比 Input 早一截(延迟补偿只在播放时加上):这一截环里是上一次播放的(素材取
-// 负)。平时量到的领先里不能含着块长:宿主块分段渲染、或者起播的块比平时短,早的那一截就被放过去了。
-// 反向 = 量「写头超出块首多少」⇒ 三格不是对照的都红:第一块就换成了混音,里面有上一次的内容。
+// 负)。平时量到的领先里不能含着块长:宿主块分段渲染、或者起播的块比平时短,早的那一截就被放过去了。平时领先几块的宿主,
+// 起播的块比平时长也一样。
+// 反向 = 只比「写头超出块首多少」⇒ 起播块变短的两格红:第一块就换成了混音,里面有上一次的内容(剩下的长度再重复算一次 ⇒
+// 分段渲染那格也红)。只比「超出块尾多少」⇒ 最后一格红。
 TEST_CASE("HOST:起播时 Output 的位置才早一截,不先接,旧内容一个样本都不出来", "[host][earlystart]")
 {
     struct Cell
@@ -20295,17 +20297,28 @@ TEST_CASE("HOST:起播时 Output 的位置才早一截,不先接,旧内容一个
         int first; // 起播第一块
         int then;
         int early;
+        int lead; // 平时各轨领先几块
     };
     // 一、三是对照:平时量到的领先正好等于这一块,本来就挡得住。
-    const Cell cell =
-        GENERATE(Cell{1300, 1300, 1300, 1300, 700}, Cell{512, 1300, 1300, 1300, 700}, Cell{1024, 256, 256, 256, 600},
-                 Cell{1024, 1024, 256, 256, 600}, Cell{2048, 2048, 64, 2048, 300});
+    const Cell cell = GENERATE(Cell{1300, 1300, 1300, 1300, 700, 0}, Cell{512, 1300, 1300, 1300, 700, 0},
+                               Cell{1024, 256, 256, 256, 600, 0}, Cell{1024, 1024, 256, 256, 600, 0},
+                               Cell{2048, 2048, 64, 2048, 300, 0}, Cell{2048, 512, 2048, 2048, 600, 3});
     INFO("prepare " << cell.prepared << ",平时 " << cell.usual << ",起播 " << cell.first << " / " << cell.then << ",早 "
-                    << cell.early);
+                    << cell.early << ",平时领先 " << cell.lead << " 块");
+    const auto setup = [](EarlyRig& r) { r.setPans(kEarlyPans); };
+    const ExportLevel gain = offlineGain(kSr, kBlock, setup);
     EarlyRig r(kSr, cell.usual, cell.prepared);
-    r.setPans(kEarlyPans);
+    setup(r);
     r.startAt(480000, -1.0f);
-    r.playUntilHandedBack(1.0, [] {});
+    if (cell.lead > 0)
+    {
+        AheadPlayer before{r, 480000, {cell.lead, cell.lead, cell.lead, cell.lead}};
+        before.settle(gain);
+    }
+    else
+    {
+        r.playUntilHandedBack(1.0, [] {});
+    }
     const std::int64_t end = r.ph.timeSamples;
     r.parkInPassthrough();
     r.factor = 0.0f;
