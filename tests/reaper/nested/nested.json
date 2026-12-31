@@ -5483,6 +5483,8 @@
       "mode": "online",
       "timeoutSec": 240,
       "args": [
+        "--settle",
+        "8000",
         "--ops",
         "setbypass:TOP:0:1",
         "--compare",
@@ -5501,6 +5503,8 @@
       "mode": "online",
       "timeoutSec": 240,
       "args": [
+        "--settle",
+        "8000",
         "--ops",
         "setbypass:GA:0:1",
         "--compare",

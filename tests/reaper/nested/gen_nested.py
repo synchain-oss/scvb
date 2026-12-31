@@ -431,8 +431,9 @@ SCENARIOS = [
     w("w3-byp-oa", "nest-pos", ops="setbypass:GA:0:1", compare="r-ref-pos", maxdiff=LOOSE, rms=(-1.46, 1.46)),
     w("w3-byp-ha", "nest-pos", ops="setbypass:GA:1:1", compare="r-ref-pos", maxdiff=LOOSE, rms=(-8.45, -2.22)),
     w("w3-byp-va1", "nest-pos", ops="setbypass:VA1:0:1", compare="r-ref-pos", maxdiff=LOOSE, rms=(-2.42, -0.97)),
-    w("w3-byp-oh-online", "nest-pos", mode="online", ops="setbypass:TOP:0:1", compare="r-ref-pos", maxdiff=LOOSE, maxtail=STRICT),
-    w("w3-byp-oa-online", "nest-pos", mode="online", ops="setbypass:GA:0:1", compare="r-ref-pos", maxdiff=LOOSE, rms=(-1.46, 1.46)),
+    # KI-30: REAPER stops calling a bypassed Output, and its Inputs stay muted for up to about 6 s more. Wait that out.
+    w("w3-byp-oh-online", "nest-pos", mode="online", settle=8000, ops="setbypass:TOP:0:1", compare="r-ref-pos", maxdiff=LOOSE, maxtail=STRICT),
+    w("w3-byp-oa-online", "nest-pos", mode="online", settle=8000, ops="setbypass:GA:0:1", compare="r-ref-pos", maxdiff=LOOSE, rms=(-1.46, 1.46)),
     w("w3-byp-ha-online", "nest-pos", mode="online", ops="setbypass:GA:1:1", compare="r-ref-pos", maxdiff=LOOSE, rms=(-8.45, -2.22)),
     w("w3-byp-va1-online", "nest-pos", mode="online", ops="setbypass:VA1:0:1", compare="r-ref-pos", maxdiff=LOOSE, rms=(-2.42, -0.97)),
     # An upper Output that has positions: bypassed, it stops applying them, as if it had never placed the groups.

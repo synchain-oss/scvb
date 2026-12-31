@@ -2165,6 +2165,10 @@
                 transform: translate(-50%, calc(-50% - 18px));
                 font-size: var(--fs-115);
                 color: var(--txt-dark-4);
+                /* 盖在画布上:不接鼠标,双击落在字上也照样加点,不会选中文字 */
+                pointer-events: none;
+                -webkit-user-select: none;
+                user-select: none;
             }
             [data-gb="master-pancurve"][data-empty="0"] .curve-empty {
                 display: none;
@@ -2172,11 +2176,15 @@
 
             /* ---- ④ 曲线编辑器(T34):浮条工具条 / 提示 / 画布焦点 / 叠加线图例 ----
                设计稿 L505-520(curveHandles/curveSel 深色玻璃浮条);同族组件,复用稿内配方。 */
+            /* left / top 由 curve-editor.js 的 placeToolbar() 按实际宽高写。宽度取内容宽,不随 left 变;
+               比卡片还宽时才折行(左右各留 10px,同 TOOLBAR_EDGE),按钮不会跑到卡片外面。 */
             .curve-toolbar {
                 position: absolute;
                 z-index: 4;
-                top: 16px;
+                width: max-content;
+                max-width: calc(100% - 20px);
                 display: flex;
+                flex-wrap: wrap;
                 align-items: center;
                 gap: 6px;
                 padding: 6px 8px;
@@ -2238,6 +2246,7 @@
                 cursor: pointer;
             }
             .curve-toolbar__q-read {
+                min-width: 4ch; /* 「10.0」的宽:拨到 10 时工具条不变宽,滑杆不会在手底下挪开 */
                 font-family: var(--ff-mono);
                 font-size: var(--fs-95);
                 color: var(--txt-dark-1);
@@ -2302,9 +2311,15 @@
                 font-size: var(--fs-95);
                 white-space: nowrap;
                 box-shadow: 0 8px 22px rgba(14, 10, 22, 0.4);
+                pointer-events: none; /* 盖住画布一角,不接鼠标 */
             }
             .curve-toast[hidden] {
                 display: none;
+            }
+            /* 工具条在底边时提示改到上面,不盖住按钮 */
+            .curve-toolbar[data-at="bottom"]:not([hidden]) ~ .curve-toast {
+                top: 10px;
+                bottom: auto;
             }
             /* 画布键盘焦点(role=application + tabindex=0,选中点可用方向键/Delete) */
             [data-gb="master-pancurve-canvas"]:focus-visible {
