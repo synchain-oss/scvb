@@ -8,21 +8,49 @@
 
 # SCVB — Synchain Vocal Balancer
 
-> Automatic pan and level balancing across a multi-singer vocal arrangement, as a pair of VST3 plugins.
+> Balance the pan and volume of all your vocal tracks together, and get the result as ordinary automation in your DAW.
 
-<p align="center"><img src="docs/images/readme/hero-en.jpg" alt="SCVB analyses all your vocal tracks together, works out a pan and a volume curve for each one, and writes them into your DAW as automation" width="100%"></p>
+<p align="center"><img src="docs/images/readme/hero-en.webp" alt="SCVB analyses all your vocal tracks together, works out a pan and a volume curve for each one, and writes them into your DAW as automation" width="100%"></p>
+<p align="center"><sub>Illustration. The two windows are SCVB Output and SCVB Monitor with demo data.</sub></p>
 
-SCVB is an open-source plugin project led by [Synchain](https://synchain.ca) — source and documentation are fully public, and you are welcome to use, modify, and redistribute it under the terms of the [GPL-3.0-or-later](LICENSE). If it saves you some time, come have a look at what else we make at [synchain.ca](https://synchain.ca); and if you like working with it, telling a friend or a colleague about Synchain is the best support we could ask for.
+A song with many singers or many harmony parts needs pan and volume automation on every vocal track, and drawing it by hand takes hours of repetitive work. SCVB does the first pass for you: it analyses all the vocal tracks together and gives each one a pan curve and a volume curve.
 
-> **Status: pre-release (rc).** Pre-release builds are on the [Releases page](https://github.com/synchain-oss/scvb/releases). Features and the interface may still change before the first stable release; known limitations are listed in [KNOWN_ISSUES](docs/KNOWN_ISSUES.md).
+[Website](https://www.synchain.ca/scvb) · [Download](https://github.com/synchain-oss/scvb/releases) · [Quick start](#quick-start) · [Watch the film (1:56)](https://youtu.be/UAdmkDHr_wI)
 
-## What it does
+> **Status: pre-release (beta).** Today you can download the Windows build (VST3) from the [Releases page](https://github.com/synchain-oss/scvb/releases). The macOS build for Apple Silicon (VST3 and Audio Unit) is a beta still in testing, and there is no Mac file on Releases yet. This page already describes the next beta, so a few details are newer than the latest download. Features and the interface may still change before the first stable release; known limitations are listed in [KNOWN_ISSUES](docs/KNOWN_ISSUES.md).
 
-Mixing engineers routinely spend hours drawing volume and pan automation across dozens of tracks of lead and backing vocals from different singers: keeping the voices from crowding the same spot in the stereo image, or making sure passages from different singers sit at a consistent perceived loudness. It is time-consuming and demanding work, mostly tedious and highly repetitive — and a meaningful way to aggravate the repetitive strain injuries that come with the job.
+## Why SCVB
 
-SCVB exists to solve exactly that and give you those hours back: it captures every vocal track, analyses them together, and gives each one a pan curve and a level curve, so the parts sit apart from one another instead of competing for the same spot, and so loudness stays close to consistent from passage to passage.
+- **Every voice gets its own place.** All tracks are analysed together, so the parts sit apart from one another and loudness stays close to even from passage to passage.
+- **Three steps for a whole song.** Play it once, click once, then play it again with your DAW in Latch or Write. Each vocal track now has its pan and volume as automation.
+- **You keep the last word.** What lands in your DAW is ordinary automation, up to 30 lanes (15 tracks, pan and volume each). You fine-tune it by hand, in the print-first, tune-later way known from Waves' Vocal Rider.
+- **Your edits stay.** A segment you edited by hand is left alone by the next analysis. A locked segment stays even when you choose "Re-identify (incl. edited)".
+- **Free, open source and offline.** The licence is [GPL-3.0-or-later](LICENSE). SCVB does not use the network and has no account, update check or usage statistics. Capture stores loudness features and no audio.
+- **Room for real arrangements.** Up to 15 vocal tracks per group, 8 independent groups (A–H), and 2 version slots to compare.
+
+<p align="center"><img src="docs/images/readme/pan-spread-en.gif" alt="Fifteen voices start as one clump in the centre, then move to their own places between left and right" width="720"></p>
+<p align="center"><sub>Before and after SCVB: 15 voices move from one spot to their own places. Illustration; pan positions come from a real project, volume is made up.</sub></p>
+
+## How it works
+
+Put **SCVB Input** on every vocal track and **SCVB Output** on the vocal bus. Then it takes three steps:
 
 <p align="center"><img src="docs/images/readme/how-it-works-en.jpg" alt="How it works: 01 Capture, play the song once; 02 Analyze, one click; 03 Write, play it again with the DAW in Latch or Write" width="100%"></p>
+<p align="center"><sub>Illustration of the three steps.</sub></p>
+
+1. **Capture.** Switch Capture on and play the song once.
+2. **Analyse.** Click the **Analyze** button once.
+3. **Write.** Put your DAW in Latch or Write, switch Output on and confirm, then play the song again.
+
+<p align="center"><img src="docs/images/readme/automation-write-en.gif" alt="A DAW automation window in Latch mode: the pan lane and the volume lane of three vocal tracks are drawn as the playhead moves" width="720"></p>
+<p align="center"><sub>SCVB writes a pan lane and a volume lane for each track while the song plays. Illustration, not a DAW recording.</sub></p>
+
+The full set-up, and the rules you have to follow, are in [Quick start](#quick-start).
+
+<p align="center"><a href="https://youtu.be/UAdmkDHr_wI"><img src="docs/images/readme/video-thumb-en.webp" alt="Cover of the SCVB film, with a play button and the line: Watch on YouTube, 1:56" width="560"></a></p>
+<p align="center"><sub>Watch the SCVB film on YouTube (1:56). It is an animation, not a screen recording, and its end card shows an earlier version.</sub></p>
+
+## The plugins
 
 **Two plugins, one system.** **SCVB Input** sits on each vocal track and captures it; **SCVB Output** sits on the vocal bus, where it analyses, balances, sums, and replaces the bus input. A third, optional plugin, **SCVB Monitor**, is a read-only window for watching a whole group's pan and level movement. The interface is described tab by tab in the [User Guide](docs/USER_GUIDE.md).
 
@@ -37,11 +65,9 @@ SCVB exists to solve exactly that and give you those hours back: it captures eve
   </tr>
 </table>
 
-<sub>Illustrative screens with demo data.</sub>
+<sub>Illustrative screens with demo data, drawn from the interface of the next beta.</sub>
 
-Not sold on what the engine came up with, or want it arranged differently? No problem. Much like the workflow around Waves' Vocal Rider — print first, then tune by hand — you can use the automation-write feature to print the engine's analysis into your host as automation, then fine-tune from there by hand — starting from a finished pass rather than a blank one should still save you a lot of time.
-
-Up to 15 vocal tracks per group, 8 independent groups (A–H), 2 version slots. The automation parameter surface is frozen at 123 declared (124 host-visible); everything else lives in state.
+The automation parameter surface is frozen at 123 declared (124 host-visible); everything else lives in state.
 
 ## Requirements
 
@@ -56,7 +82,7 @@ Up to 15 vocal tracks per group, 8 independent groups (A–H), 2 version slots. 
 - A Mac with Apple Silicon (M1 or later), macOS 11 Big Sur or later. Intel Macs are not supported
 - The host must run natively on Apple Silicon: the plugins contain arm64 code only, so a host running under Rosetta does not list them
 - A VST3 or Audio Unit host. GarageBand is not supported. Logic Pro loads Audio Units only
-- The editor UI uses the system WebKit (Safari 15.4 or later). All window scale presets are available and SCVB Output opens at 80% by default; scaling uses WebKit's native page zoom and is not yet confirmed in a real host (see [KI-16](docs/KNOWN_ISSUES.md))
+- The editor UI uses the system WebKit (Safari 15.4 or later). All window scale presets are available and SCVB Output opens at 80% by default; scaling uses WebKit's native page zoom. In one test run in LUNA 3.1.4 (Audio Unit, on a test build), SCVB Output at 65% and 80% and SCVB Input at 125% switched correctly; SCVB Input below 100% and SCVB Monitor were not tested (see [KI-16](docs/KNOWN_ISSUES.md)). That was one run on a test build and the macOS acceptance is not finished, so the table below still lists LUNA as pending verification
 - The macOS build is a **beta** and has **no Apple developer signature and is not notarized**: after copying the plugins you have to clear the quarantine flag with `xattr` (see Install)
 
 ## Supported DAWs
@@ -79,7 +105,7 @@ Transcribed from [docs/DAW_COMPATIBILITY.md](docs/DAW_COMPATIBILITY.md) §4, whi
 
 ## Install
 
-Pre-release (rc) builds, and later the stable releases, are published on this repository's [Releases page](https://github.com/synchain-oss/scvb/releases); you can also build from source yourself (below).
+Pre-release (beta) builds, and later the stable releases, are published on this repository's [Releases page](https://github.com/synchain-oss/scvb/releases); you can also build from source yourself (below).
 
 ### Windows
 
@@ -157,6 +183,7 @@ These are accepted v1 limitations; the matching entries in [KNOWN_ISSUES](docs/K
 - **Do not render a vocal track with SCVB Input on it by itself**: rendering one vocal track in place (Render in Place), freezing it (Freeze) or exporting it alone gives you a silent file, and choosing "replace the original audio" swaps your source recording for that silence. Export the vocal bus as a whole (KI-4).
 - **The DAW's faders have no effect on SCVB's output, and mute and solo depend on the host**: in Cubase neither has any effect; in REAPER, mute removes the track, and solo has no effect in real time but applies when exporting. To take a track out of SCVB's output, turn off that track's "ON" switch on the Output's Tracks page (KI-8).
 - **One project using SCVB open at a time on the same computer**; if you really need two open, give them different groups (KI-5).
+- **In LUNA on macOS (beta), an offline export starts with about 0.8 s of unprocessed vocals**; tick **Real-Time** when you export (KI-29).
 - **When the host stops calling the Output** (a deactivated device in Ableton Live, FL Studio's smart disable, and similar), the vocals go silent for about 5.5 seconds and then play as the raw, unbalanced image until the host calls the Output again; the tracks then rejoin one at a time, so a track not yet reached stays silent for a moment (KI-6).
 - **Balance estimates are off in unison / doubled passages**: when several tracks sing the same line with very similar sound, they usually add up louder than the analysis expects (KI-9).
 - **SCVB Output reports no latency to the DAW**; alignment is done by timeline addressing, so do not try to "fix" it with latency compensation (PDC) (hard rule 8).
@@ -182,8 +209,10 @@ The nine hard rules have a **single source of truth**: the `## 硬约束` sectio
 
 The source code in this repository is [GPL-3.0-or-later](LICENSE). The released `.vst3` binaries also contain GPLv3-only and AGPLv3 components, so they are distributed under GPLv3 as a whole (details in THIRD-PARTY-NOTICES.md). Third-party components built into the plugins (JUCE, the VST3 SDK, the libraries JUCE compiles in, the WebView2 loader, fonts) and their licences are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); full licence texts are in `LICENSES/`.
 
-## Related projects
+## More from Synchain
 
-- [synchain-oss/synchain-bridge](https://github.com/synchain-oss/synchain-bridge) — VST3 plugin bridging DAW audio into the browser
-- [synchain-oss/synchain-cli](https://github.com/synchain-oss/synchain-cli) — `@synchain/cli` command-line client
-- [synchain.ca](https://synchain.ca) — project website
+SCVB is an open-source plugin project led by [Synchain](https://www.synchain.ca/). If it saves you some time, come and see what else we make, and tell a friend or a colleague about it.
+
+- [SCVB on the Synchain website](https://www.synchain.ca/scvb)
+- [Synchain Bridge](https://github.com/synchain-oss/synchain-bridge): a DAW plugin that streams your DAW audio to Synchain in the browser
+- [Miciri](https://github.com/synchain-oss/miciri): a plugin that checks your vocal recording setup (in development)
