@@ -6041,6 +6041,7 @@ struct EarlyStartFixture
     std::unique_ptr<InputSession> b;
     std::unique_ptr<OutputSession> out;
     std::uint64_t now = 1000;
+    int n = kN; // Output 的块长;写方一块恒是 kN
     u32 enabled = ~0u;
     u32 readerEpoch = 1;
     std::int64_t readerNext = -1;
@@ -6112,19 +6113,19 @@ struct EarlyStartFixture
         {
             ++readerEpoch;
         }
-        readerNext = t0 + kN;
+        readerNext = t0 + n;
         out->noteBlockTransport(playing, haveTime ? t0 : -1);
         OutputSession::EarlyStartBlock b1;
         b1.playing = playing;
         b1.haveTime = haveTime;
         b1.t0 = t0;
-        b1.total = kN;
-        b1.span = kN;
+        b1.total = n;
+        b1.span = n;
         b1.enabled = enabled;
         out->noteEarlyStart(b1);
         return out->realtimeInject().early;
     }
-    bool read(u32 channel, std::int64_t t0) { return out->mixSource(channel).read(t0, pcm.data(), kN, readerEpoch); }
+    bool read(u32 channel, std::int64_t t0) { return out->mixSource(channel).read(t0, pcm.data(), n, readerEpoch); }
     // 整一块:候选整组读齐了就换。返回这一块先接着的轨。
     u32 block(bool playing, std::int64_t t0)
     {
@@ -6835,6 +6836,55 @@ TEST_CASE("先接:换了代、写头还没动,不算写到", "[output][session][
     f.write(*f.a, kFrom, 2);
     f.write(*f.b, kFrom, 2);
     CHECK(f.block(true, kFrom + kN) == EarlyStartFixture::kBits);
+}
+
+// Input 的块比 Output 长(LUNA 没开监听的轨固定按 512 跑,Output 按缓冲设置跑):停着时写头总在 Output 那一块的尾后面,只认
+// 一块。从停着的位置起播,Input 第一块写完,写头和停着时一样,看不出写没写;这时接上的话,下一个 Input 块一到写头就越过了
+// Output 这一小块的尾,锚被撤掉,整整一个 Input 块读不到。等写头动了再接。
+// 反向 = 写头正好在块尾就算写到了,不管是不是只认一块 ⇒ 第一节第四块就接上,之后断一个 Input 块。
+TEST_CASE("先接:Input 的块比 Output 长、从停着的位置起播,写头动了才接,接上不断", "[output][session][earlystart]")
+{
+    using scvb::diag::EarlyWhy;
+    constexpr int kN = EarlyStartFixture::kN;
+    constexpr int kSmall = 128;
+    constexpr int kParts = kN / kSmall;
+    EarlyStartFixture f;
+    f.n = kSmall;
+    for (int i = 0; i < 2 * kParts; ++i)
+    {
+        if (i % kParts == 0)
+        {
+            f.writeBoth(EarlyStartFixture::kParked);
+        }
+        f.block(false, EarlyStartFixture::kParked);
+    }
+    std::int64_t from = EarlyStartFixture::kParked;
+    int takenAt = 2 * kParts - 1; // 第几小块接上
+    SECTION("从停着的位置起播") {}
+    SECTION("从别处起播:写头和停着时不一样,第一个 Input 块的最后一小块就接上")
+    {
+        from = EarlyStartFixture::kFrom;
+        takenAt = kParts - 1;
+    }
+    for (int i = 0; i < 8 * kParts; ++i)
+    {
+        const std::int64_t t = from + static_cast<std::int64_t>(i) * kSmall;
+        if (i == 0)
+        {
+            f.startWriters(from);
+        }
+        else if (i % kParts == 0)
+        {
+            f.writeBoth(t);
+        }
+        const u32 early = f.block(true, t);
+        INFO("第 " << i << " 小块:" << scvb::diag::earlyWhyText(f.out->earlyWhy()));
+        CHECK(early == (i >= takenAt ? EarlyStartFixture::kBits : 0u));
+        if (i < takenAt)
+        {
+            CHECK(f.out->earlyWhy() == whyCode(i % kParts == kParts - 1 ? EarlyWhy::kBehind : EarlyWhy::kOffset, 1));
+        }
+    }
 }
 
 // 只读观察实例没有槽,从来不先接;[M] 还没判过的也不接。

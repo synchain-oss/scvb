@@ -781,8 +781,8 @@ void OutputSession::noteEarlyStart(const EarlyStartBlock& b) noexcept
     // 写方已经跑在前面的宿主(REAPER 的预先处理)基线可能就取到了新的代,或者写头领先太多,同样照旧等 [M]。
     //
     // 证据只说「写方换代之后写过」,没说从哪一帧起写,所以还要看基线那一块两边对不对得齐(写头正好在块尾):对得齐才认平时
-    // 量到的提前量,对不齐一律只认一块。宿主按延迟补偿给 Output 的位置比 Input 早 d 个样本时,平时量到的提前量就是一块加
-    // d,按它放行的话开头 d 个样本是环里的旧内容。
+    // 写头超出块尾多少,对不齐一律只认一块。宿主按延迟补偿给 Output 的位置比 Input 早 d 个样本时,平时就超出 d,按它放行
+    // 的话开头 d 个样本是环里的旧内容。
     // 换代本身也要落在基线之前。位置刚跳到基线那一块、Output 又排在 Input 前面跑的宿主,Output 看到的还是旧的代,Input
     // 随后才换代、写下停着时的那一块;拿它当基线,那一块就会被当成这次起播写的。所以基线那一块写方该换代的话,要已经看到
     // 它换了、写头也到了块尾;不该换代的话,要确实没换(Input 重新 prepare 也会换)。不满足就当没有基线。
@@ -1020,9 +1020,10 @@ u32 OutputSession::earlyStartVerdict(const EarlyStartBlock& b, const EarlyEpochs
             return fail(oneBlock ? EarlyWhy::kOffset : EarlyWhy::kAhead, i + 1);
         }
         // 换了代、写头却还停在起播之前的位置:写方的第一笔还没发布(读写真并发的宿主上才看得见),算还没写到。正好在这一块
-        // 块尾的例外:从停着的位置起播,写完了就是这个样子。放在领先判定之后:两边对不齐的宿主从停着的位置起播,写头也不动,
-        // 那要报对不齐。
-        if (now.head[i] == earlyBase_.head[i] && now.head[i] != b.t0 + b.total)
+        // 块尾的例外:从停着的位置起播,写完了就是这个样子。只认一块的不例外:停着时写头不在块尾,现在在,是 Output 自己走到
+        // 了那里(Input 的块比 Output 长),写头再动就越过块尾、锚被撤掉,接上又断一个 Input 块。放在领先判定之后:两边对不
+        // 齐的宿主从停着的位置起播,写头也不动,那要报对不齐。
+        if (now.head[i] == earlyBase_.head[i] && (oneBlock || now.head[i] != b.t0 + b.total))
         {
             return fail(EarlyWhy::kBehind, i + 1);
         }

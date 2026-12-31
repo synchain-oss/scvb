@@ -249,10 +249,12 @@ public:
     //  · 写方这次起播写过没有,由 OutputSession 拿起播之前那一块的代来比,通过了才打开。所以这里没有「窗口打开后换过代」
     //    那道门 —— 那道门在一次起播里关了再开就会一直读不到。
     //  · 读写两方在同一块跳变时,写头没确认、中间隔了没见过的代(从停着的位置后面起播,写方一次就加 2)也可以下锚;换来
-    //    的条件是写头领先读方不超过 max(量到的提前量, 本段长) + 这一宿主块后面剩的长度。没量过提前量时就是一块,不是
-    //    一个环长。写方已经领先好几块(REAPER 起播时的预先处理)就锚不上,照旧等 [M]。读到第一块之后这条放宽就收回。
+    //    的条件是写头超出读方这一宿主块的尾不多于平时量到的那么多。没量过就是 0(只能正好写到块尾),不是一个环长。量的
+    //    不是「超出块首多少」:那里面含着当时的块长,块长一变、宿主块分段读,锁步的宿主也像是平时就领先一截,起播时读方
+    //    比写方早起的那一截(环里是旧的)就被放过去了。写方已经领先好几块(REAPER 起播时的预先处理)就锚不上,照旧等
+    //    [M]。读到第一块之后这条放宽就收回。
     //  · blockOnly = 没有证据说两方的位置对得齐:停着时写头不在 Output 那一块的块尾,或者写方说自己是从停着的位置后面起
-    //    的、Output 却不是。这时不认量到的提前量,只认一块。离线时量到的提前量不是上界,一律不认(见 earlyLeadRef)。
+    //    的、Output 却不是。这时不认平时超出多少,只认一块。离线时量到的不是上界,一律不认(见 earlyOverRef)。
     //  · 这样下的锚,写头往前走多远都不撤,只有往回走才撤:下锚时写头一般就是写方这次写的,从锚起一路连着写。例外是换了
     //    代、第一笔还没发布,看到的还是起播之前的写头(oldHead)。两方对得齐时写方也从锚这里起写,仍然不用撤;blockOnly 时
     //    写方可能从更后面起,所以写头第一次动时再核一次:只能到读方这一宿主块的尾,多了就撤。
@@ -316,6 +318,7 @@ private:
     {
         int64_t hi = 0; // max(写头 − t0):提前量上界(含读方块长)
         int64_t lo = 0; // min(写头 − (t0+n)):≤ 0 = 写方与读方锁步(写头曾恰在读方块尾)
+        int64_t over = 0; // max(写头 − 读方这一宿主块的尾, 0):不含块长,只给先接用(见 setEarlyStart)
         int64_t samples = 0;
         bool unbounded = false; // 里面有离线时量的(见 setLeadUnbounded),不能当上界
     };
@@ -377,7 +380,7 @@ private:
     int64_t unreadGrace(int64_t n, u32 sampleRate) const noexcept;
     int64_t leadHiRef() const noexcept; // 实测提前量上界(没量到过 → -1)
     int64_t anchorLeadRef() const noexcept; // 下锚 / 撤锚用的提前量上界,见 setLeadUnbounded
-    int64_t earlyLeadRef(bool newGen) const noexcept; // 先接用的提前量上界:离线时量到的不算(-1 = 没有)
+    int64_t earlyOverRef(bool newGen) const noexcept; // 先接用:平时写头超出块尾多少(没量过、离线时量的 → 0)
     // 起播那几块不拿来量提前量和步长,读失败也不计,见 setStartWindow / setEarlyStart。
     bool startQuiet() const noexcept { return startWindow_ || earlyStart_; }
     // 新一代在被首次观测前可能已写的跨度上界(prevN = 上一次 read() 的块长)。

@@ -163,14 +163,14 @@ int64_t ShmRingMixSource::leadHiRef() const noexcept
     return leadCur_.samples > 0 ? leadCur_.hi : -1;
 }
 
-int64_t ShmRingMixSource::earlyLeadRef(bool newGen) const noexcept
+int64_t ShmRingMixSource::earlyOverRef(bool newGen) const noexcept
 {
     // 取的是 read() 换代之后 leadHiRef 会用的那一份:newGen = 写方已经换代、读方还没看到,本代的测量到 newGeneration 才
     // 收尾。
     // 离线时照样量提前量(宽限和上一代窗要用),跨代、跨重绑都留着,导出完第一次实时起播取到的可能就是它。写方那时可以一口
     // 气领先任意多块,认它等于没有上界。
     const LeadStat& s = leadPrev_.samples > 0 && !(newGen && leadCur_.samples > 0) ? leadPrev_ : leadCur_;
-    return s.samples > 0 && !s.unbounded ? s.hi : -1;
+    return s.samples > 0 && !s.unbounded ? s.over : 0;
 }
 
 ShmRingMixSource::EarlyHead ShmRingMixSource::earlyHead(int64_t t0, int n, int64_t hostBlockEnd,
@@ -187,9 +187,8 @@ ShmRingMixSource::EarlyHead ShmRingMixSource::earlyHead(int64_t t0, int n, int64
     {
         return EarlyHead::kBehind;
     }
-    const int64_t lead = blockOnly ? 0 : earlyLeadRef(/*newGen=*/e != gen_);
-    const int64_t slack = std::max<int64_t>(hostBlockEnd - (t0 + n), 0);
-    return w - t0 <= std::max<int64_t>(lead, n) + slack ? EarlyHead::kReady : EarlyHead::kAhead;
+    const int64_t over = blockOnly ? 0 : earlyOverRef(/*newGen=*/e != gen_);
+    return w - std::max(hostBlockEnd, t0 + n) <= over ? EarlyHead::kReady : EarlyHead::kAhead;
 }
 
 bool ShmRingMixSource::layoutCurrent() const noexcept
@@ -536,11 +535,12 @@ void ShmRingMixSource::tryAnchor(int64_t t0, int64_t w, int n, int64_t slack, in
     const bool syncRule = jumpedAtGenStart_;
     const bool deferredRule = jumpedInGen_ && !jumpedAtGenStart_;
     const bool startSync = startWindow_ && syncRule && genBacklog_ < 2; // 见 setStartWindow(每代只用一次由下面那道门管)
-    // 先接窗口:没量过提前量就按一块算,不退到一个环长;读到第一块之前,同步规则不要求写头已确认、也不怕隔代。
+    // 先接窗口:界是这一宿主块的尾(slack 就是本段之后到那里的长度)加上平时超出的量,不退到一个环长;读到第一块之前,同步
+    // 规则不要求写头已确认、也不怕隔代。
     // 「写方这次起播写过」由 OutputSession 证明过了,见 setEarlyStart。
     const bool earlySync = earlyStart_ && !earlyGot_ && syncRule;
     const int64_t lim = startSync     ? -1
-                        : earlyStart_ ? std::max<int64_t>(earlyBlockOnly_ ? 0 : earlyLeadRef(/*newGen=*/false), n)
+                        : earlyStart_ ? n + (earlyBlockOnly_ ? 0 : earlyOverRef(/*newGen=*/false))
                                       : anchorLeadRef();
     const bool near = t0 <= w && (w - t0) <= (lim >= 0 ? lim : ring) + slack;
     // 锁步 = 上一代里写头从不领先读方超过一块(写方一次产出或读方一块,取大者),且曾恰好停在读方块尾。
@@ -1081,6 +1081,7 @@ bool ShmRingMixSource::read(int64_t t0, float* dst, int n, u64 readerEpoch, int6
         const int64_t past = w - t1;
         leadCur_.hi = leadCur_.samples > 0 ? std::max(leadCur_.hi, ahead) : ahead;
         leadCur_.lo = leadCur_.samples > 0 ? std::min(leadCur_.lo, past) : past;
+        leadCur_.over = std::max(leadCur_.over, w - std::max(t1, hostBlockEnd));
         leadCur_.unbounded = leadCur_.unbounded || leadUnbounded_.load(std::memory_order_relaxed);
         ++leadCur_.samples;
     }

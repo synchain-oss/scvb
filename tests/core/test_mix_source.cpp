@@ -3896,6 +3896,62 @@ TEST_CASE("先接窗口:量过提前量就按它,起点对不上时只认一块"
     CHECK(s.read(kFrom) == !blockOnly);
 }
 
+// 平时领先多少,量的是写头超出读方这一宿主块的尾多少,不是超出块首多少:块首那一种里含着当时的块长,换了块长、宿主块分段
+// 读的时候,锁步的宿主也像是平时就领先一大截,起播时读方比写方早起的那一截(环里是旧的)就被放过去了。
+// 反向 = 量「超出块首多少」⇒ 三节的「早 600」都放行了;一律不认平时的领先 ⇒ 第三节「早 0」红。
+TEST_CASE("先接窗口:平时领先多少不含块长", "[mix][ring][earlystart]")
+{
+    using Head = ShmRingMixSource::EarlyHead;
+    constexpr int64_t kFrom = 100000;
+    StoppedThenPlay s;
+    s.writerJumps();
+    ++s.readerEpoch;
+    std::vector<float> out(static_cast<std::size_t>(2048) * 2);
+    // 写方写完整个宿主块再领先 extra 个样本;读方按 span 分段读。
+    const auto usual = [&](int hostBlock, int span, int extra) {
+        writePositions(s.f, 8192, extra + hostBlock);
+        for (int64_t t = 8192; t < 8192 + 8 * static_cast<int64_t>(hostBlock); t += hostBlock)
+        {
+            writePositions(s.f, t + extra, hostBlock);
+            for (int at = 0; at < hostBlock; at += span)
+            {
+                s.src.read(t + at, out.data(), std::min(span, hostBlock - at), s.readerEpoch, t + hostBlock);
+            }
+        }
+        REQUIRE(s.src.gapCount() == 0u);
+    };
+    // 起播:写方从 kFrom 写了一个宿主块再加 extra,读方从 kFrom - early 起。
+    const auto start = [&](int hostBlock, int span, int extra, int early) {
+        s.writerJumps();
+        ++s.readerEpoch;
+        writePositions(s.f, kFrom, hostBlock + extra);
+        const int64_t t0 = kFrom - early;
+        const int n = std::min(span, hostBlock);
+        const Head head = s.src.earlyHead(t0, n, t0 + hostBlock, /*blockOnly=*/false);
+        s.src.setEarlyStart(true, /*blockOnly=*/false);
+        CHECK(s.src.read(t0, out.data(), n, s.readerEpoch, t0 + hostBlock) == (head == Head::kReady));
+        return head;
+    };
+    const int early = GENERATE(0, 600);
+    INFO("读方早 " << early << " 个样本");
+    const Head want = early == 0 ? Head::kReady : Head::kAhead;
+    SECTION("锁步,宿主块比 prepare 时说的长,分段读")
+    {
+        usual(1300, 512, 0);
+        CHECK(start(1300, 512, 0, early) == want);
+    }
+    SECTION("锁步,平时块大、起播块小")
+    {
+        usual(1024, 1024, 0);
+        CHECK(start(256, 1024, 0, early) == want);
+    }
+    SECTION("平时就多领先 1500,起播块小了,也多领先 1500")
+    {
+        usual(1024, 1024, 1500);
+        CHECK(start(256, 1024, 1500, early) == want);
+    }
+}
+
 // Input 从停着的位置后面起播时 epoch 一次加 2,读方看着是隔了一代,写头也还没确认是这一代的。证据在 OutputSession
 // 手里,所以 先接窗口里照样下锚;读到第一块之后这条放宽就收回。 反向 = 同步规则不加 earlySync ⇒ 第一条 CHECK
 // 红;读到之后不收回 ⇒ 最后一条红。
