@@ -26,7 +26,14 @@
 //   ⑤b **引擎已切版本、回声未到时松手**(SL-451)⇒ 提交带的是捕获时的版本 1,引擎回 staleVersion,
 //      两版的曲线都不变,并补发 null;
 //   ⑥ **拖动途中点集被远端改短**(`onPointerUp` 的 `idx >= cur.length` 早退,不会走到提交)⇒ 补发 null;
-//   ⑦ 每段零 console.error、零未捕获异常。
+//   ⑦–⑩ [#457] 工具条与画布上的浮层,量的都是真页面里的矩形和 elementFromPoint:
+//      ⑦ 三种形状 × 三语 × 左右两端 × 各缩放档:工具条整条在卡片里、每个按钮的中心都点得到;
+//         换形状 / 语言 / 缩放之后不重新选点也成立;比卡片还宽时折行;拨 Q 时滑杆不挪位;
+//         在形状钮上双击,第二下还落在同一个按钮上;
+//      ⑧ 选中高处的点 ⇒ 工具条到底边、不盖住它;拖动途中工具条一动不动,松手才重新定位;
+//      ⑨ 「请选择方向」的提示不盖住工具条,也不挡画布;
+//      ⑩ 双击正好落在空态那行字上 ⇒ 照样加点、不选中文字;画布上没有别的东西接走鼠标;
+//   每段零 console.error、零未捕获异常。
 //
 // 删除式(**注入未提交**,逐格实跑过;读数见 PR 描述)——被注入的是产品代码,不是本文件:
 //   J1 onPointerMove 不调 schedulePreview ⇒ 红在 ② (p2);
@@ -37,7 +44,16 @@
 //   J6 armCommit() 不调 schedulePreview ⇒ 红在 ③ (q1);
 //   J7 commit() 未受理时不补发 null ⇒ 红在 ⑤ (r2);
 //   J7b commit() 的 setPanCurve 不带 srcVersion ⇒ 红在 ⑤b (s2)(s3);
-//   J8 onPointerUp 早退路径不调 stopPreview(true) ⇒ 红在 ⑥ (e3)。
+//   J8 onPointerUp 早退路径不调 stopPreview(true) ⇒ 红在 ⑥ (e3);
+//   K1 left 改回「夹在 2%–78%」 / .curve-toolbar 去掉 width: max-content ⇒ 红在 ⑦ (t1);
+//   K2 拿掉工具条自己的 ResizeObserver ⇒ 红在 ⑦ (t3);resize() 不重新定位 ⇒ 红在 ⑦ (t5);
+//   K3 .curve-toolbar 去掉 max-width 或 flex-wrap ⇒ 红在 ⑦ (t3);
+//   K4 .curve-toolbar__q-read 去掉 min-width ⇒ 红在 ⑦ (t4);
+//   K4b placeToolbar 按此刻的宽度定位(不用 widestBar)⇒ 红在 ⑦ (t6);
+//   K5 toolbarPlace 恒靠上 ⇒ 红在 ⑧ (h1)–(h4);
+//   K6 placeToolbar 去掉 dragMoved 早退 ⇒ 红在 ⑧ (h3);
+//   K7 去掉「工具条在底边时提示改到上面」⇒ 红在 ⑨ (o1);.curve-toast 去掉 pointer-events ⇒ 红在 ⑨ (o2);
+//   K8 .curve-empty 去掉 pointer-events ⇒ 红在 ⑩ (d1)–(d3);去掉 user-select ⇒ 红在 ⑩ (d4)。
 //
 // 用法:node web-preview/tests/smoke-pancurve-live-page.mjs [仓库根绝对路径]
 //   --chrome=<路径>  显式指定浏览器
@@ -389,16 +405,20 @@ async function pressCtrlZ() {
     }
 }
 
-async function mouse(type, x, y, button) {
+async function mouse(type, x, y, button, clickCount) {
     await cdp.send("Input.dispatchMouseEvent", {
         type,
         x,
         y,
         button: button || "left",
         buttons: type === "mouseReleased" ? 0 : 1,
-        clickCount: 1,
+        clickCount: clickCount || 1,
         pointerType: "mouse",
     });
+}
+async function clickAt(pt, clickCount) {
+    await mouse("mousePressed", pt.x, pt.y, "left", clickCount);
+    await mouse("mouseReleased", pt.x, pt.y, "left", clickCount);
 }
 
 const curveDiag = () => evaluate(IN(`return w.__SCVB_OUTPUT__.curve();`));
@@ -500,6 +520,107 @@ const whatIsAt = (pt) =>
             const el = d.elementFromPoint(${pt.x} - fr.left, ${pt.y} - fr.top);
             return el ? el.tagName + "." + el.className + "[" + (el.getAttribute("data-gb") || "") + "]" : null;`),
     );
+
+// ---- [#457] 工具条的摆放(⑦–⑩)------------------------------------------------
+/** 把点表直接写进引擎(绕过 UI),等它回到 store。 */
+async function setPoints(pts) {
+    const sig = pts
+        .map((p) => [p.angle, p.gain_db, p.shape, p.q, p.side].join(":"))
+        .join("|");
+    await evaluate(
+        IN(`w.__SCVB_MOCK__.setPanCurve(${JSON.stringify(pts)}); return true;`),
+    );
+    return waitFor(
+        IN(`const cd = w.__SCVB_OUTPUT__.curve();
+            return cd.curveSig === ${JSON.stringify(sig)} && !cd.hasPreview && !cd.dragging;`),
+        5000,
+    );
+}
+/** 真鼠标点一下 (angle, db) 处的点,把它选中。 */
+async function pick(angle, db) {
+    const pt = await pointXY(angle, db);
+    check(await ensureHit(pt), `前提:(${angle}°, ${db} dB) 处命中画布`);
+    await clickAt(pt);
+}
+const setLang = (lang) =>
+    evaluate(
+        IN(`gb("header-lang-${lang}").click();
+            return d.documentElement.lang === "${lang}";`),
+    );
+/** 壳页扮宿主改缩放档位(窗口 = 设计盒 × 档位),等页面倍率跟上、画布稳住。 */
+async function setZoom(f) {
+    await evaluate(`window.__SCVB_PREVIEW_MOCK__.setUiScale(${f}), true`);
+    const ok = await waitFor(
+        IN(`return Math.abs(Number(q("#card").style.zoom) - ${f}) < 0.01;`),
+        6000,
+    );
+    return ok && (await stableCanvas());
+}
+/**
+ * 工具条此刻的样子(`bar` 是页面坐标,`at` 是左上角在卡片里的位置)。`miss` 是「中心点命中的不是自己」的控件,
+ * `out` 是工具条伸出卡片多少 px(≤ 0.5 = 没伸出);`low` 是下缘离绘图区底边多远。
+ */
+const barProbe = () =>
+    evaluate(
+        IN(`const fr = f.getBoundingClientRect();
+            const R = (e) => {
+                const r = e.getBoundingClientRect();
+                return { l: fr.left + r.left, t: fr.top + r.top, r: fr.left + r.right, b: fr.top + r.bottom };
+            };
+            const bar = gb("master-pancurve-toolbar");
+            if (!bar || bar.hidden) return null;
+            const c = R(gb("master-pancurve"));
+            const b = R(bar);
+            const ctl = [...bar.querySelectorAll("button, input")].filter((e) => e.offsetWidth > 0);
+            const miss = [];
+            for (const e of ctl) {
+                const r = e.getBoundingClientRect();
+                const hit = d.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                if (!e.contains(hit)) miss.push(e.textContent.trim() || e.getAttribute("aria-label"));
+            }
+            return {
+                bar: b,
+                at: [+(b.l - c.l).toFixed(1), +(b.t - c.t).toFixed(1)],
+                n: ctl.length,
+                miss,
+                out: Math.max(c.l - b.l, c.t - b.t, b.r - c.r, b.b - c.b),
+                low: Math.abs(R(q(".curve-plot")).b - b.b),
+                h: bar.offsetHeight,
+            };`),
+    );
+/** 工具条上某个形状钮的中心(页面坐标)。 */
+const shapeXY = (shape) =>
+    evaluate(
+        IN(`const fr = f.getBoundingClientRect();
+            const r = q('[data-curve-shape="${shape}"]').getBoundingClientRect();
+            return { x: fr.left + (r.left + r.right) / 2, y: fr.top + (r.top + r.bottom) / 2 };`),
+    );
+/** 真鼠标点工具条上的形状钮。 */
+async function clickShape(shape) {
+    await clickAt(await shapeXY(shape));
+    return evaluate(
+        IN(
+            `return q('[data-curve-shape="${shape}"]').getAttribute("aria-pressed") === "true";`,
+        ),
+    );
+}
+const twoFrames = () =>
+    evaluate(
+        IN_ASYNC(
+            `await new Promise((r) => w.requestAnimationFrame(() => w.requestAnimationFrame(r))); return true;`,
+        ),
+    );
+// 每种形状露出来的控件数:形状 3 +(方向 3)+ Q 滑杆 1 或斜率 4 + 删除 1。
+const CONTROLS = { bell: 5, shelf: 8, cut: 11 };
+const bellAt = (angle, gain_db) => ({
+    angle,
+    gain_db,
+    shape: "bell",
+    q: 1,
+    side: "out",
+});
+/** 两个矩形是否相交。 */
+const overlap = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
 
 const minGap = (ps) => {
     let g = Infinity;
@@ -1004,6 +1125,320 @@ try {
         eq((await curveDiag()).dragging, false, "(e5)拖动态已退出");
     }
     assertClean("⑥ 远端改短");
+
+    // =========================================================================
+    log("=== ⑦ [#457] 工具条不出卡片,每个按钮都点得到 ===");
+    newBucket("工具条不出卡片");
+    // 重新装一次页面;staleFullEvery=0:这几段不测过期回声,别让它插进来。
+    await cdp.send("Page.navigate", {
+        url: `${base}/web-preview/output.html?fixture=fifteen-tracks&staleFullEvery=0`,
+    });
+    check(await waitFor(READY), "页面重新装载");
+    {
+        const good = (p, shape, label) =>
+            check(
+                p &&
+                    p.out <= 0.5 &&
+                    p.miss.length === 0 &&
+                    p.n === CONTROLS[shape] &&
+                    p.h < 50,
+                `(t1)${label}:一行、整条在卡片里、${CONTROLS[shape]} 个控件都点得到(实得 ${JSON.stringify(p && { 伸出: +p.out.toFixed(1), 点不到: p.miss, 控件: p.n, 高: p.h })})`,
+            );
+        for (const [zoom, angles] of [
+            [1, [-95, 50, 95]],
+            [0.65, [-95, 95]],
+        ]) {
+            check(await setZoom(zoom), `前提:缩放到 ${zoom}`);
+            for (const angle of angles) {
+                await setLang("zh");
+                check(await setPoints([bellAt(angle, 0)]), "前提:点表就位");
+                check(await stableCanvas(), "前提:画布位置稳定");
+                await pick(angle, 0);
+                // 点从头到尾没再选过:换语言、换形状之后都要自己重新定位。
+                for (const lang of ["zh", "en", "fr"]) {
+                    const at = `${zoom * 100}% / ${lang} / ${angle}°`;
+                    check(await setLang(lang), `前提:切到 ${lang}`);
+                    await twoFrames();
+                    good(await barProbe(), "bell", `${at} / bell(刚换语言)`);
+                    for (const shape of ["shelf", "cut", "bell"]) {
+                        check(
+                            await clickShape(shape),
+                            `(t2)${at}:真鼠标点得中 ${shape}`,
+                        );
+                        good(await barProbe(), shape, `${at} / ${shape}`);
+                    }
+                }
+            }
+        }
+        // 换形状时工具条一个像素都不许横着挪:连点两下,第二下要落在同一个按钮上。
+        // 坐标只在点之前量一次,点完不重新量。
+        for (const [lang, angles] of [
+            ["zh", [30, 50, 95]],
+            ["fr", [0, 50, 95]],
+        ]) {
+            await setLang(lang);
+            for (const angle of angles) {
+                check(await setPoints([bellAt(angle, 0)]), "前提:点表就位");
+                await pick(angle, 0);
+                const left = (await barProbe()).at[0];
+                for (const shape of ["shelf", "cut", "bell", "cut", "shelf"]) {
+                    const at = `${lang} / ${angle}° / → ${shape}`;
+                    const pt = await shapeXY(shape);
+                    await clickAt(pt);
+                    await clickAt(pt, 2);
+                    check(await settled(), `前提:${at} 回显到位`);
+                    const got = await evaluate(
+                        IN(`const fr = f.getBoundingClientRect();
+                            const e = d.elementFromPoint(${pt.x} - fr.left, ${pt.y} - fr.top);
+                            return {
+                                under: e && e.getAttribute("data-curve-shape"),
+                                pts: w.__SCVB_OUTPUT__.curve().curveSig.split("|").map((s) => s.split(":")[2]),
+                            };`),
+                    );
+                    eq(
+                        got,
+                        { under: shape, pts: [shape] },
+                        `(t6)${at}:双击之后鼠标下还是这个按钮,只有一个点、就是这个形状`,
+                    );
+                    eq((await barProbe()).at[0], left, `(t6)${at}:左缘不动`);
+                }
+            }
+        }
+
+        // 最宽的一种(法语 + 切除)选着不动,把缩放档位全走一遍。
+        check(await clickShape("cut"), "前提:切到 cut");
+        for (const zoom of [0.5, 0.8, 1.25, 1.5, 2, 1]) {
+            check(await setZoom(zoom), `前提:缩放到 ${zoom}`);
+            good(await barProbe(), "cut", `缩放改到 ${zoom * 100}% / fr / 95°`);
+        }
+
+        // 眼下没有哪种语言宽过卡片。人为把按钮撑宽:要折行,不能伸出去。
+        const h1 = (await barProbe()).h;
+        await evaluate(
+            IN(`const st = d.createElement("style");
+                st.id = "t457-wide";
+                st.textContent = ".curve-toolbar__opt { padding: 3px 14px !important }";
+                d.head.appendChild(st);
+                return true;`),
+        );
+        await twoFrames();
+        const wide = await barProbe();
+        check(
+            wide.h > h1 * 1.5 && wide.out <= 0.5 && wide.miss.length === 0,
+            `(t3)比卡片还宽 ⇒ 折行,仍在卡片里、都点得到(原高 ${h1},实得 ${JSON.stringify(wide)})`,
+        );
+        await evaluate(
+            IN(`d.getElementById("t457-wide").remove(); return true;`),
+        );
+        await twoFrames();
+        eq((await barProbe()).h, h1, "撑宽撤掉 ⇒ 回到一行");
+
+        // 靠右时工具条右端贴边:Q 从一位数拨到 10,滑杆不许在手底下挪开。
+        check(await clickShape("bell"), "前提:切回 bell");
+        const sliderX = async (v) => {
+            await evaluate(
+                IN(`const qs = q("[data-curve-q]");
+                    qs.value = "${v}";
+                    qs.dispatchEvent(new w.Event("input", { bubbles: true }));
+                    return true;`),
+            );
+            await twoFrames();
+            return evaluate(
+                IN(
+                    `return +q("[data-curve-q]").getBoundingClientRect().left.toFixed(1);`,
+                ),
+            );
+        };
+        eq(await sliderX(10), await sliderX(5), "(t4)Q 拨到 10 滑杆不挪位");
+        check(await settled(), "回显到位");
+
+        // 点选着不动,卡片自己变小(窗口、横幅、RANGE 换档都会):跟着重新定位。
+        check(await setPoints([bellAt(95, 9)]), "前提:点表就位");
+        await pick(95, 9);
+        const inset = (css) =>
+            evaluate(
+                IN(
+                    `gb("master-pancurve").style.margin = "${css}"; return true;`,
+                ),
+            );
+        await inset("12px 80px 0 0");
+        await twoFrames();
+        const small = await barProbe();
+        check(
+            small.out <= 0.5 && small.miss.length === 0 && small.low <= 1,
+            `(t5)卡片变小 ⇒ 工具条仍在卡片里、贴着绘图区底边(实得 ${JSON.stringify(small)})`,
+        );
+        await inset("");
+        await twoFrames();
+    }
+    assertClean("⑦ 工具条不出卡片");
+
+    // =========================================================================
+    log("=== ⑧ [#457] 高处的点:工具条让到底边;拖动途中不挪 ===");
+    newBucket("工具条让位");
+    {
+        // 点中心和它上下左右 6 px 都要能按到(手柄画出来的半径约 5 px)。
+        const reachable = (angle, db) =>
+            evaluate(
+                IN_ASYNC(`
+                const m = await import("${base}/web/output/canvas/curve-editor.js");
+                const c = gb("master-pancurve-canvas");
+                const r = c.getBoundingClientRect();
+                const x = r.left + (m.angleToX(${angle}) / m.PLOT_W) * r.width;
+                const y = r.top + (m.dbToY(${db}) / m.PLOT_H) * r.height;
+                return [[0, 0], [-6, 0], [6, 0], [0, -6], [0, 6]].every(
+                    ([dx, dy]) => d.elementFromPoint(x + dx, y + dy) === c);`),
+            );
+        // 法语下卡片最矮、工具条最宽,最挤。
+        for (const lang of ["zh", "fr"]) {
+            check(await setLang(lang), `前提:切到 ${lang}`);
+            for (const db of [12, 9, 6, 4, 3, 2, 1, 0, -12]) {
+                check(await setPoints([bellAt(60, db)]), "前提:点表就位");
+                await pick(60, db);
+                const p = await barProbe();
+                check(
+                    p && p.out <= 0.5 && p.miss.length === 0,
+                    `${lang} / ${db} dB:工具条仍整条在卡片里(实得 ${JSON.stringify(p)})`,
+                );
+                check(
+                    await reachable(60, db),
+                    `(h1)${lang} / ${db} dB:选中之后点没被工具条盖住`,
+                );
+            }
+        }
+
+        // 从 +9 拖到 −9,再拖回去:按住期间工具条的位置一个像素不变,松手才换边。
+        check(await setPoints([bellAt(60, 9)]), "前提:点表就位");
+        for (const [from, to] of [
+            [9, -9],
+            [-9, 9],
+        ]) {
+            const a = await pointXY(60, from);
+            const b = await pointXY(60, to);
+            check(await ensureHit(a), `(h2)${from} dB 处按得到点`);
+            await mouse("mousePressed", a.x, a.y);
+            const at0 = (await barProbe()).at;
+            const seen = [];
+            for (let i = 1; i <= 8; i++) {
+                await mouse("mouseMoved", a.x, a.y + ((b.y - a.y) * i) / 8);
+                // 拖动途中整页重画、工具条和卡片还变了尺寸(换语言是最省事的触发),再换回来。
+                if (i === 2) await setLang("en");
+                if (i === 4) await setLang("fr");
+                await twoFrames();
+                seen.push((await barProbe()).at);
+            }
+            check(
+                (await curveDiag()).dragging === true,
+                "前提:一直在拖,没有中止",
+            );
+            eq(
+                seen,
+                seen.map(() => at0),
+                `(h3)${from} → ${to} dB:拖动途中工具条不动(每一步的左上角)`,
+            );
+            await mouse("mouseReleased", b.x, b.y);
+            check(await settled(), "回显到位");
+            const at1 = (await barProbe()).at;
+            check(
+                to > from ? at1[1] > at0[1] + 5 : at1[1] < at0[1] - 5,
+                `(h4)${from} → ${to} dB:松手后换到另一边(上缘 ${at0[1]} → ${at1[1]})`,
+            );
+        }
+    }
+    assertClean("⑧ 工具条让位");
+
+    // =========================================================================
+    log("=== ⑨ [#457]「请选择方向」的提示:不盖住工具条,不挡画布 ===");
+    newBucket("提示不挡");
+    for (const db of [12, -12]) {
+        check(await setPoints([bellAt(2, db)]), "前提:点表就位");
+        await pick(2, db);
+        check(await clickShape("shelf"), "前提:中心的点改成 shelf");
+        const toast = await evaluate(
+            IN(`const el = q(".curve-toast");
+                if (!el || el.hidden) return null;
+                const fr = f.getBoundingClientRect();
+                const r = el.getBoundingClientRect();
+                const c = gb("master-pancurve-canvas").getBoundingClientRect();
+                const y = Math.min(Math.max(r.top + 1, c.top + 1), c.bottom - 1);
+                return {
+                    l: fr.left + r.left, t: fr.top + r.top, r: fr.left + r.right, b: fr.top + r.bottom,
+                    onCanvas: y > r.top && y < r.bottom,
+                    canvasHit: d.elementFromPoint((r.left + r.right) / 2, y) === gb("master-pancurve-canvas"),
+                };`),
+        );
+        const p = await barProbe();
+        check(toast !== null, "前提:提示出来了");
+        check(
+            toast && !overlap(toast, p.bar) && p.miss.length === 0,
+            `(o1)${db} dB:提示不盖工具条(实得 ${JSON.stringify({ toast, bar: p.bar, 点不到: p.miss })})`,
+        );
+        check(
+            toast && toast.onCanvas && toast.canvasHit,
+            `(o2)${db} dB:提示压着画布的那一截不接鼠标(实得 ${JSON.stringify(toast)})`,
+        );
+    }
+    assertClean("⑨ 提示不挡");
+
+    // =========================================================================
+    log("=== ⑩ [#457] 双击正好落在空态那行字上 ⇒ 加点、不选中文字 ===");
+    newBucket("双击空态提示");
+    for (const lang of ["zh", "en"]) {
+        check(await setLang(lang), `前提:切到 ${lang}`);
+        check(await setPoints([]), "前提:曲线清空");
+        // 点表先进 store,那行字要等下一帧 render() 才显示。
+        check(
+            await waitFor(
+                IN(`return gb("master-pancurve-emptyhint").offsetWidth > 20;`),
+                3000,
+            ),
+            "前提:空态那行字显示着",
+        );
+        const hint = await evaluate(
+            IN(`const el = gb("master-pancurve-emptyhint");
+                const r = el.getBoundingClientRect();
+                const fr = f.getBoundingClientRect();
+                const c = gb("master-pancurve-canvas");
+                const k = c.getBoundingClientRect();
+                // 整块画布打一遍网格:空态下不许有别的东西盖在上面。
+                const over = new Set();
+                for (let i = 0; i <= 40; i++)
+                    for (let j = 0; j <= 16; j++) {
+                        const e = d.elementFromPoint(k.left + 1 + ((k.width - 2) * i) / 40, k.top + 1 + ((k.height - 2) * j) / 16);
+                        if (e !== c) over.add(e ? e.className || e.tagName : "null");
+                    }
+                return {
+                    select: w.getComputedStyle(el).userSelect,
+                    x: fr.left + (r.left + r.right) / 2,
+                    y: fr.top + (r.top + r.bottom) / 2,
+                    over: [...over],
+                };`),
+        );
+        eq(hint.over, [], `(d1)${lang}:画布上没有别的元素接走鼠标`);
+        eq(hint.select, "none", `(d4)${lang}:那行字选不中`);
+        await clickAt(hint);
+        await clickAt(hint, 2);
+        const after = await evaluate(
+            IN(
+                `return { sel: String(w.getSelection()), bar: !gb("master-pancurve-toolbar").hidden };`,
+            ),
+        );
+        check(
+            await waitFor(
+                IN(
+                    `return /^[^|]+:bell:1:out$/.test(w.__SCVB_OUTPUT__.curve().curveSig);`,
+                ),
+                3000,
+            ),
+            `(d2)${lang}:**双击字上 ⇒ 加了一个点**(实得 ${JSON.stringify((await curveDiag()).curveSig)})`,
+        );
+        eq(
+            after,
+            { sel: "", bar: true },
+            `(d3)${lang}:没有选中文字,新点已选中`,
+        );
+    }
+    assertClean("⑩ 双击空态提示");
 } catch (e) {
     fail++;
     console.log(`  [FAIL] 冒烟过程抛错:${e && e.message ? e.message : e}`);

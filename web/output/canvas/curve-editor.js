@@ -358,6 +358,32 @@ export function yToDb(y) {
     );
 }
 
+// ---------------------------------------------------------------- 工具条定位
+/** 工具条离卡片上缘、离左右缘的距离(px)。 */
+export const TOOLBAR_TOP = 16;
+export const TOOLBAR_EDGE = 10;
+
+/**
+ * 工具条放在卡片的什么位置(px)。横向跟着点走,按它最宽时的宽度夹在卡片里;默认靠上,会盖住点时
+ * 挪到绘图区的底边。box 里都是布局尺寸(offset* / client*,不含 CSS zoom),和 left / top 同一个单位。
+ * @param {{angle:number, gain_db:number}} pt 选中的点
+ * @param {{cardW:number, plotTop:number, plotH:number, barW:number, barH:number}} box
+ */
+export function toolbarPlace(pt, box) {
+    const x = ((angleToX(pt.angle) - 150) / PLOT_W) * box.cardW;
+    const maxLeft = box.cardW - box.barW - TOOLBAR_EDGE;
+    const y = box.plotTop + (dbToY(pt.gain_db) / PLOT_H) * box.plotH;
+    const upper = TOOLBAR_TOP + box.barH; // 靠上时,工具条的下缘
+    const lower = box.plotTop + box.plotH - box.barH; // 靠下时,工具条的上缘
+    // 点的四周留出 12 px(命中半径)。折成两行时可能上下都盖得到,选离点远的那一处。
+    const atBottom = y - 12 < upper && lower - y > y - upper;
+    return {
+        left: Math.max(TOOLBAR_EDGE, Math.min(maxLeft, x)),
+        top: atBottom ? lower : TOOLBAR_TOP,
+        atBottom,
+    };
+}
+
 // ---------------------------------------------------------------- 读数/播报
 /** 一位小数并去尾 .0(角度:整数形 −35、半度形 2.5)。 */
 export function trim1(v) {
@@ -622,6 +648,7 @@ export function createCurveEditor(opts) {
         sx = w / PLOT_W;
         sy = h / PLOT_H;
         draw();
+        placeToolbar();
     }
 
     // ---- CSS token 读取(零裸 hex;token 真源 = web/shared/tokens.css)----------
@@ -1735,10 +1762,17 @@ export function createCurveEditor(opts) {
         const pt = cur[idx];
         if (!SHAPES.includes(s) || !pt) return;
         const patch = { shape: s };
-        // shape 切换时回填默认档:→cut 用默认斜率 12;→bell/shelf 用默认 Q 1
-        if (s === "cut" && !SLOPES.includes(Math.round(pt.q)))
+        // shape 切换时回填默认档:→cut 用默认斜率 12;→bell/shelf 用默认 Q 1。
+        // cut 的 q 是斜率,6 两边都合法,所以要看换之前是不是 cut,不能只看数值。
+        if (
+            s === "cut" &&
+            (pt.shape !== "cut" || !SLOPES.includes(Math.round(pt.q)))
+        )
             patch.q = DEFAULT_SLOPE;
-        else if (s !== "cut" && (pt.q < Q_RANGE.min || pt.q > Q_RANGE.max))
+        else if (
+            s !== "cut" &&
+            (pt.shape === "cut" || pt.q < Q_RANGE.min || pt.q > Q_RANGE.max)
+        )
             patch.q = DEFAULT_Q;
         if (s === pt.shape && patch.q === undefined) return; // 已经是这个形状
         const next = updatePoint(cur, idx, patch);
@@ -1813,9 +1847,72 @@ export function createCurveEditor(opts) {
             tb.qSlider.value = String(Math.round(pt.q * 10) / 10);
             tb.qRead.textContent = qLabel(pt.q);
         }
-        // 定位:工具条沿选中点附近,夹在窗内(设计稿 L508 深色玻璃浮条)
-        const xPct = ((angleToX(pt.angle) - 150) / PLOT_W) * 100;
-        tb.bar.style.left = Math.max(2, Math.min(78, xPct)).toFixed(1) + "%";
+        placeToolbar();
+    }
+
+    /**
+     * 三种形状里工具条最大能有多宽。定位按它算,不按此刻这种形状算:换形状会增减按钮组,
+     * 按此刻的宽度夹,靠右时整条会横着挪开,连点两下的第二下就落到别的按钮或画布上。
+     * 在一份看不见的副本上量,不去动用户正按着的那份。量过的留着,语言、卡片宽或此刻的宽度变了才重量。
+     */
+    let _barSize = null;
+    function widestBar() {
+        const { bar } = _toolbar;
+        const lang = document.documentElement.lang;
+        const w = bar.offsetWidth;
+        const cardW = card.clientWidth;
+        if (
+            _barSize &&
+            _barSize.lang === lang &&
+            _barSize.cardW === cardW &&
+            _barSize.seen.has(w)
+        )
+            return _barSize.w;
+        const probe = bar.cloneNode(true);
+        probe.style.visibility = "hidden";
+        const slope = probe.querySelector("[data-curve-slope-group]");
+        const q = probe.querySelector(".curve-toolbar__q");
+        const side = probe.querySelector("[data-curve-side-group]");
+        bar.after(probe);
+        const size = {
+            lang,
+            cardW,
+            w,
+            seen: new Set([w]),
+        };
+        for (const shape of SHAPES) {
+            side.hidden = shape === "bell";
+            slope.hidden = shape !== "cut";
+            q.hidden = shape === "cut";
+            size.seen.add(probe.offsetWidth);
+            size.w = Math.max(size.w, probe.offsetWidth);
+        }
+        probe.remove();
+        _barSize = size;
+        return size.w;
+    }
+
+    /**
+     * 定位:工具条沿选中点附近,夹在窗内(设计稿 L508 深色玻璃浮条)。语言、字体都会改它的宽度,
+     * 所以除了 syncToolbar(),卡片和工具条自己的尺寸一变也要调(见 mount)。
+     */
+    function placeToolbar() {
+        const bar = _toolbar && _toolbar.bar;
+        const pt = (local.dragPoints || points())[local.selected];
+        if (!bar || bar.hidden || !pt) return;
+        if (local.dragMoved) return; // 拖动中不挪,松手后再定位
+        const plot = canvas.parentElement;
+        if (!plot || !(bar.offsetWidth > 0)) return; // 页签没显示时量不到
+        const at = toolbarPlace(pt, {
+            cardW: card.clientWidth,
+            plotTop: plot.offsetTop,
+            plotH: plot.offsetHeight,
+            barW: widestBar(),
+            barH: bar.offsetHeight,
+        });
+        bar.style.left = at.left.toFixed(1) + "px";
+        bar.style.top = at.top.toFixed(1) + "px";
+        bar.setAttribute("data-at", at.atBottom ? "bottom" : "top");
     }
 
     // ---- 挂载 -------------------------------------------------------------
@@ -1847,6 +1944,9 @@ export function createCurveEditor(opts) {
         }
         resize();
         buildToolbar();
+        if (typeof ResizeObserver !== "undefined" && _toolbar) {
+            new ResizeObserver(placeToolbar).observe(_toolbar.bar);
+        }
         syncToolbar();
         draw();
     }
@@ -1870,9 +1970,6 @@ export function createCurveEditor(opts) {
         }
         if (local.selected >= (local.dragPoints || points()).length)
             local.selected = -1;
-        // 工具条跟着点表走,撤销 / 重做 / 换版本之后也不例外:这些路径只会走到这里。
-        syncToolbar();
-        draw();
         if (_toolbar) {
             for (const b of _toolbar.bar.querySelectorAll(
                 "[data-curve-shape]",
@@ -1934,6 +2031,10 @@ export function createCurveEditor(opts) {
                     getT()["curve.deleteLabel"] || "Delete",
                 );
         }
+        // 工具条跟着点表走,撤销 / 重做 / 换版本之后也不例外:这些路径只会走到这里。
+        // 放在上面刷完按钮文字之后:定位要量宽度,量到的得是这种语言的字。
+        syncToolbar();
+        draw();
     }
 
     return {

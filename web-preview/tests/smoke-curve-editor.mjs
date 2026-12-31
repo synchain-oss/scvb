@@ -670,7 +670,7 @@ console.log(
 }
 
 // =============================================================================
-console.log("=== ⑪ 工具条溢出防线(紧凑标签 + title/aria 全称 + 单行浮条) ===");
+console.log("=== ⑪ 工具条溢出防线(紧凑标签 + title/aria 全称 + 摆放) ===");
 {
     const ceSrc = readFileSync(
         join(ROOT, "web/output/canvas/curve-editor.js"),
@@ -684,12 +684,54 @@ console.log("=== ⑪ 工具条溢出防线(紧凑标签 + title/aria 全称 + �
     );
     // 全称 "N dB/oct" 保留在 title(hover 提示);读屏名另加组名,三语逐个核在 ⑭
     check(/b\.title = full/.test(ceSrc), "slope 按钮 title 带全称 dB/oct");
-    // 工具条单行浮条(禁 flex-wrap,防两行遮画布)
+    // 单行浮条:宽度取内容宽,靠右时不会被挤成两行遮住画布;只有比卡片还宽才折行(#457)
     const tbBlock = /\.curve-toolbar\s*\{([^}]*)\}/.exec(cssSrc)?.[1] || "";
     check(
-        !/flex-wrap\s*:\s*wrap/.test(tbBlock),
-        "工具条无 flex-wrap: wrap(单行)",
+        /[^-]width:\s*max-content;/.test(tbBlock) &&
+            tbBlock.includes(
+                `max-width: calc(100% - ${2 * CE.TOOLBAR_EDGE}px);`,
+            ),
+        "工具条宽度 = 内容宽,上限 = 卡片宽减去两边的 TOOLBAR_EDGE",
     );
+
+    // 摆放(纯函数;真页面里的矩形在 smoke-pancurve-live-page ⑦⑧)。
+    // 尺寸取真页面量到的:卡片宽 485,绘图区上缘 26、高 86(法语)/ 101(中文),工具条高 38。
+    const place = (angle, gain_db, barW, plotH = 86, barH = 38) =>
+        CE.toolbarPlace(
+            { angle, gain_db },
+            { cardW: 485, plotTop: 26, plotH, barW, barH },
+        );
+    for (const barW of [217, 338, 424, 465]) {
+        for (let angle = -100; angle <= 100; angle += 5) {
+            const { left } = place(angle, 0, barW);
+            check(
+                left >= CE.TOOLBAR_EDGE && left + barW <= 485 - CE.TOOLBAR_EDGE,
+                `工具条宽 ${barW}、点在 ${angle}°:左右都在卡片里(left ${left})`,
+            );
+        }
+    }
+    eq(place(0, 0, 217).left, (180 / 660) * 485, "放得下时跟着点走,不贴边");
+    eq(place(95, 0, 500).left, 10, "比卡片还宽 ⇒ 贴左边,不会是负的");
+    for (const plotH of [86, 101]) {
+        for (let db = -12; db <= 12; db += 0.5) {
+            const p = place(60, db, 338, plotH);
+            const y = 26 + (CE.dbToY(db) / CE.PLOT_H) * plotH;
+            check(
+                Math.abs(y - p.top - 19) > 19 + 8,
+                `绘图区高 ${plotH}、${db} dB:点离工具条至少 8 px(y ${y},top ${p.top})`,
+            );
+            check(
+                p.top >= CE.TOOLBAR_TOP && p.top + 38 <= 26 + plotH,
+                `绘图区高 ${plotH}、${db} dB:上下都不出绘图区`,
+            );
+        }
+        eq(
+            [place(60, 0, 338, plotH).atBottom, place(60, -12, 338).atBottom],
+            [false, false],
+            "点不高 ⇒ 工具条照旧靠上",
+        );
+        eq(place(60, 6, 338, plotH).atBottom, true, "点在高处 ⇒ 让到底边");
+    }
 }
 
 // =============================================================================
@@ -1541,6 +1583,32 @@ console.log(
         H.slideQ(3);
         eq(H.timers.size, 0, "Q 滑杆停在已有的值上 ⇒ 不挂提交");
         eq(H.calls.length, n, "同上 ⇒ 不提交");
+    }
+    // cut 的 q 是斜率:换回 bell / shelf 时四档都回到默认 Q。6 也在 Q 的值域里,以前会留成 Q 6。
+    for (const slope of CE.SLOPES) {
+        for (const shape of ["bell", "shelf"]) {
+            const H = open([PT({ shape: "cut", q: slope, side: "right" })]);
+            H.tap(0, 6);
+            H.click(SHAPE, shape);
+            eq(
+                H.shown().q,
+                "1.0",
+                `斜率 ${slope} 的 cut 改成 ${shape} ⇒ Q 回到 1`,
+            );
+        }
+    }
+    {
+        const H = open([PT({ q: 6 })]);
+        H.tap(0, 6);
+        H.click(SHAPE, "shelf");
+        eq(H.shown().q, "6.0", "bell 改成 shelf ⇒ Q 照旧保留");
+    }
+    // 反过来:Q 正好在某一档斜率附近的点改成 cut,斜率也是默认的 12,不拿 Q 当斜率。
+    for (const q of [1, 6, 6.2]) {
+        const H = open([PT({ q })]);
+        H.tap(0, 6);
+        H.click(SHAPE, "cut");
+        eq(H.shown().slope, "12", `Q ${q} 的 bell 改成 cut ⇒ 斜率 12`);
     }
     {
         // 中心点的方向是用户自己选的「向外」:再点一次当前形状,不许顺手把方向改掉。
