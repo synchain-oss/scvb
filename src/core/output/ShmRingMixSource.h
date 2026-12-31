@@ -433,7 +433,9 @@ private:
     bool contiguousInGen_ = true; // 本代首次观测以来读方没有漏读过块
     int64_t framesSinceGen_ = 0; // 本代首次观测以来读方读过的帧数
     LeadStat leadCur_{};
-    int64_t stepMaxCur_ = 0; // 本代相邻两次观测之间写头的最大前进量
+    // 本代相邻两次观测之间写头的最大前进量。两种步子不量,它们是读方没看见的整段,不是写方一次写的:读方漏读过的;读方
+    // 跳变、那一步又超过半圈环的。在途保护(inflightGuard)就靠它。
+    int64_t stepMaxCur_ = 0;
     int64_t stepMinCur_ = 0; // [A-13] ……最小前进量(只算动了的;与 stepMaxCur_ 同时有值)
 
     // 上一代窗(I3)。
