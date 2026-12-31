@@ -6887,6 +6887,64 @@ TEST_CASE("先接:Input 的块比 Output 长、从停着的位置起播,写头�
     }
 }
 
+// 只认一块不只有「停着时对不齐」一种。停着时对得齐,可是代加多了、或者换代比 Output 晚的轨,写头还和停着时一样的话,
+// 也看不出写过没有,等它动了再接。
+// 反向 = 写头没动时只看停着时对不对得齐 ⇒ 两节都接上了。
+TEST_CASE("先接:只认一块的轨写头没动就不接,不管为什么只认一块", "[output][session][earlystart]")
+{
+    constexpr int kN = EarlyStartFixture::kN;
+    constexpr std::int64_t kParked = EarlyStartFixture::kParked;
+    EarlyStartFixture f;
+    const u32 behind = whyCode(scvb::diag::EarlyWhy::kBehind, 3);
+    SECTION("写方说从后面起(加 2),Output 从停着的位置起")
+    {
+        f.jump(*f.a, kParked);
+        scvb::AudioRing::bumpEpoch(f.b->audioRing().acquire(), 2);
+        CHECK(f.block(true, kParked) == 0);
+        CHECK(f.out->earlyWhy() == behind);
+        f.write(*f.a, kParked + kN);
+        f.write(*f.b, kParked + kN);
+        CHECK(f.block(true, kParked + kN) == EarlyStartFixture::kBits);
+    }
+    SECTION("晚一块换代")
+    {
+        const std::int64_t from = kParked - kN; // 第二块的块尾 = 停着时的写头
+        f.jump(*f.a, from);
+        CHECK(f.block(true, from) == 0);
+        CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kStale, 3));
+        f.write(*f.a, kParked);
+        scvb::AudioRing::bumpEpoch(f.b->audioRing().acquire());
+        CHECK(f.block(true, kParked) == 0);
+        CHECK(f.out->earlyWhy() == behind);
+        f.writeBoth(kParked + kN);
+        CHECK(f.block(true, kParked + kN) == EarlyStartFixture::kBits);
+    }
+}
+
+// 面板关着的轨不看写头。先接上之后才打开的话,读方可能对着起播之前的写头下锚(换了代,第一笔还没发布)。写方其实从更后面
+// 起写时,中间那一段环里是旧的,写头一动就要撤。
+// 反向 = 起播之前的写头不交给读方 ⇒ 打开之后第二块读成功,读出来的是没写过的。
+TEST_CASE("先接:接上之后才在面板上打开的轨,写头第一次动时再核一次", "[output][session][earlystart]")
+{
+    constexpr int kN = EarlyStartFixture::kN;
+    constexpr std::int64_t kFrom = EarlyStartFixture::kParked - kN;
+    EarlyStartFixture f;
+    f.enabled = EarlyStartFixture::kA;
+    f.jump(*f.a, kFrom);
+    scvb::AudioRing::bumpEpoch(f.b->audioRing().acquire(), 2); // 写头还停在 kParked + 一块
+    REQUIRE(f.begin(true, kFrom) == EarlyStartFixture::kBits);
+    REQUIRE(f.read(1, kFrom));
+    f.out->takeEarlyStart();
+
+    f.enabled = ~0u;
+    f.write(*f.a, EarlyStartFixture::kParked);
+    f.begin(true, EarlyStartFixture::kParked);
+    CHECK(f.read(3, EarlyStartFixture::kParked));
+    f.write(*f.b, EarlyStartFixture::kParked + 4 * kN);
+    f.begin(true, EarlyStartFixture::kParked + kN);
+    CHECK_FALSE(f.read(3, EarlyStartFixture::kParked + kN));
+}
+
 // 只读观察实例没有槽,从来不先接;[M] 还没判过的也不接。
 TEST_CASE("先接:只读观察实例、[M] 还没判过的,都不接", "[output][session][earlystart]")
 {

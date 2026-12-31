@@ -7,6 +7,7 @@
 // (PlatformLog.h 的 kVizRateLinesPerWindow)。两种行:
 //   stream <role> <tag> <event> group=1 [ch=3 ]nrt=0 sr=48000 block=512
 //       event = prepare / release / nrt-change。nrt = 宿主此刻报没报离线。
+//       block = prepare 时说的最大块长,下一种行也是。宿主实际给的可能短得多(AU 上常见)。
 //   play-start output <tag> run=3 nrt=0 playing=1 sr=48000 block=512 mix-at=36864 data-at=36864 wall=80-160ms
 //       rendered=61440 elapsed=200ms at=0 parked=0 act=0007 bound=0007 reach=0007 stop=0007 conn=0000 mute=0000
 //       fresh=0007 lead=512..512 early=- snap=- why=stale#3,ahead#1
@@ -45,13 +46,13 @@
 //                    (1) 这次起播 Input 还没写过:没被调用、被旁路、排在 Output 后面、起播位置正好接着停着的那一块;
 //                    (2) Input 写了,但它换代在 Output 最后一个停着的块之前(宿主让它先跑出去了),基线取到的已经是新的
 //                        代。
-//                    用同一行的 lead= 分(起播第一块那一刻的):小于 block(多半是负的)= (1);在一块到几块之间 = (2)。at 等
-//                    于 parked 或 parked+block 时分不开:停着写的那一块、接着写的那一块,lead 也正好是一块。远大于几块的
+//                    用同一行的 lead= 分(起播第一块那一刻的):小于一块(多半是负的)= (1);在一块到几块之间 = (2)。at 等
+//                    于 parked 或 parked 加一块时分不开:停着写的那一块、接着写的那一块,lead 也正好是一块。远大于几块的
 //                    是环里上一次放到后面留下的写头,仍是 (1)。
-//           behind   Input 换代了,写头还没盖过这一块
+//           behind   Input 换代了,但写头还没盖过这一块,或者还停在起播之前的位置
 //           offset   Input 领先超过一块,而这一轨只认一块:起播前最后一块时写头不在 Output 那一块的块尾(两边的位置对不
-//                    齐,或 Input 停着时没被调用);或者 Input 说自己是从停着的位置后面起的、Output 却不是;或者这次起播
-//                    里 Input 换代比 Output 晚几块、换了不止一次。领先多少看 lead=
+//                    齐,或 Input 停着时没被调用,或 Input 的块比 Output 长);或者 Input 说自己是从停着的位置后面起的、
+//                    Output 却不是;或者这次起播里 Input 换代比 Output 晚几块、换了不止一次。领先多少看 lead=
 //           ahead    两边对得齐,但 Input 比平时领先得多(超出 Output 这一块的块首或块尾比平时多):宿主把它先跑出去好几块
 //           read     前面都满足,读环没读出来
 //           noinput  一条在用的 Input 都没有
