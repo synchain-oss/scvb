@@ -6,6 +6,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -4013,4 +4014,122 @@ TEST_CASE("先接窗口:起播之前的窗不拿来用", "[mix][ring][earlystart
         s.src.setEarlyStart(true, false);
         CHECK_FALSE(s.read(4 * kStartBlock));
     }
+}
+
+// 起播之前量到的提前量只有一小块,起播之后宿主给的块变大:写头第二个宿主块那一步比「提前量 + 上一段的长度」大得多。锚是按
+// 同步规则下的,写方从那里一路连着写,步子多大都不撤;撤了第二个宿主块就整块读不到,混音里是一个洞。
+// 反向 = 先接窗口里的锚不当 anchorFromStart_ ⇒ 两节都红在第二个宿主块。
+TEST_CASE("先接窗口:起播后块变大,第二个宿主块照样读得到", "[mix][ring][earlystart]")
+{
+    constexpr int64_t kFrom = 100000;
+    StoppedThenPlay s;
+    // 平时一块 512,读写锁步:量到的提前量就是 512。
+    s.writerJumps();
+    ++s.readerEpoch;
+    for (int64_t t0 = 8192; t0 < 8192 + 8 * kStartBlock; t0 += kStartBlock)
+    {
+        s.writerWrites(t0, 1);
+        s.read(t0);
+    }
+    // 停下、又从停着的位置后面起播:中间隔了没见过的代,写头也没确认是这一代的。
+    s.writerJumps();
+    s.writerJumps();
+    s.writerJumps();
+    ++s.readerEpoch;
+
+    // 一个宿主块 = 写方先写整块,读方按 span(prepare 时说的最大块长)分段读。
+    const auto play = [&](const std::array<int, 4>& blocks, int span) {
+        std::vector<float> out(static_cast<std::size_t>(span) * 2);
+        int64_t t = kFrom;
+        for (std::size_t b = 0; b < blocks.size(); ++b)
+        {
+            writePositions(s.f, t, blocks[b]);
+            const int64_t end = t + blocks[b];
+            if (b == 0)
+            {
+                const int first = std::min(span, blocks[b]);
+                CHECK(s.src.earlyHead(t, first, end, /*blockOnly=*/false) == ShmRingMixSource::EarlyHead::kReady);
+                s.src.setEarlyStart(true, /*blockOnly=*/false);
+            }
+            while (t < end)
+            {
+                const int n = static_cast<int>(std::min<int64_t>(span, end - t));
+                INFO("第 " << b << " 个宿主块,位置 " << t);
+                CHECK(s.src.read(t, out.data(), n, s.readerEpoch, end));
+                CHECK(holdsPositions(out, t, n));
+                t += n;
+            }
+        }
+    };
+    SECTION("超长块,分段读")
+    {
+        play({2048, 2048, 2048, 2048}, kStartBlock);
+    }
+    SECTION("首块被切短,后面的块比平时长")
+    {
+        play({100, 1024, 1024, 1024}, 1024);
+    }
+    CHECK(s.src.gapCount() == 0u);
+}
+
+// 两方的起点对不齐(blockOnly),换代又正好落在「第一笔还没发布」那一刻:看到的写头是停着时留下的。写头第一次动才知道写方
+// 从哪起写,从更后面起的话,中间那一段环里是旧的,锚要撤。
+// 反向 = 撤锚不看这一条 ⇒ 第一节第二块读成功,读出来的是没写过的。一律撤 ⇒ 后两节红。
+TEST_CASE("先接窗口:起点对不齐、对着旧写头下的锚,写头第一次动时再核一次", "[mix][ring][earlystart]")
+{
+    constexpr int64_t kParked = 8192;
+    StoppedThenPlay s(kParked); // 写头停在 kParked + 一块
+    s.writerJumps();
+    s.writerJumps();
+    ++s.readerEpoch;
+    s.src.setEarlyStart(true, /*blockOnly=*/true, /*oldHead=*/kParked + kStartBlock);
+    REQUIRE(s.read(kParked));
+    SECTION("写方其实从后面起")
+    {
+        s.writerWrites(kParked + 4 * kStartBlock, 1);
+        CHECK_FALSE(s.read(kParked + kStartBlock));
+        s.writerWrites(kParked + 5 * kStartBlock, 1);
+        CHECK_FALSE(s.read(kParked + 2 * kStartBlock));
+    }
+    SECTION("写方也从这里起")
+    {
+        s.writerWrites(kParked, 2);
+        CHECK(s.read(kParked + kStartBlock));
+        CHECK(s.holdsTimeline(kParked + kStartBlock));
+    }
+    SECTION("写方也从这里起,下一个宿主块更长")
+    {
+        writePositions(s.f, kParked, 5 * kStartBlock);
+        CHECK(s.src.read(kParked + kStartBlock, s.out.data(), kStartBlock, s.readerEpoch, kParked + 5 * kStartBlock));
+    }
+    CHECK(s.src.gapCount() == 0u);
+}
+
+// 离线渲染时写方可以一口气领先任意多块,量到的提前量不是上界。导出完切回实时,第一次起播不能按它放行。
+// 反向 = 先接照用离线时量到的 ⇒ 领先三块那一节放行;一律不认量到的 ⇒ 对照那一节红。
+TEST_CASE("先接窗口:离线时量到的提前量不算数", "[mix][ring][earlystart]")
+{
+    constexpr int64_t kFrom = 100000;
+    const bool offline = GENERATE(true, false);
+    INFO("提前量是离线时量的=" << offline);
+    StoppedThenPlay s;
+    s.src.setLeadUnbounded(offline);
+    s.writerJumps();
+    s.writerWrites(8192, 3);
+    ++s.readerEpoch;
+    for (int b = 0; b < 8; ++b)
+    {
+        s.read(8192 + static_cast<int64_t>(b) * kStartBlock);
+        s.writerWrites(8192 + static_cast<int64_t>(b + 3) * kStartBlock, 1);
+    }
+    REQUIRE(s.read(8192 + 8 * kStartBlock));
+    s.src.setLeadUnbounded(false);
+
+    s.writerJumps();
+    s.writerWrites(kFrom, 3);
+    ++s.readerEpoch;
+    using Head = ShmRingMixSource::EarlyHead;
+    CHECK(s.src.earlyHead(kFrom, kStartBlock, kFrom + kStartBlock, false) == (offline ? Head::kAhead : Head::kReady));
+    s.src.setEarlyStart(true, false);
+    CHECK(s.read(kFrom) == !offline);
 }

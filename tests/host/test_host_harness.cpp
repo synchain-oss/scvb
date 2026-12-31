@@ -107,7 +107,6 @@ public:
         p.setTimeInSeconds(static_cast<double>(timeSamples) / kSr);
         p.setIsPlaying(playing);
         p.setIsLooping(looping);
-        p.setIsRecording(recording);
         if (haveBpm)
         {
             p.setBpm(bpm);
@@ -131,7 +130,6 @@ public:
     std::int64_t timeSamples = 0;
     bool playing = false;
     bool looping = false;
-    bool recording = false; // 录音待命:宿主报在录
     bool haveLoop = false;
     bool haveBpm = true;
     bool haveTime = true; // [SL-478] 见 getPosition
@@ -19523,7 +19521,7 @@ struct EarlyRig
     static constexpr std::size_t kCount = 4;
 
     const double sr;
-    const int block; // 宿主给的块长
+    int block; // 宿主给的块长,见 setBlock
     const int maxBlock; // prepare 时说的最大块长;宿主给的更长时 Output 分段渲染
     juce::ScopedJuceInitialiser_GUI juceInit;
     ScvbOutputAudioProcessor out;
@@ -19535,6 +19533,8 @@ struct EarlyRig
     std::array<bool, kCount> called{true, true, true, true};
     std::array<bool, kCount> bypassed{};
     bool outputBypassed = false;
+    std::int64_t outputShift = 0; // 宿主给 Output 的位置比 Input 早几个样本(延迟补偿)
+    bool outputFirst = false; // Output 排在 Input 前面跑;总线上放的是各轨直通时的原声
     float factor = 1.0f;
 
     explicit EarlyRig(double sampleRate = kSr, int hostBlock = kBlock, int preparedBlock = 0)
@@ -19598,12 +19598,37 @@ struct EarlyRig
             bus.addFrom(1, 0, one, 0, 0, block);
         }
     }
-    void output() { outputBypassed ? out.processBlockBypassed(bus, midi) : out.processBlock(bus, midi); }
+    void output()
+    {
+        ph.timeSamples -= outputShift;
+        outputBypassed ? out.processBlockBypassed(bus, midi) : out.processBlock(bus, midi);
+        ph.timeSamples += outputShift;
+    }
     // 停着的一块:不动播放头。
     void render()
     {
-        inputs();
+        if (!outputFirst)
+        {
+            inputs();
+            output();
+            return;
+        }
+        for (int s = 0; s < block; ++s)
+        {
+            bus.setSample(0, s, kEarlyDry * factor * earlyWave(ph.timeSamples + s));
+        }
+        bus.copyFrom(1, 0, bus, 0, 0, block);
         output();
+        for (std::size_t i = 0; i < kCount; ++i)
+        {
+            oneInput(i);
+        }
+    }
+    void setBlock(int samples)
+    {
+        block = samples;
+        bus.setSize(2, samples);
+        one.setSize(1, samples);
     }
     void play()
     {
@@ -19770,6 +19795,51 @@ ExportLevel offlineGain(double sr, int block, Setup&& setup)
     REQUIRE(std::abs(gain[0] - kEarlyDry) + std::abs(gain[1] - kEarlyDry) > 0.05f); // 和原声不是同一个数
     return gain;
 }
+
+// 从 from 起播,各轨领先 Output lead[i] 块。一次一块:Input 先跑到该领先的地方,Output 再算这一块。
+struct AheadPlayer
+{
+    EarlyRig& r;
+    const std::int64_t from;
+    const std::array<int, EarlyRig::kCount> lead;
+    std::array<std::vector<juce::AudioBuffer<float>>, EarlyRig::kCount> done{}; // 各轨已经算好的块
+    int rendered = 0;
+
+    void block()
+    {
+        for (std::size_t i = 0; i < EarlyRig::kCount; ++i)
+        {
+            while (static_cast<int>(done[i].size()) < rendered + 1 + lead[i])
+            {
+                r.ph.timeSamples = from + static_cast<std::int64_t>(done[i].size()) * r.block;
+                r.oneInput(i);
+                done[i].push_back(r.one);
+            }
+        }
+        r.ph.timeSamples = from + static_cast<std::int64_t>(rendered) * r.block;
+        r.bus.clear();
+        for (auto& blocks : done)
+        {
+            r.bus.addFrom(0, 0, blocks[static_cast<std::size_t>(rendered)], 0, 0, r.block);
+            r.bus.addFrom(1, 0, blocks[static_cast<std::size_t>(rendered)], 0, 0, r.block);
+        }
+        r.output();
+        ++rendered;
+    }
+    // 一边放一边让 [M] 跑,直到连着 20 块都是混音。中间不能有全零块。
+    void settle(const ExportLevel& gain)
+    {
+        int settled = 0;
+        for (int tries = 0; tries < 600 && settled < 20; ++tries)
+        {
+            MonoMultiRig::pump(10);
+            block();
+            CHECK(r.bus.getMagnitude(0, 0, r.block) > 0.0f);
+            settled = r.diff(gain) <= kBusTransparentTolerance ? settled + 1 : 0;
+        }
+        REQUIRE(settled == 20);
+    }
+};
 } // namespace
 
 // 停着(Input 都在直通)之后从别处起播,前 0.3 s 一拍 [M] 都不跑,再按 10 倍速跑到交还给 [M]:从第 0 个样本起每个样本都等于
@@ -20002,44 +20072,144 @@ TEST_CASE("HOST:起播时 Input 领先好几块,不先接,照旧由 [M] 接上",
     INFO("各轨领先的块数 " << lead[0] << "," << lead[1] << "," << lead[2] << "," << lead[3]);
     const std::int64_t from = 960000;
     r.startAt(from);
-    std::array<std::vector<juce::AudioBuffer<float>>, EarlyRig::kCount> done; // 各轨已经算好的块
-    int rendered = 0;
-    const auto block = [&] {
-        for (std::size_t i = 0; i < EarlyRig::kCount; ++i)
-        {
-            while (static_cast<int>(done[i].size()) < rendered + 1 + lead[i])
-            {
-                r.ph.timeSamples = from + static_cast<std::int64_t>(done[i].size()) * kBlock;
-                r.oneInput(i);
-                done[i].push_back(r.one);
-            }
-        }
-        r.ph.timeSamples = from + static_cast<std::int64_t>(rendered) * kBlock;
-        r.bus.clear();
-        for (auto& blocks : done)
-        {
-            r.bus.addFrom(0, 0, blocks[static_cast<std::size_t>(rendered)], 0, 0, kBlock);
-            r.bus.addFrom(1, 0, blocks[static_cast<std::size_t>(rendered)], 0, 0, kBlock);
-        }
-        r.output();
-        ++rendered;
-    };
+    AheadPlayer player{r, from, lead};
     for (int b = 0; b < 32; ++b)
     {
-        block();
+        player.block();
         INFO("第 " << b << " 块");
         CHECK(r.diff({kEarlyDry, kEarlyDry}) <= kBusTransparentTolerance);
     }
-    int settled = 0;
-    for (int tries = 0; tries < 600 && settled < 20; ++tries)
-    {
-        MonoMultiRig::pump(10);
-        block();
-        CHECK(r.bus.getMagnitude(0, 0, kBlock) > 0.0f);
-        settled = r.diff(gain) <= kBusTransparentTolerance ? settled + 1 : 0;
-    }
-    CHECK(settled == 20);
+    player.settle(gain);
     r.checkNoMisalign();
+}
+
+// 平时写方就领先三块的宿主,起播也领先三块:停着时两边对得齐,认平时量到的提前量,第 0 个样本就接上。环里留着上一次的内容。
+// 反向 = 先接时一律只认一块 ⇒ 开头是原声。
+TEST_CASE("HOST:Input 平时就领先三块,起播也领先三块,第 0 个样本接上", "[host][earlystart]")
+{
+    const auto setup = [](EarlyRig& r) { r.setPans(kEarlyPans); };
+    const ExportLevel gain = offlineGain(kSr, kBlock, setup);
+    constexpr std::array<int, EarlyRig::kCount> kLead{3, 3, 3, 3};
+    EarlyRig r;
+    setup(r);
+    r.startAt(480000, -1.0f);
+    AheadPlayer before{r, 480000, kLead};
+    before.settle(gain);
+    r.parkInPassthrough();
+
+    r.startAt(481024);
+    AheadPlayer player{r, 481024, kLead};
+    for (int b = 0; b < 32; ++b)
+    {
+        player.block();
+        INFO("第 " << b << " 块");
+        CHECK(r.diff(gain) <= kBusTransparentTolerance);
+    }
+    player.settle(gain);
+    CHECK(player.rendered == 32 + 20); // 交还给 [M] 的过程里也没有一块不是混音
+    r.checkNoMisalign();
+}
+
+// 宿主按延迟补偿,给 Output 的位置比 Input 早 d 个样本。平时量到的提前量是一块加 d,起播第一块的写头正好也领先这么多,可
+// [起播位置 − d, 起播位置) 环里还是上一次播放的(素材取负)。停着时看得出两边对不齐,不先接,照旧等 [M]。
+// 反向 = 不看停着时对不对得齐 ⇒ 第一块就换成了混音,里面有上一次的内容。
+TEST_CASE("HOST:Output 的位置比 Input 早一截,不先接,旧内容一个样本都不出来", "[host][earlystart]")
+{
+    const int shift = GENERATE(179, 3000);
+    INFO("早 " << shift << " 个样本");
+    const auto setup = [](EarlyRig& r) { r.setPans(kEarlyPans); };
+    const ExportLevel gain = offlineGain(kSr, kBlock, setup);
+    EarlyRig r;
+    setup(r);
+    r.outputShift = shift;
+    r.startAt(480000, -1.0f);
+    r.playUntilHandedBack(1.0, [] {});
+    const std::int64_t end = r.ph.timeSamples;
+    r.parkInPassthrough();
+
+    r.startAt((480000 + end) / 2);
+    for (int b = 0; b < 32; ++b)
+    {
+        r.render();
+        INFO("第 " << b << " 块");
+        CHECK(r.diff({kEarlyDry, kEarlyDry}) <= kBusTransparentTolerance);
+        r.ph.timeSamples += r.block;
+    }
+    // 之后由 [M] 接上(交接时的凹陷和这里无关,是没先接时的老样子)。素材恒正,上一次的取负,漏出来就是负的。
+    r.playUntilHandedBack(4.0, [&] {
+        INFO("位置 " << r.ph.timeSamples);
+        for (int c = 0; c < 2; ++c)
+        {
+            CHECK(r.bus.findMinMax(c, 0, r.block).getStart() >= 0.0f);
+        }
+    });
+    r.ph.timeSamples -= r.block + shift;
+    CHECK(r.diff(gain) <= kBusTransparentTolerance);
+}
+
+// 起播之前量到的提前量只有一小块,起播之后宿主给的块变长:超过 prepare 时说的长度(分段渲染),或者首块被切短、后面的更长。
+// 第二块的写头一下子走得比量到的远,锚不能因此撤掉,撤了三条轨整块一起没数据,混音里就是一个洞。
+// 反向 = 先接窗口里的锚不当 anchorFromStart_ ⇒ 两节都红在第二块。
+TEST_CASE("HOST:起播之后块变长,第二块照样是混音", "[host][earlystart]")
+{
+    const auto setup = [](EarlyRig& r) { r.setPans(kEarlyPans); };
+    const ExportLevel gain = offlineGain(kSr, kBlock, setup);
+    const bool cut = GENERATE(false, true);
+    INFO("首块被切短=" << cut);
+    const int longBlock = cut ? 1024 : 2048;
+
+    EarlyRig r(kSr, kBlock, cut ? 1024 : kBlock);
+    setup(r);
+    r.startAt(480000, -1.0f);
+    r.playUntilHandedBack(1.0, [] {});
+    r.parkInPassthrough();
+
+    r.setBlock(cut ? 100 : longBlock);
+    r.startAt(960000);
+    const auto check = [&] {
+        INFO("位置 " << r.ph.timeSamples);
+        CHECK(r.bus.getMagnitude(0, 0, r.block) > 0.0f);
+        CHECK(r.diff(gain) <= kBusTransparentTolerance);
+    };
+    r.render();
+    check();
+    r.ph.timeSamples += r.block;
+    r.setBlock(longBlock);
+    for (int b = 0; b < r.blocksFor(0.3); ++b)
+    {
+        r.render();
+        check();
+        r.ph.timeSamples += r.block;
+    }
+    r.playUntilHandedBack(10.0, check);
+    r.checkNoMisalign();
+}
+
+// 停着时宿主把位置挪到要导出的地方,只给一块就起播。Input 先跑的宿主上,Output 在那一块看到的已经是换完的代,第 0 个样本
+// 接上;Output 先跑的宿主上那一块的代不作数,环里停着时写的那一块(这里是静音)不能当成这次起播写的放出来。
+// 反向 = 不看 settled ⇒ 第二遍第一块就换成了混音(停着时那块静音)。位置刚跳过来的一律不当基线 ⇒ 第一遍开头是原声。
+TEST_CASE("HOST:停着只挪了一块就起播,Input 先跑的接上,Output 先跑的一块都不读", "[host][earlystart]")
+{
+    const auto setup = [](EarlyRig& r) { r.setPans(kEarlyPans); };
+    const ExportLevel gain = offlineGain(kSr, kBlock, setup);
+    EarlyRig r;
+    setup(r);
+    r.parkInPassthrough();
+    r.outputFirst = GENERATE(false, true);
+    INFO("Output 先跑=" << r.outputFirst);
+    r.factor = 0.0f;
+    r.render();
+    r.ph.timeSamples = 960000;
+    r.render();
+    r.startAt(960000);
+    const ExportLevel want = r.outputFirst ? ExportLevel{kEarlyDry, kEarlyDry} : gain;
+    for (int b = 0; b < 32; ++b)
+    {
+        r.render();
+        INFO("第 " << b << " 块");
+        CHECK(r.diff(want) <= kBusTransparentTolerance);
+        r.ph.timeSamples += r.block;
+    }
 }
 
 // 停着的时候总线上有声音(监听着输入),按下播放:前面有声音可接,走 80 ms 交叉,从原声连续地过到混音。
@@ -20107,9 +20277,259 @@ TEST_CASE("HOST:停着监听时按播放,80 ms 交叉过去,没有台阶", "[hos
     CHECK(r.diff(gain) <= kBusTransparentTolerance);
 }
 
-// 稳态里的走带动作不归先接管,由读方自己处理:播放中循环、定位、录音待命,都和放着的时候一样(停下马上从原位再播见
-// [playstart])。 每一遍换一个系数,漏出一个上一遍的样本就红。
-TEST_CASE("HOST:已经接上之后循环 / 定位 / 录音待命,每一块还是混音", "[host][earlystart]")
+// 监听着按播放,80 ms 过渡走到一半 [M] 就置了位,Input 自己的 80 ms 淡出和过渡叠在一起。原声和混音调成相同,量总电平。
+// Input 比过渡晚 1.3 / 10.7 / 21.3 / 42.7 ms 开始淡出时,量到最低 -1.53 / -0.83 / -0.29 / 0 dB,最高 +0.59 dB。
+// 反向 = 逐轨直接置 1、不跟着总线交叉一起淡入 ⇒ 鼓出 2 dB 以上。
+TEST_CASE("HOST:停着监听时按播放,过渡中途 Input 被置位静音,最多凹不到 2 dB", "[host][earlystart]")
+{
+    struct Cell
+    {
+        int blocks; // 过渡走了几块之后 [M] 才置位
+        float lowest; // dB
+    };
+    const Cell cell = GENERATE(Cell{1, -1.7f}, Cell{8, -1.0f}, Cell{16, -0.5f}, Cell{32, -0.2f});
+    INFO("过渡走了 " << cell.blocks << " 块之后置位");
+    EarlyRig r(kSr, 64);
+    int replaced = 0;
+    int locked = 0;
+    for (int ch = 1; ch <= 4; ++ch)
+    {
+        REQUIRE(r.out.setTrackManual(ch, /*isPan=*/false, 3.0103f, replaced, locked)); // 见上一条
+    }
+    r.parkInPassthrough();
+    r.factor = 1.0f;
+    for (int b = 0; b < r.blocksFor(0.1); ++b) // 块短,停进直通时的逐轨淡出要多走几块才走完
+    {
+        r.render();
+    }
+    r.startAt(960000);
+    float lowest = 10.0f;
+    float highest = 0.0f;
+    for (int b = 0; b < r.blocksFor(0.2); ++b)
+    {
+        for (int tries = 0; b == cell.blocks && tries < 200 && r.countHealthy() < EarlyRig::kCount; ++tries)
+        {
+            MonoMultiRig::pump(5);
+        }
+        if (b == cell.blocks)
+        {
+            MonoMultiRig::pump(100); // 各 Input 的 [M] 再走一两拍,换到静音档
+        }
+        r.render();
+        for (int s = 0; s < r.block; ++s)
+        {
+            const ExportLevel g = r.gainAt(s);
+            lowest = std::min({lowest, g[0], g[1]});
+            highest = std::max({highest, g[0], g[1]});
+        }
+        r.ph.timeSamples += r.block;
+    }
+    REQUIRE(r.countHealthy() == EarlyRig::kCount);
+    const float lowDb = 20.0f * std::log10(lowest / kEarlyDry);
+    const float highDb = 20.0f * std::log10(highest / kEarlyDry);
+    INFO("最低 " << lowDb << " dB,最高 " << highDb << " dB");
+    CHECK(lowDb >= cell.lowest);
+    CHECK(highDb <= 0.7f);
+}
+
+// 先接着的时候各条 Input 不同拍静音:两条先看到置位,[M] 先放行它们,另外两条还直通着(它们的 [M] 卡住了);再一条一条放开。
+// 音频一直在跑,每一块都要是四条齐的混音。
+// 反向 = [M] 放行一条就整组交还 ⇒ 还没放行的那两条掉出去。
+TEST_CASE("HOST:先接之后各条 Input 不同拍静音,没有一条掉出去", "[host][earlystart]")
+{
+    const auto setup = [](EarlyRig& r) { r.setPans(kEarlyPans); };
+    const ExportLevel gain = offlineGain(kSr, kBlock, setup);
+    EarlyRig r;
+    setup(r);
+    r.parkInPassthrough();
+    freezeTimer(*r.ins[2]);
+    freezeTimer(*r.ins[3]);
+    r.startAt(960000);
+    // 每条 Input 这一块还有没有声音送上总线。
+    const auto play = [&] {
+        std::array<bool, EarlyRig::kCount> audible{};
+        r.bus.clear();
+        for (std::size_t i = 0; i < EarlyRig::kCount; ++i)
+        {
+            r.oneInput(i);
+            audible[i] = r.one.getMagnitude(0, r.block) > 0.0f;
+            r.bus.addFrom(0, 0, r.one, 0, 0, r.block);
+            r.bus.addFrom(1, 0, r.one, 0, 0, r.block);
+        }
+        r.output();
+        INFO("位置 " << r.ph.timeSamples);
+        CHECK(r.diff(gain) <= kBusTransparentTolerance);
+        r.ph.timeSamples += r.block;
+        return audible;
+    };
+    const auto playUntil = [&](const std::array<bool, EarlyRig::kCount>& want) {
+        bool reached = false;
+        for (int tries = 0; tries < 400 && !reached; ++tries)
+        {
+            MonoMultiRig::pump(5);
+            for (int b = 0; b < 5; ++b)
+            {
+                reached = play() == want;
+            }
+        }
+        REQUIRE(reached);
+        for (int tries = 0; tries < 10; ++tries) // [M] 再走一两拍:放行已经静音的那几条
+        {
+            MonoMultiRig::pump(5);
+            play();
+        }
+    };
+    playUntil({false, false, true, true});
+    resumeTimer(*r.ins[2]);
+    playUntil({false, false, false, true});
+    resumeTimer(*r.ins[3]);
+    playUntil({false, false, false, false});
+    r.checkNoMisalign();
+}
+
+// 嵌套:下层总线(四条人声的混音)后面再接一个上层的 Input,和另一条单独的轨一起进上层总线。两层都停够了再从别处起播:下层
+// Output 先接上,同一块里它的混音被上层 Input 写进环,上层也在这一块接上。素材的每一级都是「常数 × 波形」,所以上层总线从
+// 第 0 个样本起、一直到两层都交还给 [M],增益是同一个常数。
+// 反向 = processBlock 不调 noteEarlyStart ⇒ 开头是原声。
+TEST_CASE("HOST:两层 SCVB 一起起播,两层都从第 0 个样本接上", "[host][earlystart]")
+{
+    constexpr int kUpperGroup = 4;
+    constexpr float kSolo = 0.2f;
+    EarlyRig r; // 下层
+    r.setPans(kEarlyPans);
+    r.parkInPassthrough();
+
+    ScvbOutputAudioProcessor upper;
+    upper.setGroupId(kUpperGroup);
+    REQUIRE(upper.groupId() == kUpperGroup);
+    upper.setPlayHead(&r.ph);
+    upper.prepareToPlay(kSr, kBlock);
+    std::array<std::unique_ptr<ScvbInputAudioProcessor>, 2> upperIns; // 下层总线(立体声)、单独的一条轨
+    for (std::size_t i = 0; i < upperIns.size(); ++i)
+    {
+        auto p = std::make_unique<ScvbInputAudioProcessor>();
+        juce::AudioProcessor::BusesLayout layout;
+        const auto set = i == 0 ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono();
+        layout.inputBuses.add(set);
+        layout.outputBuses.add(set);
+        p->setBusesLayout(layout);
+        p->setGroupId(kUpperGroup);
+        p->setChannelId(static_cast<int>(i) + 1);
+        p->setPlayHead(&r.ph);
+        p->prepareToPlay(kSr, kBlock);
+        upperIns[i] = std::move(p);
+    }
+    int replaced = 0;
+    int locked = 0;
+    REQUIRE(upper.setTrackManual(1, /*isPan=*/true, 30.0f, replaced, locked));
+    REQUIRE(upper.setTrackManual(2, /*isPan=*/true, -70.0f, replaced, locked));
+
+    juce::AudioBuffer<float> top(2, kBlock);
+    juce::AudioBuffer<float> solo(1, kBlock);
+    const auto render = [&] {
+        r.render();
+        upperIns[0]->processBlock(r.bus, r.midi);
+        for (int s = 0; s < kBlock; ++s)
+        {
+            solo.setSample(0, s, kSolo * r.factor * earlyWave(r.ph.timeSamples + s));
+        }
+        upperIns[1]->processBlock(solo, r.midi);
+        for (int c = 0; c < 2; ++c)
+        {
+            top.copyFrom(c, 0, r.bus, c, 0, kBlock);
+            top.addFrom(c, 0, solo, 0, 0, kBlock);
+        }
+        upper.processBlock(top, r.midi);
+    };
+    const auto upperHealthy = [&] {
+        return (upperIns[0]->bridgeTickSnapshot().healthy ? 1 : 0) +
+               (upperIns[1]->bridgeTickSnapshot().healthy ? 1 : 0);
+    };
+    // 上层也停到直通。下层不受影响:位置没动,写头也就没动。
+    r.ph.playing = false;
+    r.factor = 0.0f;
+    bool alone = false;
+    for (int tries = 0; tries < 300 && !alone; ++tries)
+    {
+        render();
+        MonoMultiRig::pump(20);
+        alone = tries > 50 && upperHealthy() == 0;
+    }
+    REQUIRE(alone);
+    for (auto& in : upperIns)
+    {
+        restartAt(*in, kSr, kBlock, /*offline=*/false);
+    }
+    for (int i = 0; i < 10; ++i)
+    {
+        render();
+        MonoMultiRig::pump(50);
+    }
+    REQUIRE(upperHealthy() == 0);
+    REQUIRE(r.countHealthy() == 0);
+    REQUIRE(top.getMagnitude(0, kBlock) == 0.0f);
+
+    // 每一块两个声道的增益范围。
+    std::vector<std::array<juce::Range<float>, 2>> gains;
+    const auto play = [&] {
+        render();
+        std::array<juce::Range<float>, 2> span;
+        for (int c = 0; c < 2; ++c)
+        {
+            float lo = 100.0f;
+            float hi = -100.0f;
+            for (int s = 0; s < kBlock; ++s)
+            {
+                const float g = top.getSample(c, s) / earlyWave(r.ph.timeSamples + s);
+                lo = std::min(lo, g);
+                hi = std::max(hi, g);
+            }
+            span[static_cast<std::size_t>(c)] = {lo, hi};
+        }
+        gains.push_back(span);
+        r.ph.timeSamples += kBlock;
+    };
+    r.startAt(960000);
+    for (int b = 0; b < 28; ++b) // 0.3 s,[M] 一拍都没跑
+    {
+        play();
+    }
+    bool handed = false;
+    int extra = 0;
+    for (int tries = 0; tries < 300 && extra < 5; ++tries)
+    {
+        MonoMultiRig::pump(40);
+        for (int b = 0; b < 16; ++b)
+        {
+            play();
+        }
+        handed = r.countHealthy() == EarlyRig::kCount && upperHealthy() == 2 && r.bus.getMagnitude(0, kBlock) == 0.0f &&
+                 solo.getMagnitude(0, kBlock) == 0.0f;
+        extra += handed ? 1 : 0;
+    }
+    REQUIRE(handed);
+    const float left = gains.back()[0].getStart();
+    const float right = gains.back()[1].getStart();
+    REQUIRE(std::abs(left - right) > 0.05f);
+    for (std::size_t b = 0; b < gains.size(); ++b)
+    {
+        INFO("第 " << b << " 块,稳态 " << left << " / " << right);
+        CHECK(std::abs(gains[b][0].getStart() - left) <= 1e-4f);
+        CHECK(std::abs(gains[b][0].getEnd() - left) <= 1e-4f);
+        CHECK(std::abs(gains[b][1].getStart() - right) <= 1e-4f);
+        CHECK(std::abs(gains[b][1].getEnd() - right) <= 1e-4f);
+    }
+    for (auto& in : upperIns)
+    {
+        in->releaseResources();
+    }
+    upper.releaseResources();
+    r.checkNoMisalign();
+}
+
+// 稳态里的走带动作不归先接管,由读方自己处理:播放中循环、定位,都和放着的时候一样(停下马上从原位再播见 [playstart])。每
+// 一遍换一个系数,漏出一个上一遍的样本就红。
+TEST_CASE("HOST:已经接上之后循环 / 定位,每一块还是混音", "[host][earlystart]")
 {
     const auto setup = [](EarlyRig& r) { r.setPans(kEarlyPans); };
     const ExportLevel gain = offlineGain(kSr, kBlock, setup);
@@ -20117,7 +20537,6 @@ TEST_CASE("HOST:已经接上之后循环 / 定位 / 录音待命,每一块还是
     setup(r);
     r.startAt(480000, -1.0f);
     r.playUntilHandedBack(1.0, [] {});
-    r.ph.recording = GENERATE(false, true);
     float factor = 1.0f;
     for (const std::int64_t from : {480000, 480000, 960000, 486400})
     {
@@ -20136,6 +20555,35 @@ TEST_CASE("HOST:已经接上之后循环 / 定位 / 录音待命,每一块还是
         }
     }
     r.checkNoMisalign();
+}
+
+// 停着监听 / 录音待命:走带没在跑,总线上一直有声音。停多久、[M] 跑多少拍、停着时把位置挪来挪去,都不是起播,总线原样不动。
+// 反向 = 停着也算起播 ⇒ 挪位置的那一块就换成了混音。
+TEST_CASE("HOST:停着监听输入,总线一直是原声", "[host][earlystart]")
+{
+    EarlyRig r;
+    r.setPans(kEarlyPans);
+    r.parkInPassthrough();
+    r.factor = 1.0f;
+    const auto check = [&](const char* when) {
+        r.render();
+        INFO(when << ",位置 " << r.ph.timeSamples);
+        CHECK(r.diff({kEarlyDry, kEarlyDry}) <= kBusTransparentTolerance);
+    };
+    for (int b = 0; b < 64; ++b)
+    {
+        check("停着");
+        MonoMultiRig::pump(10);
+    }
+    CHECK(r.countHealthy() == 0);
+    for (const std::int64_t to : {960000, 480000, 480000 + 3 * kBlock})
+    {
+        r.ph.timeSamples = to;
+        for (int b = 0; b < 4; ++b)
+        {
+            check("停着挪了位置");
+        }
+    }
 }
 
 // 停了不到 5 秒就从别处再播:Input 还在滞回里静音,写头不在停着的位置,起播判定不成立,原来要等 [M],这一段是全零(KI-22)。
@@ -20346,9 +20794,9 @@ TEST_CASE("HOST:停着时宿主不调插件,再从别处起播也接上", "[host
     }
 }
 
-// 音频在跑的时候重新 prepare / 载入 state(它会走到 prepare;换组见 scvb_tests 的
-// [earlystart]):之前先接上的不能接着算,旧的 基线也不能拿来证明什么。 反向 = prepare 不加 startGen_ ⇒ [A]
-// 接着用旧的掩码,[M] 重新判过一拍可达之后又接上了。
+// 音频在跑的时候重新 prepare / 载入 state(它会走到 prepare;换组见 scvb_tests 的 [earlystart]):之前先接上的不能接着算,
+// 旧的基线也不能拿来证明什么。
+// 反向 = prepare 不加 startGen_ ⇒ [A] 接着用旧的掩码,[M] 重新判过一拍可达之后又接上了。
 TEST_CASE("HOST:先接上之后重新 prepare / 载入 state,旧的起播状态不留", "[host][earlystart]")
 {
     EarlyRig r;
@@ -20425,8 +20873,8 @@ TEST_CASE("HOST:起播时有轨被面板关着", "[host][earlystart]")
     }
 }
 
-// Mac 上只有一次机会:接上了写在第几个样本,没接上写是哪一条不满足、哪一轨。
-// 反向 = processBlock 不报 noteEarlyWhy / noteEarlyTaken ⇒ 两节都没有这两项。
+// Mac 上只有一次机会:接上了写在第几个样本、是直接到位还是走过渡,没接上写是哪一条不满足、哪一轨。
+// 反向 = processBlock 不报 noteEarlyWhy / noteEarlyTaken ⇒ 都没有这三项;不报怎么接的(恒 snap=1)⇒ 第二节红。
 TEST_CASE("HOST:起播那一行写明先接没先接、为什么", "[host][streamlog][earlystart]")
 {
     StreamLogCapture capture;
@@ -20434,12 +20882,18 @@ TEST_CASE("HOST:起播那一行写明先接没先接、为什么", "[host][strea
     r.setPans(kEarlyPans);
     r.parkInPassthrough();
     streamLogLines().clear();
-    const char* expected = " early=0 why=-";
+    const char* expected = " early=0 snap=1 why=-";
     SECTION("接上了") {}
+    SECTION("接上了,停着时总线有声,走的是过渡")
+    {
+        r.factor = 1.0f;
+        r.render();
+        expected = " early=0 snap=0 why=-";
+    }
     SECTION("轨 3 没在写")
     {
         r.called[2] = false;
-        expected = " early=- why=stale#3";
+        expected = " early=- snap=- why=stale#3";
     }
     r.startAt(960000);
     for (int tries = 0; tries < 400 && countStreamLog({"play-start "}) == 0; ++tries)

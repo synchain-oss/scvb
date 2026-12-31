@@ -251,13 +251,17 @@ public:
     //  · 读写两方在同一块跳变时,写头没确认、中间隔了没见过的代(从停着的位置后面起播,写方一次就加 2)也可以下锚;换来
     //    的条件是写头领先读方不超过 max(量到的提前量, 本段长) + 这一宿主块后面剩的长度。没量过提前量时就是一块,不是
     //    一个环长。写方已经领先好几块(REAPER 起播时的预先处理)就锚不上,照旧等 [M]。读到第一块之后这条放宽就收回。
-    //  · blockOnly = 写方说自己是从停着的位置后面起的,Output 却不是:两方起点对不上,不认量到的提前量,只认一块。
+    //  · blockOnly = 没有证据说两方的位置对得齐:停着时写头不在 Output 那一块的块尾,或者写方说自己是从停着的位置后面起
+    //    的、Output 却不是。这时不认量到的提前量,只认一块。离线时量到的提前量不是上界,一律不认(见 earlyLeadRef)。
+    //  · 这样下的锚,写头往前走多远都不撤,只有往回走才撤:下锚时写头一般就是写方这次写的,从锚起一路连着写。例外是换了
+    //    代、第一笔还没发布,看到的还是起播之前的写头(oldHead)。两方对得齐时写方也从锚这里起写,仍然不用撤;blockOnly 时
+    //    写方可能从更后面起,所以写头第一次动时再核一次:只能到读方这一宿主块的尾,多了就撤。
     //  · 读失败一律不计,读到了不算 primed,不量提前量和步长,理由同起播窗口。
     //  · 打开时扔掉起播之前留下的上一代窗和它的副本,读到第一块之前换代也不留:那是停着时(或上次播放)的东西,这里只认
     //    这次起播写的。
     //    关上之后这一代按新接上算,给交接宽限。
     // 只有音频线程读写。
-    void setEarlyStart(bool on, bool blockOnly) noexcept
+    void setEarlyStart(bool on, bool blockOnly, int64_t oldHead = -1) noexcept
     {
         if (on != earlyStart_)
         {
@@ -270,6 +274,7 @@ public:
         }
         earlyStart_ = on;
         earlyBlockOnly_ = blockOnly;
+        earlyOldHead_ = oldHead;
     }
     bool earlyStart() const noexcept { return earlyStart_; }
     // 先接之前先看写头够不够得着这一段(只看原子量,不动读方状态):写方突发时连 read() 都不调,之后 [M] 放行时读方的
@@ -312,6 +317,7 @@ private:
         int64_t hi = 0; // max(写头 − t0):提前量上界(含读方块长)
         int64_t lo = 0; // min(写头 − (t0+n)):≤ 0 = 写方与读方锁步(写头曾恰在读方块尾)
         int64_t samples = 0;
+        bool unbounded = false; // 里面有离线时量的(见 setLeadUnbounded),不能当上界
     };
 
     // 一块要读的区间被两个窗怎样认领(certify 的结果;复核时照这个重判)。
@@ -356,7 +362,8 @@ private:
     void onRebind() noexcept;
     void clearWindows() noexcept;
     void newGeneration(u64 e, int64_t w, bool flux, bool jumped, bool skipped, int64_t prevN, int64_t ring) noexcept;
-    void sameGeneration(int64_t w, bool flux, bool jumped, bool skipped, int64_t prevN, int64_t ring) noexcept;
+    void sameGeneration(int64_t w, bool flux, bool jumped, bool skipped, int64_t prevN, int64_t ring,
+                        int64_t hostEnd) noexcept;
     void firstObservation(int64_t w, bool jumped, bool skipped, int64_t prevN, int64_t ring) noexcept;
     void confirmHead(int64_t w, int64_t prevN, int64_t ring) noexcept;
     void tryAnchor(int64_t t0, int64_t w, int n, int64_t slack, int64_t ring) noexcept;
@@ -370,6 +377,7 @@ private:
     int64_t unreadGrace(int64_t n, u32 sampleRate) const noexcept;
     int64_t leadHiRef() const noexcept; // 实测提前量上界(没量到过 → -1)
     int64_t anchorLeadRef() const noexcept; // 下锚 / 撤锚用的提前量上界,见 setLeadUnbounded
+    int64_t earlyLeadRef(bool newGen) const noexcept; // 先接用的提前量上界:离线时量到的不算(-1 = 没有)
     // 起播那几块不拿来量提前量和步长,读失败也不计,见 setStartWindow / setEarlyStart。
     bool startQuiet() const noexcept { return startWindow_ || earlyStart_; }
     // 新一代在被首次观测前可能已写的跨度上界(prevN = 上一次 read() 的块长)。
@@ -482,9 +490,11 @@ private:
     std::atomic<bool> leadUnbounded_{false}; // 见 setLeadUnbounded()
     bool startWindow_ = false; // 见 setStartWindow()
     bool startWindowSawGen_ = false; // 窗口打开之后写方换过代
-    bool anchorFromStart_ = false; // 当前窗的锚是起播窗口里按同步规则下的
+    bool anchorFromStart_ = false; // 当前窗的锚是起播窗口 / 先接窗口里按同步规则下的
+    bool anchorOnOldHead_ = false; // ……而且是先接窗口里、起点对不齐、对着起播之前的写头下的
     bool earlyStart_ = false; // 见 setEarlyStart()
     bool earlyBlockOnly_ = false;
+    int64_t earlyOldHead_ = -1; // 起播之前最后看到的写头
     bool earlyGot_ = false; // 先接窗口打开之后读到过
     static_assert(decltype(readOkSinceGap_)::is_always_lock_free, "readOkSinceGap_ must be lock-free (audio thread)");
     std::atomic<u32> privateReadCount_{0};

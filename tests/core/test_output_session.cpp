@@ -3,6 +3,7 @@
 // [J66] 改组)+ OutputStateCodec 往返。用 SegmentBackendInProcess 模拟多实例(进程内,不碰全局段)。
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -6063,11 +6064,12 @@ struct EarlyStartFixture
         REQUIRE(out->earlyWhy() == 0);
     }
 
-    static void write(InputSession& in, std::int64_t t0, int blocks = 1)
+    static void writeSamples(InputSession& in, std::int64_t t0, int count)
     {
-        const std::vector<float> buf(static_cast<std::size_t>(kN) * static_cast<std::size_t>(blocks), 0.5f);
-        scvb::AudioRing::write(in.audioRing().acquire(), t0, buf.data(), kN * blocks);
+        const std::vector<float> buf(static_cast<std::size_t>(count), 0.5f);
+        scvb::AudioRing::write(in.audioRing().acquire(), t0, buf.data(), count);
     }
+    static void write(InputSession& in, std::int64_t t0, int blocks = 1) { writeSamples(in, t0, kN * blocks); }
     static void jump(InputSession& in, std::int64_t t0, int blocks = 1, scvb::u64 by = 1)
     {
         scvb::AudioRing::bumpEpoch(in.audioRing().acquire(), by);
@@ -6133,6 +6135,27 @@ struct EarlyStartFixture
             out->takeEarlyStart();
         }
         return ok ? out->realtimeInject().early : 0;
+    }
+
+    // 平时播放时写方领先读方 lead 个样本,读方量到这个数。
+    void measureLead(int lead)
+    {
+        std::int64_t t = 96000;
+        for (InputSession* in : {a.get(), b.get()})
+        {
+            scvb::AudioRing::bumpEpoch(in->audioRing().acquire());
+            writeSamples(*in, t, lead);
+        }
+        ++readerEpoch;
+        for (int i = 0; i < 8; ++i)
+        {
+            read(1, t);
+            read(3, t);
+            writeBoth(t + lead);
+            t += kN;
+        }
+        REQUIRE(read(1, t));
+        REQUIRE(read(3, t));
     }
 };
 
@@ -6560,23 +6583,7 @@ TEST_CASE("先接:写方说从后面起、Output 从停着的位置起,只认一
 {
     constexpr int kN = EarlyStartFixture::kN;
     EarlyStartFixture f;
-    // 平时写方领先三块:读方量到这个提前量。
-    std::int64_t t = 96000;
-    for (InputSession* in : {f.a.get(), f.b.get()})
-    {
-        f.jump(*in, t, 3);
-    }
-    ++f.readerEpoch;
-    for (int i = 0; i < 8; ++i)
-    {
-        f.read(1, t);
-        f.read(3, t);
-        f.write(*f.a, t + 3 * kN);
-        f.write(*f.b, t + 3 * kN);
-        t += kN;
-    }
-    REQUIRE(f.read(1, t));
-    REQUIRE(f.read(3, t));
+    f.measureLead(3 * kN); // 平时写方领先三块
     // 停在 kParked。
     f.startWriters(EarlyStartFixture::kParked);
     f.block(false, EarlyStartFixture::kParked);
@@ -6592,8 +6599,157 @@ TEST_CASE("先接:写方说从后面起、Output 从停着的位置起,只认一
         f.jump(*f.a, EarlyStartFixture::kParked + kN, 2, 2);
         f.jump(*f.b, EarlyStartFixture::kParked + kN, 2, 2);
         CHECK(f.block(true, EarlyStartFixture::kParked) == 0);
-        CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kAhead, 1));
+        CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kOffset, 1));
     }
+}
+
+// 宿主按延迟补偿给 Output 的位置比 Input 早 d 个样本:平时量到的提前量正好是一块加 d,按它放行的话,开头 d 个样本是环里的
+// 旧内容。停着时的写头看得出两边对不齐,那就只认一块。对得齐的(上面那条「都从后面起」),平时领先几块、起播也领先几块照样
+// 接上。
+// 反向 = 只认一块不看停着时对不对得齐 ⇒ 第一块就接上了。
+TEST_CASE("先接:停着时两边位置对不齐,不认量到的提前量", "[output][session][earlystart]")
+{
+    constexpr int kN = EarlyStartFixture::kN;
+    constexpr std::int64_t kFrom = EarlyStartFixture::kFrom;
+    const int d = GENERATE(179, 3000);
+    INFO("Output 比 Input 早 " << d << " 个样本");
+    EarlyStartFixture f;
+    f.measureLead(kN + d);
+    // 停着:Input 在重写 kParked + d,Output 在 kParked。
+    f.startWriters(EarlyStartFixture::kParked + d);
+    f.block(false, EarlyStartFixture::kParked);
+    f.writeBoth(EarlyStartFixture::kParked + d);
+    f.block(false, EarlyStartFixture::kParked);
+
+    f.jump(*f.a, kFrom, 1, 2);
+    f.jump(*f.b, kFrom, 1, 2);
+    for (int i = 0; i < 16; ++i)
+    {
+        INFO("第 " << i << " 块");
+        CHECK(f.block(true, kFrom - d + static_cast<std::int64_t>(i) * kN) == 0);
+        CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kOffset, 1));
+        f.writeBoth(kFrom + static_cast<std::int64_t>(i + 1) * kN);
+    }
+    CHECK_FALSE(f.out->mixSource(1).earlyStart());
+}
+
+// 同一种宿主从停着的位置起播(LUNA
+// 导出就是先挪到起点再播)。写头和停着时一样,停着时只给了一块的连基线都不作数,但第一块就要
+// 说得出是对不齐:日志只有这一行,写成「还没写到」「没有基线」会把人引到别的原因上。
+// 反向 = 先看写头动没动 ⇒ 停两块那格红在 behind#1;不作数一律报 nobase ⇒ 停一块那格红。
+TEST_CASE("先接:两边位置对不齐、从停着的位置起播,第一块就报对不齐", "[output][session][earlystart]")
+{
+    constexpr int kN = EarlyStartFixture::kN;
+    constexpr int kD = 179;
+    constexpr std::int64_t kTo = EarlyStartFixture::kParked + 24000;
+    const int parkedBlocks = GENERATE(1, 2);
+    INFO("停着给了 " << parkedBlocks << " 块");
+    EarlyStartFixture f;
+    f.measureLead(kN + kD);
+    f.startWriters(kTo + kD);
+    f.block(false, kTo);
+    for (int i = 1; i < parkedBlocks; ++i)
+    {
+        f.writeBoth(kTo + kD);
+        f.block(false, kTo);
+    }
+
+    f.startWriters(kTo + kD);
+    for (int i = 0; i < 8; ++i)
+    {
+        INFO("第 " << i << " 块:" << scvb::diag::earlyWhyText(f.out->earlyWhy()));
+        CHECK(f.block(true, kTo + static_cast<std::int64_t>(i) * kN) == 0);
+        CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kOffset, 1));
+        f.writeBoth(kTo + kD + static_cast<std::int64_t>(i + 1) * kN);
+    }
+    CHECK_FALSE(f.out->mixSource(1).earlyStart());
+}
+
+// 基线那一块写方该换代的,要已经换完、写完。Output 排在 Input 前面跑的宿主,位置刚跳过来的那一块看到的还是旧的代,Input
+// 随后才写下停着时的内容;接着从这里起播,「代变了、写头也盖过这一块」都成立,读出来的却是停着时那一块。
+// 反向 = 不看 settled ⇒ 前三节都接上了。settled 对得齐时不看换没换 ⇒ 第二节红;对不齐时不看换没换 ⇒ 第三节红。
+TEST_CASE("先接:Output 排在 Input 前面跑时,起播前那一块的代不作数", "[output][session][earlystart]")
+{
+    constexpr int kN = EarlyStartFixture::kN;
+    constexpr std::int64_t kParked = EarlyStartFixture::kParked;
+    constexpr std::int64_t kTo = kParked + 24000;
+    EarlyStartFixture f;
+    // 写方都排在 Output 后面写。起播后一块都不该读。
+    const auto stays = [&](std::int64_t from, u32 why) {
+        CHECK(f.block(true, from) == 0);
+        INFO(scvb::diag::earlyWhyText(f.out->earlyWhy()));
+        CHECK(f.out->earlyWhy() == why);
+        f.startWriters(from);
+        for (std::int64_t t = from + kN; t < from + 8 * kN; t += kN)
+        {
+            CHECK(f.block(true, t) == 0);
+            f.writeBoth(t);
+        }
+    };
+    const u32 noBase = whyCode(scvb::diag::EarlyWhy::kNoBase, 1);
+    SECTION("停着只挪了一块就起播")
+    {
+        f.block(false, kTo);
+        f.startWriters(kTo);
+        stays(kTo, noBase);
+    }
+    SECTION("只放了一块,停着时宿主一块都不给,又从原处起播")
+    {
+        f.block(true, kParked);
+        f.startWriters(kParked);
+        stays(kParked, noBase);
+    }
+    SECTION("停着时 Input 重新 prepare(换代、写头归 0),一块之后就起播")
+    {
+        for (InputSession* in : {f.a.get(), f.b.get()})
+        {
+            in->audioRing().acquire()->header->write_head_samples.store(0, std::memory_order_release);
+            scvb::AudioRing::bumpEpoch(in->audioRing().acquire());
+        }
+        f.block(false, kParked);
+        f.startWriters(kParked);
+        stays(kParked, noBase);
+    }
+    SECTION("挪过去停了两块:基线已经是新的代,之后写方一直没写到")
+    {
+        f.block(false, kTo);
+        f.startWriters(kTo);
+        f.block(false, kTo);
+        stays(kTo, whyCode(scvb::diag::EarlyWhy::kStale, 1));
+    }
+}
+
+// 同样只挪了一块就起播,Input 排在前面:Output 看到时它已经换完代、写完了,是好基线。LUNA 从选区起点导出多半就是这个样子。
+// 反向 = 位置刚跳过来的那一块一律不当基线 ⇒ 红。
+TEST_CASE("先接:Input 先跑,停着只挪一块就起播,第一块就接上", "[output][session][earlystart]")
+{
+    constexpr std::int64_t kTo = EarlyStartFixture::kParked + 24000;
+    EarlyStartFixture f;
+    f.startWriters(kTo);
+    f.block(false, kTo);
+    f.startWriters(kTo);
+    CHECK(f.block(true, kTo) == EarlyStartFixture::kBits);
+    CHECK(f.out->earlyFirstBlock());
+}
+
+// 读写真并发的宿主:换了代、第一笔还没发布,写头还是停着时那个。平时领先几块的话,从停着的位置前面一点起播,这个旧写头正好
+// 落在量到的提前量以内。
+// 反向 = 不看写头动没动过 ⇒ 第一块就接上了,读的是旧内容。
+TEST_CASE("先接:换了代、写头还没动,不算写到", "[output][session][earlystart]")
+{
+    constexpr int kN = EarlyStartFixture::kN;
+    constexpr std::int64_t kFrom = EarlyStartFixture::kParked - 2 * kN;
+    EarlyStartFixture f;
+    f.measureLead(4 * kN);
+    f.startWriters(EarlyStartFixture::kParked);
+    f.block(false, EarlyStartFixture::kParked);
+    scvb::AudioRing::bumpEpoch(f.a->audioRing().acquire());
+    scvb::AudioRing::bumpEpoch(f.b->audioRing().acquire());
+    CHECK(f.block(true, kFrom) == 0);
+    CHECK(f.out->earlyWhy() == whyCode(scvb::diag::EarlyWhy::kBehind, 1));
+    f.write(*f.a, kFrom, 2);
+    f.write(*f.b, kFrom, 2);
+    CHECK(f.block(true, kFrom + kN) == EarlyStartFixture::kBits);
 }
 
 // 只读观察实例没有槽,从来不先接;[M] 还没判过的也不接。

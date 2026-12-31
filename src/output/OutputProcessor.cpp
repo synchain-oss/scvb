@@ -1078,13 +1078,15 @@ void ScvbOutputAudioProcessor::renderSpan(juce::AudioBuffer<float>& buffer, int 
     // 起播时先接:候选的那一组先整组读一遍,都读到了才算数;差一条就当没有这回事,总线保持原声,下一段再看。
     // 读到的结果留着给下面用,同一段不读第二遍。
     EarlyRead early;
+    bool snap = false; // 起播第一块、前面没有声音:直接到位,不走过渡(见下面 early.complete 那一段)
     if (!offline && !session_.earlyTaken() && realtime.early != 0)
     {
         early = readEarlyGroup(realtime.early & enabled, n, t0);
         if (early.complete)
         {
+            snap = offset == 0 && session_.earlyFirstBlock() && lastBusSilent_;
             session_.takeEarlyStart();
-            playStart_.noteEarlyTaken(offset);
+            playStart_.noteEarlyTaken(offset, snap);
         }
         else
         {
@@ -1139,11 +1141,10 @@ void ScvbOutputAudioProcessor::renderSpan(juce::AudioBuffer<float>& buffer, int 
 
     if (early.complete)
     {
-        // 先接的这一段。起播第一块、前面没有声音:全部直接到位,第 0 个样本就对。
+        // 先接的这一段。起播第一块、前面没有声音(snap):全部直接到位,第 0 个样本就对。
         // 否则走 80 ms 总线等功率交叉,逐轨从 0 一起淡入(上一段还在混的轨接着现在的值),和平时接上同一个形状。总线上的
         // 原声和混音相同时两者叠乘是 cosθ + (2θ/π)·sinθ,最多高出 0.65 dB、不会凹;逐轨直接置 1 的话会高出 3 dB。
         // 混音此刻还听不见的话,声像、音量、宽度、M/S 也同块到位:总线直通期间它们停在上一次播放的值上,不能从那里滑过来。
-        const bool snap = offset == 0 && session_.earlyFirstBlock() && lastBusSilent_;
         if (snap || releasablePrev == 0)
         {
             authority_.snapNextBlock();
@@ -1401,7 +1402,7 @@ void ScvbOutputAudioProcessor::renderBypassedUnity(juce::AudioBuffer<float>& buf
         if (early.complete)
         {
             session_.takeEarlyStart();
-            playStart_.noteEarlyTaken(offset);
+            playStart_.noteEarlyTaken(offset, /*snap=*/true); // 这条路没有过渡
         }
     }
     else if (!offline && realtime.early == 0 && realtime.inject != 0)

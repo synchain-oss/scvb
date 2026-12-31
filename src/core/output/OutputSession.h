@@ -409,6 +409,9 @@ private:
         int64_t t0 = 0;
         std::array<const AudioRingBinding*, kMaxChannels> ring{};
         std::array<u64, kMaxChannels> epoch{};
+        std::array<int64_t, kMaxChannels> head{}; // 写头
+        u32 aligned = 0; // 写头正好在这一块块尾的轨:读写两边的位置对得齐
+        u32 settled = 0; // 写方在这一块的换代已经看到了、也写完了(或者这一块它本来就不换代)的轨,才能当基线
     };
     u32 earlyStartVerdict(const EarlyStartBlock& b, const EarlyEpochs& now) noexcept;
     void refreshGlobalInfo(u64 nowMs);

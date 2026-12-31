@@ -163,6 +163,16 @@ int64_t ShmRingMixSource::leadHiRef() const noexcept
     return leadCur_.samples > 0 ? leadCur_.hi : -1;
 }
 
+int64_t ShmRingMixSource::earlyLeadRef(bool newGen) const noexcept
+{
+    // 取的是 read() 换代之后 leadHiRef 会用的那一份:newGen = 写方已经换代、读方还没看到,本代的测量到 newGeneration 才
+    // 收尾。
+    // 离线时照样量提前量(宽限和上一代窗要用),跨代、跨重绑都留着,导出完第一次实时起播取到的可能就是它。写方那时可以一口
+    // 气领先任意多块,认它等于没有上界。
+    const LeadStat& s = leadPrev_.samples > 0 && !(newGen && leadCur_.samples > 0) ? leadPrev_ : leadCur_;
+    return s.samples > 0 && !s.unbounded ? s.hi : -1;
+}
+
 ShmRingMixSource::EarlyHead ShmRingMixSource::earlyHead(int64_t t0, int n, int64_t hostBlockEnd,
                                                         bool blockOnly) const noexcept
 {
@@ -177,10 +187,9 @@ ShmRingMixSource::EarlyHead ShmRingMixSource::earlyHead(int64_t t0, int n, int64
     {
         return EarlyHead::kBehind;
     }
-    // 提前量取 read() 换代之后会用的那一份:上一代的测量在 newGeneration 里才收尾。
-    const int64_t lead = leadCur_.samples > 0 && e != gen_ ? leadCur_.hi : leadHiRef();
+    const int64_t lead = blockOnly ? 0 : earlyLeadRef(/*newGen=*/e != gen_);
     const int64_t slack = std::max<int64_t>(hostBlockEnd - (t0 + n), 0);
-    return w - t0 <= std::max<int64_t>(blockOnly ? 0 : lead, n) + slack ? EarlyHead::kReady : EarlyHead::kAhead;
+    return w - t0 <= std::max<int64_t>(lead, n) + slack ? EarlyHead::kReady : EarlyHead::kAhead;
 }
 
 bool ShmRingMixSource::layoutCurrent() const noexcept
@@ -212,6 +221,7 @@ void ShmRingMixSource::clearWindows() noexcept
     curVf_ = 0;
     anchorOnUnconfirmed_ = false;
     anchorFromStart_ = false;
+    anchorOnOldHead_ = false;
     anchorAtStepHead_ = false;
     prevOn_ = false;
     prevBLowKnown_ = false;
@@ -380,6 +390,7 @@ void ShmRingMixSource::newGeneration(u64 e, int64_t w, bool flux, bool jumped, b
     curVf_ = 0;
     anchorOnUnconfirmed_ = false;
     anchorFromStart_ = false;
+    anchorOnOldHead_ = false;
     anchorAtStepHead_ = false;
     headConfirmed_ = false;
     headTentative_ = false;
@@ -407,8 +418,8 @@ void ShmRingMixSource::newGeneration(u64 e, int64_t w, bool flux, bool jumped, b
     firstObservation(w, jumped, skipped, prevN, ring);
 }
 
-void ShmRingMixSource::sameGeneration(int64_t w, bool flux, bool jumped, bool skipped, int64_t prevN,
-                                      int64_t ring) noexcept
+void ShmRingMixSource::sameGeneration(int64_t w, bool flux, bool jumped, bool skipped, int64_t prevN, int64_t ring,
+                                      int64_t hostEnd) noexcept
 {
     if (jumped)
     {
@@ -450,8 +461,9 @@ void ShmRingMixSource::sameGeneration(int64_t w, bool flux, bool jumped, bool sk
     {
         // 换代(或归零)之后写头第一次动:此后的写头一定是本代写的。暂定的头(R5)也在这里复核。
         const int64_t anchorLead = anchorLeadRef();
-        if (curAnchored_ && anchorOnUnconfirmed_ &&
-            (w < lastW_ || (!anchorFromStart_ && w - lastW_ > (anchorLead >= 0 ? anchorLead : ring) + prevN)))
+        const bool tooFar = anchorFromStart_ ? anchorOnOldHead_ && w > hostEnd // 见 setEarlyStart
+                                             : w - lastW_ > (anchorLead >= 0 ? anchorLead : ring) + prevN;
+        if (curAnchored_ && anchorOnUnconfirmed_ && (w < lastW_ || tooFar))
         {
             // 锚是对着一个可能属于上一代的写头下的,写头这一动(往回、或一下子远远超过提前量上界)
             // 与「那就是本代的头」对不上 ⇒ 这个锚不可信,按规则重来。
@@ -473,6 +485,7 @@ void ShmRingMixSource::sameGeneration(int64_t w, bool flux, bool jumped, bool sk
         }
         anchorOnUnconfirmed_ = false;
         anchorFromStart_ = false;
+        anchorOnOldHead_ = false;
         anchorAtStepHead_ = false;
         // 确认之前记下的写头(firstObservation 的 curHi_ = w)可能是上一代的旧头,不能算进本代的最大写头。
         curHi_ = 0;
@@ -521,7 +534,7 @@ void ShmRingMixSource::tryAnchor(int64_t t0, int64_t w, int n, int64_t slack, in
     // 「写方这次起播写过」由 OutputSession 证明过了,见 setEarlyStart。
     const bool earlySync = earlyStart_ && !earlyGot_ && syncRule;
     const int64_t lim = startSync     ? -1
-                        : earlyStart_ ? std::max<int64_t>(earlyBlockOnly_ ? 0 : leadHiRef(), n)
+                        : earlyStart_ ? std::max<int64_t>(earlyBlockOnly_ ? 0 : earlyLeadRef(/*newGen=*/false), n)
                                       : anchorLeadRef();
     const bool near = t0 <= w && (w - t0) <= (lim >= 0 ? lim : ring) + slack;
     // 锁步 = 上一代里写头从不领先读方超过一块(写方一次产出或读方一块,取大者),且曾恰好停在读方块尾。
@@ -539,7 +552,8 @@ void ShmRingMixSource::tryAnchor(int64_t t0, int64_t w, int n, int64_t slack, in
         if (!curAnchored_)
         {
             anchorOnUnconfirmed_ = !headConfirmed_;
-            anchorFromStart_ = startSync;
+            anchorFromStart_ = startSync || earlySync;
+            anchorOnOldHead_ = earlySync && earlyBlockOnly_ && w == earlyOldHead_;
         }
         curVf_ = curAnchored_ ? std::min(curVf_, t0) : t0;
         curAnchored_ = true;
@@ -958,7 +972,7 @@ bool ShmRingMixSource::read(int64_t t0, float* dst, int n, u64 readerEpoch, int6
     }
     else
     {
-        sameGeneration(w, flux, jumped, skipped, prevN, ring);
+        sameGeneration(w, flux, jumped, skipped, prevN, ring, std::max(t1, hostBlockEnd));
     }
     if (startWindow_ && !startWindowSawGen_)
     {
@@ -1061,6 +1075,7 @@ bool ShmRingMixSource::read(int64_t t0, float* dst, int n, u64 readerEpoch, int6
         const int64_t past = w - t1;
         leadCur_.hi = leadCur_.samples > 0 ? std::max(leadCur_.hi, ahead) : ahead;
         leadCur_.lo = leadCur_.samples > 0 ? std::min(leadCur_.lo, past) : past;
+        leadCur_.unbounded = leadCur_.unbounded || leadUnbounded_.load(std::memory_order_relaxed);
         ++leadCur_.samples;
     }
     if (c.privLen > 0)

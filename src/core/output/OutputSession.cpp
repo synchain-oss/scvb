@@ -779,6 +779,16 @@ void OutputSession::noteEarlyStart(const EarlyStartBlock& b) noexcept
     // 宿主没报在播时,时间线跳到新位置的那一块还看不出在跑,下一块接着走了才算起播。写方在跳的那一块就换了代,所以基线要
     // 取跳之前的;报在播的宿主先挪一块再播也一样。停着没挪过、直接从下一块位置接着走的,写方不换代,证不了,照旧等 [M]。
     // 写方已经跑在前面的宿主(REAPER 的预先处理)基线可能就取到了新的代,或者写头领先太多,同样照旧等 [M]。
+    //
+    // 证据只说「写方换代之后写过」,没说从哪一帧起写,所以还要看基线那一块两边对不对得齐(写头正好在块尾):对得齐才认平时
+    // 量到的提前量,对不齐一律只认一块。宿主按延迟补偿给 Output 的位置比 Input 早 d 个样本时,平时量到的提前量就是一块加
+    // d,按它放行的话开头 d 个样本是环里的旧内容。
+    // 换代本身也要落在基线之前。位置刚跳到基线那一块、Output 又排在 Input 前面跑的宿主,Output 看到的还是旧的代,Input
+    // 随后才换代、写下停着时的那一块;拿它当基线,那一块就会被当成这次起播写的。所以基线那一块写方该换代的话,要已经看到
+    // 它换了、写头也到了块尾;不该换代的话,要确实没换(Input 重新 prepare 也会换)。不满足就当没有基线。
+    // 只能看出 Output 自己位置跳了的那一块。Output 先跑的宿主上,Input 在 Output
+    // 位置没跳时自己换代(停着时用同样的参数重新
+    // prepare;平时领先一块、只停一块就原处再播),基线照样作数,开头一块可能是停着时写的。
     const u32 gen = startGen_.load(std::memory_order_acquire);
     const bool offline = nonRealtime_.load(std::memory_order_relaxed);
     if (gen != earlyGen_ || offline)
@@ -796,21 +806,32 @@ void OutputSession::noteEarlyStart(const EarlyStartBlock& b) noexcept
         return; // 离线的交接归 offlineInjectMask
     }
 
+    const bool continues = b.haveTime && earlyHasPos_ && b.t0 == earlyNext_;
+    const bool running = b.playing || continues;
+    // 写方在这一块该不该换代,口径同 InputProcessor:位置不接着,而且在播或者和上一块不在同一个位置。作废之后的第一块不知
+    // 道上一块在哪,按该换代算。
+    const bool jumps = b.haveTime && !continues && (b.playing || !earlyHasPos_ || b.t0 != earlyLast_);
+
     EarlyEpochs now;
     now.valid = true;
     now.t0 = b.t0;
     for (u32 i = 0; i < kMaxChannels; ++i)
     {
         const AudioRingBinding* const ring = sources_[i].acquire();
-        if (ring != nullptr && ring->bound && ring->header != nullptr)
+        if (ring == nullptr || !ring->bound || ring->header == nullptr)
         {
-            now.ring[i] = ring;
-            now.epoch[i] = ring->header->epoch.load(std::memory_order_acquire);
+            continue;
         }
+        now.ring[i] = ring;
+        // 先代后写头:中间写方换了代的话,代是旧的,下面就按「还没换」算。
+        now.epoch[i] = ring->header->epoch.load(std::memory_order_acquire);
+        now.head[i] = static_cast<int64_t>(ring->header->write_head_samples.load(std::memory_order_acquire));
+        const bool bumped = !earlySeen_.valid || earlySeen_.ring[i] != ring || earlySeen_.epoch[i] != now.epoch[i];
+        const bool aligned = b.haveTime && now.head[i] == b.t0 + b.total;
+        now.aligned |= aligned ? 1u << i : 0u;
+        now.settled |= (aligned ? bumped || !jumps : !bumped && !jumps) ? 1u << i : 0u;
     }
 
-    const bool continues = b.haveTime && earlyHasPos_ && b.t0 == earlyNext_;
-    const bool running = b.playing || continues;
     earlyFirstBlock_ = false;
     if (!running)
     {
@@ -952,10 +973,16 @@ u32 OutputSession::earlyStartVerdict(const EarlyStartBlock& b, const EarlyEpochs
         {
             return fail(EarlyWhy::kStale, i + 1);
         }
+        if ((earlyBase_.settled & bit) == 0)
+        {
+            // 不接都一样,只是说得更准:此刻已经领先超过一块的,多半是两边的位置本来就对不齐,不是基线来得太早。
+            return fail(now.head[i] - b.t0 > b.total ? EarlyWhy::kOffset : EarlyWhy::kNoBase, i + 1);
+        }
         verdict |= bit;
+        // 停着时两边对不齐,只认一块的领先(见 noteEarlyStart)。
         // 一次加 2 = 写方从它停着的位置后面起播(InputProcessor)。Output 自己也是往后起播的话,两边说的是同一件事;Output
-        // 却是从停着的位置起的,写方就漏了开头一段,那一段环里是旧的,读方这时只认一块的领先。
-        if (advanced >= 2 && earlyRunT0_ <= earlyBase_.t0)
+        // 却是从停着的位置起的,写方就漏了开头一段,那一段环里是旧的,同样只认一块。
+        if ((earlyBase_.aligned & bit) == 0 || (advanced >= 2 && earlyRunT0_ <= earlyBase_.t0))
         {
             blockOnly |= bit;
         }
@@ -970,17 +997,29 @@ u32 OutputSession::earlyStartVerdict(const EarlyStartBlock& b, const EarlyEpochs
         {
             continue;
         }
-        const auto head = sources_[i].earlyHead(b.t0, b.span, b.t0 + b.total, (blockOnly & (1u << i)) != 0);
-        if (head != ShmRingMixSource::EarlyHead::kReady)
+        const bool oneBlock = (blockOnly & (1u << i)) != 0;
+        const auto head = sources_[i].earlyHead(b.t0, b.span, b.t0 + b.total, oneBlock);
+        if (head == ShmRingMixSource::EarlyHead::kBehind)
         {
-            return fail(head == ShmRingMixSource::EarlyHead::kBehind ? EarlyWhy::kBehind : EarlyWhy::kAhead, i + 1);
+            return fail(EarlyWhy::kBehind, i + 1);
+        }
+        if (head == ShmRingMixSource::EarlyHead::kAhead)
+        {
+            return fail(oneBlock ? EarlyWhy::kOffset : EarlyWhy::kAhead, i + 1);
+        }
+        // 换了代、写头却还停在起播之前的位置:写方的第一笔还没发布(读写真并发的宿主上才看得见),算还没写到。正好在这一块
+        // 块尾的例外:从停着的位置起播,写完了就是这个样子。放在领先判定之后:两边对不齐的宿主从停着的位置起播,写头也不动,
+        // 那要报对不齐。
+        if (now.head[i] == earlyBase_.head[i] && now.head[i] != b.t0 + b.total)
+        {
+            return fail(EarlyWhy::kBehind, i + 1);
         }
     }
     for (u32 i = 0; i < kMaxChannels; ++i)
     {
         if ((verdict & (1u << i)) != 0)
         {
-            sources_[i].setEarlyStart(true, (blockOnly & (1u << i)) != 0);
+            sources_[i].setEarlyStart(true, (blockOnly & (1u << i)) != 0, earlyBase_.head[i]);
         }
     }
     earlyWindows_ |= verdict;
