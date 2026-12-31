@@ -19532,6 +19532,8 @@ struct EarlyRig
     juce::MidiBuffer midi;
     std::array<bool, kCount> called{true, true, true, true};
     std::array<bool, kCount> bypassed{};
+    std::array<int, kCount> inBlock{}; // 各轨自己的块长(0 = 和 Output 一样),见 splitInput
+    std::array<std::vector<float>, kCount> ahead{}; // 这样的轨已经算好、总线还没要的
     bool outputBypassed = false;
     std::int64_t outputShift = 0; // 宿主给 Output 的位置比 Input 早几个样本(延迟补偿)
     bool outputFirst = false; // Output 排在 Input 前面跑;总线上放的是各轨直通时的原声
@@ -19593,11 +19595,34 @@ struct EarlyRig
         bus.clear();
         for (std::size_t i = 0; i < kCount; ++i)
         {
-            oneInput(i);
+            inBlock[i] == 0 ? oneInput(i) : splitInput(i);
             bus.addFrom(0, 0, one, 0, 0, block);
             bus.addFrom(1, 0, one, 0, 0, block);
         }
     }
+    // 块长和 Output 不一样的轨(LUNA 没开监听的轨固定按 512 跑,开了监听的轨和总线按缓冲设置跑)。
+    // Output 这一块还没算到,就先按自己的块长往前跑。停着时谁都停在同一个位置上重写。
+    void splitInput(std::size_t i)
+    {
+        std::vector<float>& queue = ahead[i];
+        const std::int64_t at = ph.timeSamples;
+        const int wanted = block;
+        block = inBlock[i];
+        one.setSize(1, block);
+        while (queue.size() < static_cast<std::size_t>(wanted))
+        {
+            ph.timeSamples = ph.playing ? at + static_cast<std::int64_t>(queue.size()) : at;
+            oneInput(i);
+            queue.insert(queue.end(), one.getReadPointer(0), one.getReadPointer(0) + block);
+        }
+        ph.timeSamples = at;
+        block = wanted;
+        one.setSize(1, block);
+        one.copyFrom(0, 0, queue.data(), block);
+        queue.erase(queue.begin(), queue.begin() + block);
+    }
+    // 停走带、挪位置:宿主扔掉提前算好的。
+    void flush() { ahead = {}; }
     void output()
     {
         ph.timeSamples -= outputShift;
@@ -19687,6 +19712,7 @@ struct EarlyRig
     // 停着时给的是静音(LUNA 停着时总线没声)。
     void parkInPassthrough(bool realHysteresis = false)
     {
+        flush();
         ph.playing = false;
         const float resume = factor;
         factor = 0.0f;
@@ -19706,9 +19732,16 @@ struct EarlyRig
             }
         }
         const auto rawGain = [this] {
+            flush();
             factor = 1.0f;
             inputs();
-            const float g = gainAt(block - 1)[0];
+            int first = block; // 停着时块短的轨一直重写同一段,只有它的第一块对得上位置
+            for (const int n : inBlock)
+            {
+                first = n > 0 ? std::min(first, n) : first;
+            }
+            const float g = gainAt(first - 1)[0];
+            flush();
             factor = 0.0f;
             return g;
         };
@@ -19733,6 +19766,7 @@ struct EarlyRig
 
     void startAt(std::int64_t from, float newFactor = 1.0f)
     {
+        flush();
         ph.timeSamples = from;
         ph.playing = true;
         factor = newFactor;
@@ -19854,19 +19888,23 @@ TEST_CASE("HOST:停够滞回再从别处起播,第 0 个样本就是混音,一�
         int block;
         int prepared; // 0 = 和 block 一样;否则宿主给的块比 prepare 时说的长,Output 分段渲染
         bool realHysteresis;
+        std::int64_t from = 960000;
     };
     const Cell cell =
         GENERATE(Cell{48000.0, 512, 0, true}, Cell{44100.0, 64, 0, false}, Cell{48000.0, 64, 0, false},
                  Cell{44100.0, 128, 0, false}, Cell{48000.0, 128, 0, false}, Cell{44100.0, 1024, 0, false},
-                 Cell{48000.0, 1024, 0, false}, Cell{48000.0, 1300, 512, false});
-    INFO("sr=" << cell.sr << " block=" << cell.block << " prepared=" << cell.prepared);
+                 Cell{48000.0, 1024, 0, false}, Cell{48000.0, 1300, 512, false}, Cell{96000.0, 2048, 0, false},
+                 Cell{192000.0, 256, 0, false}, Cell{44100.0, 4096, 512, false}, Cell{48000.0, 8192, 0, false},
+                 Cell{48000.0, 512, 0, false, 0}, Cell{48000.0, 1300, 512, false, 0});
+    INFO("sr=" << cell.sr << " block=" << cell.block << " prepared=" << cell.prepared << " from=" << cell.from);
     const auto setup = [](EarlyRig& r) { r.setPans(kEarlyPans); };
-    const ExportLevel gain = offlineGain(cell.sr, cell.block, setup);
+    const ExportLevel gain = offlineGain(cell.sr, kBlock, setup); // 稳态增益,和块长无关
 
     EarlyRig r(cell.sr, cell.block, cell.prepared);
     setup(r);
+    r.ph.timeSamples = 480000;
     r.parkInPassthrough(cell.realHysteresis);
-    r.startAt(960000);
+    r.startAt(cell.from);
     const auto check = [&] {
         INFO("位置 " << r.ph.timeSamples);
         CHECK(r.diff(gain) <= kBusTransparentTolerance);
@@ -20185,6 +20223,214 @@ TEST_CASE("HOST:起播之后块变长,第二块照样是混音", "[host][earlyst
     r.checkNoMisalign();
 }
 
+// 宿主每块给的长度都不一样(Studio One 的 Dropout Protection、首块切短):平时、停着、起播后都在变,从别处起播照样第 0 个
+// 样本就对。环里留着上一次的内容。
+// 反向 = processBlock 不调 noteEarlyStart ⇒ 开头是原声。
+TEST_CASE("HOST:块长一直在变的宿主,起播第 0 个样本就是混音", "[host][earlystart]")
+{
+    const bool alternate = GENERATE(false, true);
+    INFO((alternate ? "64、2048 交替" : "先 64 后 2048"));
+    const auto setup = [](EarlyRig& r) { r.setPans(kEarlyPans); };
+    const ExportLevel gain = offlineGain(kSr, kBlock, setup);
+    EarlyRig r(kSr, kBlock, 2048);
+    setup(r);
+    const auto lengthOf = [&](int k) { return alternate ? (k % 2 == 0 ? 64 : 2048) : (k < 20 ? 64 : 2048); };
+    int k = 0;
+    const auto next = [&] { r.setBlock(lengthOf(k++)); };
+    r.startAt(480000, -1.0f);
+    for (int b = 0; b < 400; ++b)
+    {
+        next();
+        r.play();
+        if (b % 4 == 0)
+        {
+            MonoMultiRig::pump(5);
+        }
+    }
+    REQUIRE(r.countHealthy() == EarlyRig::kCount);
+    r.ph.timeSamples = 480000;
+    r.setBlock(kBlock);
+    r.parkInPassthrough();
+    r.factor = 0.0f;
+    for (int b = 0; b < 9; ++b)
+    {
+        next();
+        r.render();
+    }
+
+    k = 0;
+    r.startAt(500000);
+    const auto check = [&] {
+        INFO("第 " << k << " 块,位置 " << r.ph.timeSamples);
+        CHECK(r.diff(gain) <= kBusTransparentTolerance);
+    };
+    bool handed = false;
+    for (int b = 0; b < 600 && !handed; ++b)
+    {
+        next();
+        r.inputs();
+        const bool muted = r.bus.getMagnitude(0, r.block) == 0.0f;
+        r.output();
+        check();
+        r.ph.timeSamples += r.block;
+        if (b >= 40)
+        {
+            MonoMultiRig::pump(5);
+            handed = muted && r.countHealthy() == EarlyRig::kCount;
+        }
+    }
+    REQUIRE(handed);
+    r.checkNoMisalign();
+}
+
+// 停着时两边对得齐,起播第一块 Output 的位置才比 Input 早一截(延迟补偿只在播放时加上):这一截环里是上一次播放的(素材取
+// 负)。平时量到的领先里不能含着块长:宿主块分段渲染、或者起播的块比平时短,早的那一截就被放过去了。
+// 反向 = 量「写头超出块首多少」⇒ 三格不是对照的都红:第一块就换成了混音,里面有上一次的内容。
+TEST_CASE("HOST:起播时 Output 的位置才早一截,不先接,旧内容一个样本都不出来", "[host][earlystart]")
+{
+    struct Cell
+    {
+        int prepared;
+        int usual; // 平时和停着时的块长
+        int first; // 起播第一块
+        int then;
+        int early;
+    };
+    // 一、三是对照:平时量到的领先正好等于这一块,本来就挡得住。
+    const Cell cell =
+        GENERATE(Cell{1300, 1300, 1300, 1300, 700}, Cell{512, 1300, 1300, 1300, 700}, Cell{1024, 256, 256, 256, 600},
+                 Cell{1024, 1024, 256, 256, 600}, Cell{2048, 2048, 64, 2048, 300});
+    INFO("prepare " << cell.prepared << ",平时 " << cell.usual << ",起播 " << cell.first << " / " << cell.then << ",早 "
+                    << cell.early);
+    EarlyRig r(kSr, cell.usual, cell.prepared);
+    r.setPans(kEarlyPans);
+    r.startAt(480000, -1.0f);
+    r.playUntilHandedBack(1.0, [] {});
+    const std::int64_t end = r.ph.timeSamples;
+    r.parkInPassthrough();
+    r.factor = 0.0f;
+    for (int b = 0; b < r.blocksFor(0.1); ++b) // 块短,停进直通时的淡出要多走几块才走完
+    {
+        r.render();
+    }
+
+    r.outputShift = cell.early;
+    r.setBlock(cell.first);
+    r.startAt((480000 + end) / 2);
+    for (int b = 0; b < 32; ++b)
+    {
+        r.render();
+        INFO("第 " << b << " 块");
+        CHECK(r.diff({kEarlyDry, kEarlyDry}) <= kBusTransparentTolerance);
+        r.ph.timeSamples += r.block;
+        r.setBlock(cell.then);
+    }
+}
+
+// 有的轨块长比 Output 长。先接上之后 80 ms 从原声连续地过到混音,没有哪一条轨缺一块,一直到 [M] 接手。
+// 缺一块的样子:还有别的轨读得到时是一个台阶;全都读不到时总线退回原声再来一次,到齐就晚了。
+// 环里留着上一次的内容(素材取负)。
+// 反向 = 从停着的位置起播时,写头和停着时一样也算写到了 ⇒ 每一格「从停着的位置」都红:接上之后断一个 Input 块。
+TEST_CASE("HOST:有的轨块长比 Output 长,先接上之后没有一条轨缺块", "[host][earlystart]")
+{
+    struct Cell
+    {
+        std::array<int, EarlyRig::kCount> in;
+        int out;
+        bool lastOff; // 面板关掉第 4 条
+    };
+    const Cell cell = GENERATE(Cell{{512, 512, 512, 128}, 128, false}, Cell{{512, 512, 512, 128}, 128, true},
+                               Cell{{512, 512, 512, 512}, 128, false}, Cell{{4096, 4096, 4096, 512}, 512, false});
+    const bool fromParked = GENERATE(true, false);
+    INFO("Input " << cell.in[0] << " / " << cell.in[3] << ",Output " << cell.out << ",第 4 条关着=" << cell.lastOff
+                  << ",从停着的位置起播=" << fromParked);
+    const auto setup = [&](EarlyRig& r) {
+        r.setPans(kEarlyPans);
+        r.out.runtime().channels[3].enabled = !cell.lastOff;
+        ++r.out.runtime().configSeq;
+        MonoMultiRig::pump(60);
+    };
+    const ExportLevel gain = offlineGain(kSr, kBlock, setup);
+    EarlyRig r(kSr, cell.out, cell.in[0]);
+    r.inBlock = cell.in;
+    setup(r);
+    r.startAt(480000, -1.0f);
+    r.playUntilHandedBack(1.0, [] {});
+    const std::int64_t parked = (480000 + r.ph.timeSamples) / 2; // 放过的地方
+    r.ph.timeSamples = parked;
+    r.parkInPassthrough();
+    r.factor = 0.0f;
+    for (int b = 0; b < r.blocksFor(0.1); ++b) // 块短,停进直通时的淡出要多走几块才走完
+    {
+        r.render();
+    }
+
+    const std::int64_t from = fromParked ? parked : parked + 1234;
+    r.startAt(from);
+    std::int64_t leftRaw = -1; // 从哪个样本起不再是原声
+    std::int64_t lastOther = -1; // 最后一个不是混音的样本
+    ExportLevel last{kEarlyDry, kEarlyDry};
+    float step = 0.0f;
+    for (int b = 0; b < r.blocksFor(0.4); ++b)
+    {
+        r.render();
+        for (int s = 0; s < r.block; ++s)
+        {
+            const std::int64_t at = r.ph.timeSamples - from + s;
+            const ExportLevel g = r.gainAt(s);
+            for (std::size_t c = 0; c < 2; ++c)
+            {
+                step = std::max(step, std::abs(g[c] - last[c]));
+                leftRaw = leftRaw < 0 && std::abs(g[c] - kEarlyDry) > 1e-5f ? at : leftRaw;
+                lastOther = std::abs(g[c] - gain[c]) > 1e-4f ? at : lastOther;
+            }
+            last = g;
+        }
+        r.ph.timeSamples += r.block;
+    }
+    INFO("第 " << leftRaw << " 个样本开始过渡,第 " << lastOther << " 个样本之后都是混音,相邻样本最多差 " << step);
+    REQUIRE(leftRaw >= 0);
+    CHECK(leftRaw <= 2 * cell.in[0]); // 最晚在各轨的第二块末尾接上
+    CHECK(lastOther - leftRaw <= static_cast<std::int64_t>(0.08 * kSr));
+    CHECK(step < 1e-3f); // 口径同「停着监听时按播放」
+    r.playUntilHandedBack(1.0, [&] {
+        INFO("位置 " << r.ph.timeSamples - from);
+        CHECK(r.diff(gain) <= kBusTransparentTolerance);
+    });
+    r.checkNoMisalign();
+}
+
+// 反过来:Input 每块 256、Output 每块 1024。写方写完四小块 Output 才算,写头正好在 Output 的块尾,第 0 个样本就对。
+// 反向 = processBlock 不调 noteEarlyStart ⇒ 开头是原声。
+TEST_CASE("HOST:各轨块长比 Output 短,第 0 个样本接上", "[host][earlystart]")
+{
+    const bool fromParked = GENERATE(true, false);
+    INFO("从停着的位置起播=" << fromParked);
+    const auto setup = [](EarlyRig& r) { r.setPans(kEarlyPans); };
+    const ExportLevel gain = offlineGain(kSr, kBlock, setup);
+    EarlyRig r(kSr, 1024);
+    r.inBlock = {256, 256, 256, 256};
+    setup(r);
+    r.startAt(480000, -1.0f);
+    r.playUntilHandedBack(1.0, [] {});
+    const std::int64_t parked = (480000 + r.ph.timeSamples) / 2;
+    r.ph.timeSamples = parked;
+    r.parkInPassthrough();
+    r.startAt(fromParked ? parked : parked + 1234);
+    const auto check = [&] {
+        INFO("位置 " << r.ph.timeSamples);
+        CHECK(r.diff(gain) <= kBusTransparentTolerance);
+    };
+    for (int b = 0; b < r.blocksFor(0.3); ++b)
+    {
+        r.render();
+        check();
+        r.ph.timeSamples += r.block;
+    }
+    r.playUntilHandedBack(10.0, check);
+    r.checkNoMisalign();
+}
+
 // 停着时宿主把位置挪到要导出的地方,只给一块就起播。Input 先跑的宿主上,Output 在那一块看到的已经是换完的代,第 0 个样本
 // 接上;Output 先跑的宿主上那一块的代不作数,环里停着时写的那一块(这里是静音)不能当成这次起播写的放出来。
 // 反向 = 不看 settled ⇒ 第二遍第一块就换成了混音(停着时那块静音)。位置刚跳过来的一律不当基线 ⇒ 第一遍开头是原声。
@@ -20395,7 +20641,17 @@ TEST_CASE("HOST:两层 SCVB 一起起播,两层都从第 0 个样本接上", "[h
 {
     constexpr int kUpperGroup = 4;
     constexpr float kSolo = 0.2f;
-    EarlyRig r; // 下层
+    struct Cell
+    {
+        double sr;
+        int block;
+        int prepared;
+    };
+    const Cell cell = GENERATE(Cell{48000.0, 512, 512}, Cell{44100.0, 128, 128}, Cell{96000.0, 1024, 1024},
+                               Cell{48000.0, 2048, 512}); // 最后一格宿主块比 prepare 时说的长,分段渲染
+    INFO("sr=" << cell.sr << " block=" << cell.block << " prepared=" << cell.prepared);
+    const int block = cell.block;
+    EarlyRig r(cell.sr, block, cell.prepared); // 下层
     r.setPans(kEarlyPans);
     r.parkInPassthrough();
 
@@ -20403,7 +20659,7 @@ TEST_CASE("HOST:两层 SCVB 一起起播,两层都从第 0 个样本接上", "[h
     upper.setGroupId(kUpperGroup);
     REQUIRE(upper.groupId() == kUpperGroup);
     upper.setPlayHead(&r.ph);
-    upper.prepareToPlay(kSr, kBlock);
+    upper.prepareToPlay(cell.sr, cell.prepared);
     std::array<std::unique_ptr<ScvbInputAudioProcessor>, 2> upperIns; // 下层总线(立体声)、单独的一条轨
     for (std::size_t i = 0; i < upperIns.size(); ++i)
     {
@@ -20416,7 +20672,7 @@ TEST_CASE("HOST:两层 SCVB 一起起播,两层都从第 0 个样本接上", "[h
         p->setGroupId(kUpperGroup);
         p->setChannelId(static_cast<int>(i) + 1);
         p->setPlayHead(&r.ph);
-        p->prepareToPlay(kSr, kBlock);
+        p->prepareToPlay(cell.sr, cell.prepared);
         upperIns[i] = std::move(p);
     }
     int replaced = 0;
@@ -20424,20 +20680,20 @@ TEST_CASE("HOST:两层 SCVB 一起起播,两层都从第 0 个样本接上", "[h
     REQUIRE(upper.setTrackManual(1, /*isPan=*/true, 30.0f, replaced, locked));
     REQUIRE(upper.setTrackManual(2, /*isPan=*/true, -70.0f, replaced, locked));
 
-    juce::AudioBuffer<float> top(2, kBlock);
-    juce::AudioBuffer<float> solo(1, kBlock);
+    juce::AudioBuffer<float> top(2, block);
+    juce::AudioBuffer<float> solo(1, block);
     const auto render = [&] {
         r.render();
         upperIns[0]->processBlock(r.bus, r.midi);
-        for (int s = 0; s < kBlock; ++s)
+        for (int s = 0; s < block; ++s)
         {
             solo.setSample(0, s, kSolo * r.factor * earlyWave(r.ph.timeSamples + s));
         }
         upperIns[1]->processBlock(solo, r.midi);
         for (int c = 0; c < 2; ++c)
         {
-            top.copyFrom(c, 0, r.bus, c, 0, kBlock);
-            top.addFrom(c, 0, solo, 0, 0, kBlock);
+            top.copyFrom(c, 0, r.bus, c, 0, block);
+            top.addFrom(c, 0, solo, 0, 0, block);
         }
         upper.processBlock(top, r.midi);
     };
@@ -20458,7 +20714,7 @@ TEST_CASE("HOST:两层 SCVB 一起起播,两层都从第 0 个样本接上", "[h
     REQUIRE(alone);
     for (auto& in : upperIns)
     {
-        restartAt(*in, kSr, kBlock, /*offline=*/false);
+        restartAt(*in, cell.sr, cell.prepared, /*offline=*/false);
     }
     for (int i = 0; i < 10; ++i)
     {
@@ -20467,7 +20723,7 @@ TEST_CASE("HOST:两层 SCVB 一起起播,两层都从第 0 个样本接上", "[h
     }
     REQUIRE(upperHealthy() == 0);
     REQUIRE(r.countHealthy() == 0);
-    REQUIRE(top.getMagnitude(0, kBlock) == 0.0f);
+    REQUIRE(top.getMagnitude(0, block) == 0.0f);
 
     // 每一块两个声道的增益范围。
     std::vector<std::array<juce::Range<float>, 2>> gains;
@@ -20478,7 +20734,7 @@ TEST_CASE("HOST:两层 SCVB 一起起播,两层都从第 0 个样本接上", "[h
         {
             float lo = 100.0f;
             float hi = -100.0f;
-            for (int s = 0; s < kBlock; ++s)
+            for (int s = 0; s < block; ++s)
             {
                 const float g = top.getSample(c, s) / earlyWave(r.ph.timeSamples + s);
                 lo = std::min(lo, g);
@@ -20487,10 +20743,10 @@ TEST_CASE("HOST:两层 SCVB 一起起播,两层都从第 0 个样本接上", "[h
             span[static_cast<std::size_t>(c)] = {lo, hi};
         }
         gains.push_back(span);
-        r.ph.timeSamples += kBlock;
+        r.ph.timeSamples += block;
     };
     r.startAt(960000);
-    for (int b = 0; b < 28; ++b) // 0.3 s,[M] 一拍都没跑
+    for (int b = 0; b < r.blocksFor(0.3); ++b) // [M] 一拍都没跑
     {
         play();
     }
@@ -20499,12 +20755,12 @@ TEST_CASE("HOST:两层 SCVB 一起起播,两层都从第 0 个样本接上", "[h
     for (int tries = 0; tries < 300 && extra < 5; ++tries)
     {
         MonoMultiRig::pump(40);
-        for (int b = 0; b < 16; ++b)
+        for (int b = 0; b < r.blocksFor(0.17); ++b)
         {
             play();
         }
-        handed = r.countHealthy() == EarlyRig::kCount && upperHealthy() == 2 && r.bus.getMagnitude(0, kBlock) == 0.0f &&
-                 solo.getMagnitude(0, kBlock) == 0.0f;
+        handed = r.countHealthy() == EarlyRig::kCount && upperHealthy() == 2 && r.bus.getMagnitude(0, block) == 0.0f &&
+                 solo.getMagnitude(0, block) == 0.0f;
         extra += handed ? 1 : 0;
     }
     REQUIRE(handed);
@@ -20553,6 +20809,108 @@ TEST_CASE("HOST:已经接上之后循环 / 定位,每一块还是混音", "[host
                 MonoMultiRig::pump(10);
             }
         }
+    }
+    r.checkNoMisalign();
+}
+
+// 播放中关掉一条轨,超过一圈环(48 kHz 约 10.9 秒)再打开:马上回到完整的混音,之后停一下再播、只切离线标志就导出也都完整。
+// 宿主停调 Output 这么久再恢复也一样,那时四条轨都是这样。
+// 反向 = 读方把漏读的整段量成写方的一步(ShmRingMixSource::sameGeneration)⇒ 每一节都红。
+TEST_CASE("HOST:播放中关掉一条轨超过一圈环再打开,马上回到混音", "[host][earlystart]")
+{
+    const auto setup = [](EarlyRig& r) { r.setPans(kEarlyPans); };
+    const ExportLevel gain = offlineGain(kSr, kBlock, setup);
+    EarlyRig r;
+    setup(r);
+    r.startAt(480000);
+    r.playUntilHandedBack(1.0, [] {});
+    const auto enable = [&](bool on) {
+        r.out.runtime().channels[1].enabled = on;
+        ++r.out.runtime().configSeq;
+        MonoMultiRig::pump(60);
+    };
+    const auto check = [&] {
+        INFO("位置 " << r.ph.timeSamples);
+        CHECK(r.diff(gain) <= kBusTransparentTolerance);
+    };
+    const bool wholeOutput = GENERATE(false, true);
+    INFO("宿主停调 Output=" << wholeOutput);
+    if (!wholeOutput)
+    {
+        enable(false);
+    }
+    for (int b = 0; b < r.blocksFor(12.0); ++b)
+    {
+        r.inputs();
+        if (!wholeOutput)
+        {
+            r.output();
+        }
+        r.ph.timeSamples += r.block;
+    }
+    if (!wholeOutput)
+    {
+        enable(true);
+    }
+    for (int b = 0; b < r.blocksFor(1.0); ++b)
+    {
+        r.render();
+        if (b > r.blocksFor(0.1)) // 逐轨 80 ms 淡入
+        {
+            check();
+        }
+        r.ph.timeSamples += r.block;
+    }
+    SECTION("停 1 秒,从别处再播")
+    {
+        r.ph.playing = false;
+        r.factor = 0.0f;
+        for (int b = 0; b < 25; ++b)
+        {
+            r.render();
+            MonoMultiRig::pump(40);
+        }
+        r.startAt(1000000);
+        for (int b = 0; b < r.blocksFor(1.0); ++b)
+        {
+            r.render();
+            check();
+            r.ph.timeSamples += r.block;
+        }
+    }
+    SECTION("只切离线标志、不重新 prepare 就导出")
+    {
+        r.ph.playing = false;
+        r.factor = 0.0f;
+        for (int b = 0; b < 25; ++b)
+        {
+            r.render();
+            MonoMultiRig::pump(40);
+        }
+        r.out.setNonRealtime(true);
+        for (auto& in : r.ins)
+        {
+            in->setNonRealtime(true);
+        }
+        r.startAt(1000000);
+        int muted = 0;
+        for (int b = 0; b < r.blocksFor(5.0); ++b)
+        {
+            r.inputs();
+            const bool handed = r.bus.getMagnitude(0, r.block) == 0.0f; // 停过之后要等 [M] 重新接上,之前是原声
+            r.output();
+            if (handed)
+            {
+                ++muted;
+                check();
+            }
+            else
+            {
+                MonoMultiRig::pump(10);
+            }
+            r.ph.timeSamples += r.block;
+        }
+        CHECK(muted > r.blocksFor(3.0));
     }
     r.checkNoMisalign();
 }
