@@ -515,7 +515,7 @@ jobs:
           sccache --stop-server | Out-Host
           exit 0
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: SCVB-build-log-${{ env.BUILT_SHA }}
@@ -582,7 +582,7 @@ jobs:
       # 8) artifact(命名/保留策略见 §6.3)
       - name: Upload VST3 (PR)
         if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SCVB-VST3-win64-pr${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
           path: build/**/*.vst3
@@ -591,7 +591,7 @@ jobs:
 
       - name: Upload VST3 (dev snapshot)
         if: github.event_name == 'push' && github.ref_name == 'dev'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SCVB-VST3-win64-dev-${{ github.sha }}
           path: build/**/*.vst3
@@ -602,7 +602,7 @@ jobs:
         # push→feature/** 撤掉后,预览通道(D3 通道3)改由本条产出 —— 出包前那次
         # dispatch 既是硬门也是取包处。**这一步不能漏**:漏了就得为了拿包再跑一次全量。
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # 用 REF_SLUG 而不是原始 ref:`feature/<名字>` 含 '/',upload-artifact@v4 会直接
           # 报 Invalid artifact name。
@@ -616,7 +616,7 @@ jobs:
         # 的注释)。名字只用 tag 名、不带 sha:release.yml 的打包 job 按同一个名字取,两边不必对
         # 「annotated tag 下 github.sha 指哪个对象」有共识。Release 资产才是长期保存的那份,这里只留 7 天。
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SCVB-VST3-win64-release-${{ github.ref_name }}
           path: build/**/*.vst3
@@ -625,7 +625,7 @@ jobs:
 
       - name: Upload pluginval logs (on failure)
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SCVB-pluginval-logs-${{ env.BUILT_SHA }}
           path: ${{ runner.temp }}/pluginval-logs
