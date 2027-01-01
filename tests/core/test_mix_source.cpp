@@ -989,6 +989,41 @@ TEST_CASE("ShmRingMixSource A-13 写头正好多一步(5) 锁步写方单独换�
     CHECK(src.gapCount() == 0);
 }
 
+// 上一代里读方漏读过一段(面板把这条轨关了一小会儿),漏得再短也不量:量大了,后面正好多一步的写头认不出来;量小了,锚点抬过头。
+// 反向 = 漏读的只有超过半圈环才不量 ⇒ 两节都多丢一块;不量的那一步仍计入最小步长 ⇒ 第二节多丢一块。
+TEST_CASE("ShmRingMixSource A-13 上一代漏读过一小段,写头正好多一步时还是至多丢一个写方块", "[mix][ring][a13]")
+{
+    LeadRig r(4096, 200000);
+    r.steadyFor(8);
+    const int64_t before = r.seenHead;
+    SECTION("漏读三块,写方照写")
+    {
+        r.t += 3 * r.n;
+        r.steady();
+        REQUIRE(r.seenHead == before + 4 * r.n);
+    }
+    SECTION("漏读半块,写方也只写了半块")
+    {
+        r.t += r.n / 2;
+        r.lead -= r.n;
+        r.jumpWrite(r.wPos, r.n / 2);
+        r.steady();
+        REQUIRE(r.seenHead == before + r.n / 2);
+    }
+    r.steadyFor(4);
+    REQUIRE(r.lostBlocks == 0);
+    const int64_t refHi = r.seenHead;
+    r.bump(); // 写方单独换代,位置接着上一代
+    r.writeTo(r.t + r.lead + r.n);
+    REQUIRE(r.head() == refHi + r.n);
+    r.runOut();
+    REQUIRE(r.t > refHi + 2 * r.n);
+    INFO(r.firstWrong);
+    CHECK(r.wrongFrames == 0);
+    CHECK(r.lostBlocks <= 1);
+    CHECK(r.src.gapCount() == 0);
+}
+
 // ---------------------------------------------------------------------------
 // [A-16] 写方领先、循环回绕的读方台子(A-14 台子的推广,A-15 实验台 a15x 落库)。[a14] 与 [a16] 两组用例共用它。
 //
@@ -2876,6 +2911,81 @@ TEST_CASE("ShmRingMixSource A-6 持续读不到在读方漏读之后重新起算
         CHECK_FALSE(outputFirst());
     }
     CHECK(src.gapCount() == 1u); // 回来之后满 21 块:照计
+}
+
+// 面板关掉一条轨期间读方不读它的环,写方照写;宿主停调 Output 一阵也一样,只是回来时读方的代号也变了。隔得比一圈环还久时,
+// 回来那一步的写头差是漏掉的整段,不是写方一次写的;量成步长的话在途保护比环还长,之后一块都读不出来。
+// 反向 = 漏读过的那一块也量步长 ⇒ 四格都红;只排除代号没变的那种 ⇒ 代号变了的两格红。
+TEST_CASE("ShmRingMixSource 漏读超过一圈环再回来,第一块就读得到", "[mix][ring]")
+{
+    constexpr int kN = 512;
+    const bool readerJumps = GENERATE(false, true);
+    const int awayMs = GENERATE(12000, 30000);
+    INFO("漏读 " << awayMs << " ms,回来时读方代号变了=" << readerJumps);
+    RingFixture f(scvb::kDefaultRingFrames, 2);
+    f.header.epoch.store(1, std::memory_order_release);
+    ShmRingMixSource src;
+    src.bind(&f.header, f.data.data());
+    std::vector<float> out(static_cast<std::size_t>(kN) * 2, -1.0f);
+    int64_t pos = 480000;
+    u64 readerEpoch = 1;
+    // 锁步的宿主:写方写一块,读方读同一块。返回读到而且内容正确的块数。
+    const auto play = [&](int blocks, bool reads) {
+        int good = 0;
+        for (int b = 0; b < blocks; ++b)
+        {
+            writePositions(f, pos, kN);
+            good += reads && src.read(pos, out.data(), kN, readerEpoch) && holdsPositions(out, pos, kN) ? 1 : 0;
+            pos += kN;
+        }
+        return good;
+    };
+    REQUIRE(play(200, true) == 200);
+    play(awayMs * 48 / kN, false); // 环按 48 kHz(RingFixture),每毫秒 48 个样本
+    readerEpoch += readerJumps ? 1u : 0u;
+    CHECK(play(500, true) == 500);
+    CHECK(src.gapCount() == 0u);
+    // 之后一起定位,也不受那一段影响。
+    pos = 487000;
+    f.header.epoch.fetch_add(1, std::memory_order_acq_rel);
+    ++readerEpoch;
+    CHECK(play(200, true) == 200);
+    CHECK(src.gapCount() == 0u);
+}
+
+// 写方一直领先读方一秒的宿主,停调 Output 10 秒再恢复:漏掉的不到一圈环,加上领先就超过了。量成步长的话,在途保护把读方要读
+// 的那一段也划掉。
+// 反向 = 读方跳变时超过一整圈环才不量 ⇒ 回来之后一块都读不到。
+TEST_CASE("ShmRingMixSource 写方领先一秒,停调 Output 不到一圈环再回来,第一块就读得到", "[mix][ring]")
+{
+    constexpr int kN = 512;
+    constexpr int64_t kLead = 48000;
+    constexpr int kAway = 937; // 约 10 秒,多于半圈环、少于一圈
+    RingFixture f(scvb::kDefaultRingFrames, 2);
+    f.header.epoch.store(1, std::memory_order_release);
+    ShmRingMixSource src;
+    src.bind(&f.header, f.data.data());
+    std::vector<float> out(static_cast<std::size_t>(kN) * 2, -1.0f);
+    int64_t pos = 480000;
+    writePositions(f, pos, static_cast<int>(kLead));
+    const auto play = [&](int blocks, u64 readerEpoch) {
+        int good = 0;
+        for (int b = 0; b < blocks; ++b)
+        {
+            writePositions(f, pos + kLead, kN);
+            good += src.read(pos, out.data(), kN, readerEpoch) && holdsPositions(out, pos, kN) ? 1 : 0;
+            pos += kN;
+        }
+        return good;
+    };
+    REQUIRE(play(200, 1) == 200);
+    for (int b = 0; b < kAway; ++b)
+    {
+        writePositions(f, pos + kLead, kN);
+        pos += kN;
+    }
+    CHECK(play(500, 2) == 500);
+    CHECK(src.gapCount() == 0u);
 }
 
 TEST_CASE("ShmRingMixSource A-6 (b) 读方卡在锚点之下:超过「实测提前量上界 + 宽限」才计失准(H1 的安全网)",
