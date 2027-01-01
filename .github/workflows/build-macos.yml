@@ -864,7 +864,7 @@ jobs:
 
       - name: Upload macOS bundles (pr / dev / preview, named like the Windows artifact)
         if: ${{ !cancelled() && steps.pack.outcome == 'success' && env.ARTIFACT_NAME != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.ARTIFACT_NAME }}
           path: ${{ env.MAC_ZIP }}
@@ -1496,7 +1496,7 @@ jobs:
 
       - name: Upload macOS package (pr / dev / preview, named like the bundles artifact)
         if: ${{ !cancelled() && steps.package_smoke.outcome == 'success' && env.PACKAGE_ARTIFACT_NAME != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.PACKAGE_ARTIFACT_NAME }}
           path: package-smoke/out1/
@@ -1567,7 +1567,7 @@ jobs:
 
       - name: Upload macOS release package (release.yml build-mac only)
         if: ${{ success() && inputs.release-tag != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.RELEASE_ARTIFACT_NAME }}
           path: release-package/dist/
@@ -1594,7 +1594,7 @@ jobs:
       # 不会出现 _temp/... 这类别扭层级(bridge ci.yml 踩过)。
       - name: Upload build log (on failure)
         if: ${{ failure() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SCVB-macos-build-log-${{ env.BUILT_SHA }}
           path: |
